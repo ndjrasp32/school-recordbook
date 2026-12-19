@@ -1,6 +1,6 @@
 'use strict';
 
-// Each installation holds one academic year. Roles can be combined, independently
+// One academic year is active at a time. Roles can be combined, independently
 // of the memberships used for original classroom assignments.
 function migrateSchool(db) {
   db.exec(`

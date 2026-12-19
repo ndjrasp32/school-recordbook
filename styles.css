@@ -1356,6 +1356,48 @@ button:disabled { opacity:.62; cursor: default; }
 .school-ui .launch-row {padding-top:18px;border-top:1px solid var(--line);margin-top:18px;line-height:1.6}
 .school-ui .launch-row b {color:#7c2848}
 .school-ui .program-guide+.program-guide {border-top:1px solid var(--line);padding-top:14px;margin-top:14px}
+/* Admissions and annual placement */
+.placement-ui {min-width:0}
+.place-tabs,.place-row,.place-file,.place-columns {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.place-tabs {gap:24px;border-bottom:1px solid #d7dfe8;margin-bottom:20px}
+.place-tabs button {background:transparent;border:0;border-bottom:3px solid transparent;min-height:46px;color:#566578;font-weight:600;font-size:15px;cursor:pointer;padding:0 3px}
+.place-tabs button[aria-pressed=true] {border-color:#772843;color:#772843}
+.place-row {justify-content:space-between}
+.app-shell .placement-ui .place-row h2 {margin:0}
+.placement-ui .journal-panel>p,.placement-ui form>p {color:#506075;margin:14px 0;line-height:1.75;word-break:keep-all}
+.placement-ui .place-columns {margin:22px 0;background:#f1f4f7;border-radius:8px;padding:12px 18px;gap:0}
+.place-columns span {font-size:14px;line-height:1.8;color:#344960}
+.place-columns span+span:before {content:"";display:inline-block;height:12px;border-left:1px solid #c5ced9;margin:0 16px}
+.place-file {align-items:flex-end}
+.app-shell .placement-ui .place-file label {flex:1 1 260px;min-width:0;margin:0}
+.app-shell .placement-ui .place-file :is(input,.btn) {width:100%;height:46px;min-height:46px;box-sizing:border-box}
+.app-shell .placement-ui .place-file .btn {width:auto;min-width:118px}
+.app-shell .placement-ui input[type=file] {padding:8px 12px;line-height:28px}
+.placement-ui .journal-panel .place-help {font-size:13px;color:#657388}
+.placement-ui .journal-panel .form-message,.placement-warn {color:#a03628}
+.placement-ui .placement-table {max-height:48vh;overflow:auto;margin:18px 0}
+.placement-table th {position:sticky;top:0}
+.placement-table td {white-space:nowrap}
+.place-close {border-top:1px solid #d8e1ec;padding-top:18px;margin-top:24px}
+.placement-ui .place-close h3 {font-size:17px;margin:0;color:#7d2745}
+@media (max-width:640px) {
+ .place-tabs {gap:0;justify-content:space-between}
+ .place-tabs button {font-size:13px;padding:0 1px}
+ .app-shell .placement-ui .place-file .btn {width:100%}
+ .place-columns span+span:before {margin:0 9px}
+ .app-shell .placement-ui .journal-panel {padding:18px}
+ .app-shell .placement-table table {min-width:0;width:100%;display:block}
+ .app-shell .placement-table tbody {display:block}
+ .app-shell .placement-table thead {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+ .app-shell .placement-table tr {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);border-bottom:1px solid #dce4ec;padding:9px 6px}
+ .app-shell .placement-table tr:last-child {border-bottom:0}
+ .app-shell .placement-table td {padding:4px 6px;overflow-wrap:anywhere;white-space:normal;border:0;min-width:0;font-size:13px;word-break:keep-all}
+ .app-shell .placement-table td:nth-child(even) {text-align:right}
+ .app-shell .placement-table td:nth-child(2) {color:#566578}
+ .app-shell .placement-table td:nth-child(3):last-child {grid-column:span 2;text-align:left}
+ .placement-table tr:has(td:nth-child(4)) td:nth-child(3)::before {content:"현재";display:block;font-size:12px;color:#657388}
+ .placement-table td:nth-child(4)::before {content:"다음 학년도";display:block;font-size:12px;color:#752b47}
+}
 
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

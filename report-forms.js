@@ -98,7 +98,7 @@ function collect(db,user,activity) {
     LEFT JOIN records r ON r.student=s.id AND r.activity=? AND r.status!='draft'
     LEFT JOIN report_answers a ON a.activity=r.activity AND a.student=r.student
     WHERE p.program=? AND p.state='accepted' ORDER BY c.grade,c.num,sp.number,s.id`).all(activity,task.program);
-  return [['활동','회차','학급','학번','이름','제출 상태','한 일','배운 점','다음 계획',...form.map(q=>q.label),'검토 의견'],
+  return [['활동','회차','학급','학생 아이디','이름','제출 상태','한 일','배운 점','다음 계획',...form.map(q=>q.label),'검토 의견'],
     ...rows.map(r=>{
       const data=JSON.parse(r.answers||'{}');
       return [task.title,task.label,r.room,r.id,r.name,{approved:'확정',submitted:'검토 대기',returned:'보완 요청'}[r.status]||'미제출',

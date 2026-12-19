@@ -220,7 +220,7 @@ function createJobs(db) {
     if (!job || job.owner!==user.id || !staffAccess(db,user.id,job.student).home) reject(404,'초안을 찾을 수 없습니다.');
     return job.items?{state:job.state,items:job.items}:{state:job.state,text:job.text};
   }
-  return {begin,beginBatch,get};
+  return {begin,beginBatch,get,clear:()=>jobs.clear()};
 }
 module.exports={settings,setKey,preview,previewBatch,createJobs};
 

@@ -649,6 +649,102 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     assert.equal(db.prepare('SELECT count(*) n FROM ai_keys').get().n,0);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
   });
+
+  await t.test('관리자 전용 신입생 발급, 가나다순·동명이인 순번과 중복·변경 방지',async()=>{
+    const place=(op,data={},status=200)=>call('admin','admin/placement',{op,...data},status);
+    for (const id of ['owner','s001','lead']) await call(id,'admin/placement',{op:'status'},403);
+    const csv='이름,반,번호,연락처\n하가상,1,23,\n가가상,2,05,\n가가상,1,27,010-0000-0000';
+    await place('preview-admit',{csv:csv+'\n새가상,2,5,'},400);
+    const batch=await place('preview-admit',{csv});
+    assert.deepEqual(batch.rows.map(s=>[s.id,s.name,s.room]),[[year+'001','가가상',1],[year+'002','가가상',2],[year+'003','하가상',1]]);
+    assert.ok(batch.rows.every(s=>!s.phone&&!s.password));
+    await place('admit',{csv:csv.replace('하가상','나가상'),token:batch.token},409);
+    const {issued}=await place('admit',{csv,token:batch.token});
+    assert.equal(issued.length,3);
+    assert.ok(issued.every(s=>s.password.length===8));
+    assert.equal(db.prepare('SELECT must_change_password FROM accounts WHERE id=?').get(year+'001').must_change_password,1);
+    await place('admit',{csv,token:batch.token},400);
+    const next=await place('preview-admit',{csv:'반,번호,이름\n3,1,가가상'});
+    assert.equal(next.rows[0].id,year+'004');
+  });
+
+  await t.test('학년별 반배정 검토와 마감, 기록·교과목 보존 및 이전 학년도 접근 분리',async()=>{
+    const place=(op,data={},status=200)=>call('admin','admin/placement',{op,...data},status);
+    const count=table=>db.prepare('SELECT count(*) n FROM '+table).get().n;
+    const oldHash=db.prepare("SELECT hash FROM accounts WHERE id='s001'").get().hash;
+    await addAccount(db,'grad','졸업가상','student',['3-1'],password,false,{number:1});
+    db.exec("INSERT INTO student_profiles VALUES ('s001',1,''),('s002',1,''),('s003',1,''),('peer',2,'');"+
+      "INSERT INTO teacher_subjects VALUES('owner','과학');");
+    const header='이전 학년,이전 반,이전 번호,성명,새 학년,새 반,새 번호\n';
+    const row='1,1,01,학생s001,2,2,12';
+    const csv=header+row;
+    const confirm=String(year+1);
+    for (const bad of [row.replace('학생s001','다른학생'),row.replace('2,2,12','3,1,12'),row.replace('2,2,12','2,3,12'),
+      row+'\n'+row,row+'\n1,2,1,학생s002,2,2,12']) await place('preview',{csv:header+bad},400);
+    const save=async csv=>place('save',{csv,token:(await place('preview',{csv})).token});
+    const before=await place('status');
+    assert.equal(before.graduating,1);
+    const part=await save(csv);
+    assert.equal(part.ready,1);
+    assert.equal(part.canClose,false);
+    assert.deepEqual((await get('s001')).rooms,['1학년 1반']);
+    await place('close',{token:part.token,confirm},409);
+    await place('clear',{token:before.token},409);
+    await place('preview',{csv:header+'1,2,1,학생s002,2,2,12'},400);
+    const cleared=await place('clear',{token:part.token});
+    assert.equal(cleared.ready,0);
+    await save(csv);
+    const rest=header+'1,2,1,학생s002,2,2,13\n1,1,2,같은 반 학생,2,1,1\n2,1,1,학생s003,3,1,1\n'+
+      '1,1,27,가가상,2,1,2\n1,2,5,가가상,2,1,3\n1,1,23,하가상,2,1,4';
+    const full=await save(rest);
+    assert.equal(full.ready,7);
+    assert.ok(full.canClose);
+    await place('close',{token:full.token,confirm:String(year)},400);
+    db.exec("UPDATE student_profiles SET number=7 WHERE account='s002'");
+    await place('close',{token:full.token,confirm},409);
+    assert.equal((await place('status')).missing,1);
+    db.exec("UPDATE student_profiles SET number=1 WHERE account='s002'");
+    const swap=await save(header+row.replace(',12',',13')+'\n1,2,1,학생s002,2,2,12');
+    const totals=['records','assignment_files','observations','activities','programs'].map(count);
+    const sections=count('student_sections')+count('section_history');
+    assert.ok(sections>0 && totals.every(x=>x>0));
+    await place('close',{token:full.token,confirm},409);
+    const result=await place('close',{token:swap.token,confirm});
+    assert.deepEqual(result,{year:year+1,placed:7,graduated:1});
+    assert.deepEqual(['records','assignment_files','observations','activities','programs'].map(count),totals);
+    assert.equal(count('archived_sections'),sections);
+    for (const t of ['active_activities','active_programs','student_sections','section_history','staff_roles','sessions','next_placements'])
+      assert.equal(count(t),0,t);
+    assert.equal(db.prepare("SELECT hash FROM accounts WHERE id='s001'").get().hash,oldHash);
+    assert.equal(db.prepare('SELECT phone FROM student_profiles WHERE account=?').get(year+'001').phone,'010-0000-0000');
+    assert.equal(db.prepare("SELECT number FROM class_history WHERE account='s001'").get().number,1);
+    assert.equal(db.prepare("SELECT subject FROM teacher_subjects WHERE account='owner'").get().subject,'과학');
+    await call('owner','workspace',undefined,401);
+    await call('admin','login',{id:'grad',password},401);
+    for(const id of ['s001','admin','owner','home']) {
+      const r=await send(id,'login',{id,password});
+      assert.equal(r.status,200);
+      cookies[id]=r.headers.get('set-cookie').split(';')[0];
+    }
+    const s=await get('s001');
+    assert.deepEqual(s.rooms,['2학년 2반']);
+    assert.equal(s.profile.number,13);
+    assert.deepEqual(s.records,[]);
+    assert.equal((await school('owner','search',{q:'20213'}))[0].id,'s001');
+    assert.equal((await school('admin','usage')).totals.students,7);
+    await school('admin','roles',role('home',['2학년 2반'],[]));
+    const annual=await school('home','annual',{student:'s001'});
+    for (const k of ['reports','programs','observations','sections']) assert.deepEqual(annual[k],[]);
+    await school('owner','program?id='+pid,undefined,404);
+    const next=await place('status');
+    const newRows=next.rows.filter(r=>!r.graduating).map((s,i)=>[s.grade,s.num,s.number,s.name,3,1,i+1].join(','));
+    const nextFull=await save(header+newRows.join('\n'));
+    await place('close',{token:nextFull.token,confirm:String(year+2)});
+    assert.equal(count('annual_closures'),2);
+    assert.equal(db.prepare("SELECT count(*) n FROM class_history WHERE account='s001'").get().n,2);
+    assert.equal(db.prepare("SELECT room FROM memberships WHERE account='s001'").get().room,'3학년 1반');
+    assert.deepEqual(db.pragma('foreign_key_check'),[]);
+  });
 });
 
 
@@ -672,7 +768,7 @@ test('기존 6형식의 저장 문장을 보존하면서 배정·이력·일정 
       INSERT INTO student_sections VALUES('child','자율활동','기존 문장','staff','2027-03-01T01:00:00Z',4);`);
     const prior=db.prepare('SELECT * FROM student_sections').get();
     db.close();db=openDatabase();
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version,8);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version,9);
     assert.deepEqual(db.prepare('SELECT * FROM student_sections').get(),prior);
     assert.equal(db.prepare('SELECT count(*) n FROM section_history').get().n,0);
     require('./programs').write(db,{role:'teacher',id:'staff'},'section',{student:'child',area:'자율활동',body:'새 문장',version:4});
@@ -722,7 +818,59 @@ test('7형식에서 기존 보고서는 유지하고 미시작 모집의 자동 
   const learner={id:'pupil',role:'student'};
   assert.deepEqual(require('./planner').snapshot(db,learner).rows.map(r=>r.program),['running']);
   db.close();db=openDatabase();
-  assert.equal(db.pragma('user_version',{simple:true}),8);
+  assert.equal(db.pragma('user_version',{simple:true}),9);
   assert.deepEqual(db.pragma('foreign_key_check'),[]);
   assert.deepEqual(require('./programs').listPrograms(db,learner).map(p=>p.id),['running']);
+});
+
+test('가상 600명 중 400명 진급과 200명 졸업, 확정 도중 오류가 생기면 전체 복구',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'placement-size-'));
+  const env=['RECORDBOOK_DATA_DIR','RECORDBOOK_DB_KEY_FILE'].map(k=>[k,process.env[k]]);
+  process.env.RECORDBOOK_DATA_DIR=join(dir,'data');
+  process.env.RECORDBOOK_DB_KEY_FILE=join(dir,'vault','database.key');
+  let db;
+  t.after(()=>{
+    db?.close();
+    rmSync(dir,{recursive:true,force:true});
+    for (const [key,value] of env) {if (value===undefined) delete process.env[key]; else process.env[key]=value;}
+  });
+  require('./storage').init();
+  db=openDatabase();
+  const {processPlacement}=require('./placements');
+  const place=data=>processPlacement(db,{id:'admin',role:'admin'},data,()=>{});
+  const account=db.prepare("INSERT INTO accounts VALUES (?,?,?,'unused',0)");
+  const room=db.prepare("INSERT INTO memberships VALUES (?,?)");
+  const profile=db.prepare("INSERT INTO student_profiles VALUES (?,?,'')");
+  const rows=['이전학년,이전반,이전번호,이름,새학년,새반,새번호'];
+  db.transaction(()=>{
+    account.run('admin','관리자','admin');
+    for(let i=0;i<57;i++) {
+      account.run('t'+i,'가상교사'+i,'teacher');
+      room.run('t'+i,'1학년 1반');
+    }
+    for(let i=0;i<600;i++) {
+      const g=Math.floor(i/200)+1,r=Math.floor(i%200/20)+1,n=i%20+1;
+      const id='s'+i,name='가상학생'+n;
+      account.run(id,name,'student');
+      room.run(id,g+'학년 '+r+'반');
+      profile.run(id,n);
+      if(g<3) rows.push([g,r,n,name,g+1,11-r,21-n].join(','));
+    }
+  })();
+  const csv=rows.join('\n'),preview=await place({op:'preview',csv});
+  const state=await place({op:'save',csv,token:preview.token});
+  assert.equal(state.ready,400);
+  assert.equal(state.graduating,200);
+  const close={op:'close',confirm:String(state.year+1),token:state.token};
+  db.exec("CREATE TRIGGER abort_switch BEFORE UPDATE OF year ON school_settings BEGIN SELECT RAISE(ABORT,'cancel switch'); END");
+  await assert.rejects(place(close),/cancel switch/);
+  assert.equal((await place({op:'status'})).token,state.token);
+  assert.equal(db.prepare('SELECT count(*) n FROM memberships').get().n,657);
+  assert.equal(db.prepare('SELECT count(*) n FROM annual_closures').get().n,0);
+  db.exec('DROP TRIGGER abort_switch');
+  assert.deepEqual(await place(close),{placed:400,graduated:200,year:state.year+1});
+  assert.equal(db.prepare('SELECT count(*) n FROM class_history').get().n,657);
+  assert.equal(db.prepare('SELECT count(*) n FROM memberships').get().n,400);
+  assert.equal((await place({op:'status'})).rows.length,400);
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
 });

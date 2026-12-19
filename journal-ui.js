@@ -79,11 +79,11 @@ function login() {
     <div class="journal-cover"><div class="cover-caption"><strong>나의 활동 기록</strong><small>한 해의 경험을 기록하고 돌아봅니다.</small></div></div>
     <div class="journal-login-fields">
       <div class="login-intro"><h1>로그인</h1><p>학교에서 발급받은 계정으로 로그인하세요.</p></div>
-      <form id="login"><div class="field"><label for="account">학번 또는 교사·관리자 아이디</label><input id="account" name="username" autocomplete="username" maxlength="64" required></div>
+      <form id="login"><div class="field"><label for="account">로그인 아이디</label><input id="account" name="username" autocomplete="username" maxlength="64" required></div>
       <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required></div>
       <button class="btn btn-primary">로그인</button></form>
-      <details class="login-help"><summary>비밀번호를 잊으셨나요?</summary><p>학생은 학교 관리자에게 이름과 학번을 알려 주세요. 본인 확인 후 해당 계정의 임시 비밀번호를 받을 수 있습니다.</p></details>
-    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.2.0</span></footer></div></main>`;
+      <details class="login-help"><summary>비밀번호를 잊으셨나요?</summary><p>학생은 학교 관리자에게 이름과 아이디를 알려 주세요. 본인 확인 후 해당 계정의 임시 비밀번호를 받을 수 있습니다.</p></details>
+    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.3.0</span></footer></div></main>`;
   const year=root.querySelector('[data-school-year]');
   api('year').then(data=>{if(year.isConnected)year.textContent=data.year+'학년도';}).catch(()=>{});
 }
@@ -363,7 +363,7 @@ function issueAccountPage() {
   return `<form id="issue-account" class="panel journal-panel">
     <div class="field"><label>계정 유형<select name="accountRole"><option value="student">학생</option><option value="teacher">교사</option></select></label></div>
     <div class="field"><label>이름<input name="displayName" maxlength="80" autocomplete="off" required></label></div>
-    <div class="field"><label>학번 또는 교사 아이디<input name="accountId" maxlength="64" pattern="[a-zA-Z0-9][a-zA-Z0-9._\\-]{0,63}" title="영문·숫자로 시작하고 점, 밑줄, 하이픈을 사용할 수 있습니다." autocomplete="off" required></label></div>
+    <div class="field"><label>학생 또는 교사 아이디<input name="accountId" maxlength="64" pattern="[a-zA-Z0-9][a-zA-Z0-9._\\-]{0,63}" title="영문·숫자로 시작하고 점, 밑줄, 하이픈을 사용할 수 있습니다." autocomplete="off" required></label></div>
     <div class="field"><label>임시 비밀번호 (8자 이상)<input name="password" type="password" minlength="8" maxlength="256" autocomplete="new-password" required></label>
     <small>사용자가 처음 로그인할 때 자신의 비밀번호로 변경합니다.</small></div>
     ${roomFields([],false)}${profileFields()}${subjectField([],true)}
@@ -382,10 +382,15 @@ function classPosition(account) {
   return [match ? +match[1] : Infinity, match ? +match[2] : Infinity, account.number ?? inferred ?? Infinity];
 }
 
+function studentCode(room,number) {
+  const parts=/^(\d+)학년 (\d+)반$/.exec(room||'');
+  return parts&&number?parts[1]+parts[2].padStart(2,'0')+String(number).padStart(2,'0'):'';
+}
+
 function accountRows() {
   const q = accountQuery.trim().normalize().toLowerCase();
   const all = workspace.accounts.filter(a => (!accountRole || a.role === accountRole) &&
-    [a.name,a.id].some(text => text.normalize().toLowerCase().includes(q)));
+    [a.name,a.id,studentCode(a.rooms[0],a.number)].some(text => text.normalize().toLowerCase().includes(q)));
   all.sort((a,b) => {
     if (accountOrder === 'class') {
       if (a.role !== b.role) return a.role === 'student' ? -1 : 1;
@@ -399,7 +404,7 @@ function accountRows() {
   accountPage = Math.min(accountPage, Math.max(0,Math.ceil(all.length/pageSize)-1));
   const offset = accountPage * pageSize;
   if (!all.length) return '<div class="empty-state">조건에 맞는 계정이 없습니다.</div>';
-  return `<div class="table-scroll"><table class="account-table"><caption class="sr-only">등록된 계정</caption><thead><tr><th>이름</th><th>학번 · 아이디</th><th>학급 · 번호 / 담당 교과목</th><th>계정 관리</th></tr></thead><tbody>${all.slice(offset,offset+pageSize).map(a => {
+  return `<div class="table-scroll"><table class="account-table"><caption class="sr-only">등록된 계정</caption><thead><tr><th>이름</th><th>로그인 아이디</th><th>학급 · 번호 / 담당 교과목</th><th>계정 관리</th></tr></thead><tbody>${all.slice(offset,offset+pageSize).map(a => {
     const n = classPosition(a)[2];
     return `<tr><th scope="row">${h(a.name)}<small>${a.role === 'teacher' ? '교사' : '학생'}</small></th><td>${h(a.id)}</td><td>${a.rooms.map(h).join(' · ')}${a.role === 'student' && Number.isFinite(n) ? ' '+n+'번' : ''}${a.subjects?.length ? `<small class="roster-subjects">${a.subjects.map(h).join(' · ')}</small>` : ''}</td>
       <td><button class="btn btn-outline btn-small" data-edit-rooms="${h(a.id)}">정보 수정</button>
@@ -417,7 +422,7 @@ function issuedPanel(teacher = false) {
   if (!issuedCredentials.length) return '';
   return `<section class="panel journal-panel issue-result" tabindex="-1"><h2>임시 비밀번호 발급 완료 · ${issuedCredentials.length}명</h2>
     <p>${teacher ? '선생님' : '학생'}에게 본인의 비밀번호를 개별로 전달하세요. 이 화면을 닫으면 다시 조회할 수 없습니다.</p>
-    <div class="credential-list"><table class="account-table"><thead><tr><th>${teacher ? '교사 아이디' : '학번'}</th><th>이름</th><th>임시 비밀번호</th></tr></thead><tbody>
+    <div class="credential-list"><table class="account-table"><thead><tr><th>${teacher ? '교사 아이디' : '학생 아이디'}</th><th>이름</th><th>임시 비밀번호</th></tr></thead><tbody>
     ${issuedCredentials.map(s => `<tr><td>${h(s.id)}</td><td>${h(s.name)}</td><td><code>${h(s.password)}</code></td></tr>`).join('')}</tbody></table></div>
     <button class="btn btn-primary" data-dismiss>전달 완료 · 닫기</button></section>`;
 }
@@ -432,7 +437,7 @@ function importPage(teacher) {
     <p>첫 줄의 열 이름을 유지하고 둘째 줄부터 ${subject} 한 명씩 붙여 넣으세요. ${idLabel}로 로그인합니다.</p>
     <div class="sample-sheet">${columns.map(c => `<span>${c}</span>`).join('')}</div>
     ${teacher ? '<p class="field-help">교사아이디는 영문 또는 숫자로 시작하는 1~64자입니다. 담당반은 학생 명단과 같은 이름으로 입력하세요. 여러 반은 <strong>1학년 1반 | 1학년 2반</strong>, 여러 과목은 <strong>국어 | 독서</strong>처럼 같은 칸에서 | 로 구분하세요. 담당 반과 교과목은 비워도 됩니다. 담임·학년부장 권한은 ‘교사 권한’에서 지정하세요.</p>'
-      : '<p class="field-help">학번과 연락처 열을 텍스트로 지정하면 앞자리 0이 유지됩니다. 연락처는 비워도 됩니다.</p>'}
+      : '<p class="field-help">신입생 가나다순 아이디는 ‘입학·진급’에서 발급하세요. 이 양식은 학번 열의 값을 고정 아이디로 등록합니다. 학번과 연락처 열을 텍스트로 지정하면 앞자리 0이 유지됩니다. 연락처는 비워도 됩니다.</p>'}
     <a href="api/${role}-template.csv" download class="btn btn-outline">${icons.download} CSV 양식 다운로드</a></section>
     <form id="import-${role}s" class="panel journal-panel"><h2>명단 업로드</h2><div class="field"><label>작성한 CSV 파일<input type="file" name="file" accept=".csv,text/csv" required></label></div>
     <p>등록하면 한 사람마다 8자리 임시 비밀번호가 발급됩니다. 중복이나 오류가 있으면 표시된 행을 고쳐 다시 올리세요.</p>
@@ -450,7 +455,7 @@ function accountsPage() {
     <div class="section-head"><h2>${h(target.name)}</h2><span>${target.role === 'teacher' ? '교사' : '학생'} · ${h(target.id)}</span></div>
     ${roomFields(target.rooms,target.role === 'teacher')}${target.role === 'student' ? profileFields(target) : subjectField(target.subjects)}
     <div class="footer-actions"><button type="button" data-panel="accounts" class="btn btn-outline">취소</button><button class="btn btn-primary">저장</button></div></form>`;
-  return `<section class="panel journal-panel roster-panel"><div class="directory-filters"><label>이름 · 학번 · 아이디 검색<input id="account-search" type="search" value="${h(accountQuery)}" placeholder="이름, 학번 또는 교사 아이디"></label>
+  return `<section class="panel journal-panel roster-panel"><div class="directory-filters"><label>이름 · 학번 · 아이디 검색<input id="account-search" type="search" value="${h(accountQuery)}" placeholder="이름, 학번 또는 아이디"></label>
     <label>계정 유형<select id="role-filter">${[['','전체'],['student','학생'],['teacher','교사']].map(([v,t])=>`<option value="${v}" ${v===accountRole?'selected':''}>${t}</option>`).join('')}</select></label>
     <label>정렬<select id="account-order">${[['class','학년 · 반 · 번호순'],['name','이름순'],['id','학번 · 아이디순']].map(([v,t])=>`<option value="${v}" ${v===accountOrder?'selected':''}>${t}</option>`).join('')}</select></label></div>
     <div id="account-results">${accountRows()}</div></section>`;
@@ -507,6 +512,11 @@ async function refresh(goHome=false) {
     result.discovery=await api('school/discover');
     if (epoch!==sessionEpoch||panel!=='discover') return;
   }
+  if (!goHome && panel==='placement' && result.user.role==='admin' && !result.passwordChangeRequired) {
+    const summary=await api('admin/placement',{op:'status'});
+    if (epoch!==sessionEpoch || panel!=='placement') return;
+    result.placement=summary;
+  }
   workspace=result;
   if (goHome) {
     schoolUI.reset();plannerUI.reset();
@@ -537,6 +547,7 @@ root.addEventListener('submit', async event => {
   event.preventDefault();
   if (issuing) return;
   const form = event.target;
+  if (form.dataset.placement) return placementUI.submit(form);
   if (form.dataset.planForm) return plannerUI.submit(form);
   if (form.dataset.school) return schoolUI.submit(form,event.submitter);
   const values = new FormData(form);
@@ -653,7 +664,7 @@ root.addEventListener('change',event => {
 // Forms outside the editor and submission screen also hold unsaved work.
 function markHomeEdit(event) {
   const f=event.target.form;
-  if (f?.matches('[data-plan-form],#activity,#issue-account,#assign-rooms,#import-students,#import-teachers,form.review,[data-school="create"],[data-school="structure"],[data-school="roles"],[data-school="key"]') &&
+  if (f?.matches('[data-placement],[data-plan-form],#activity,#issue-account,#assign-rooms,#import-students,#import-teachers,form.review,[data-school="create"],[data-school="structure"],[data-school="roles"],[data-school="key"]') &&
       !['teacher','query','searchRoom'].includes(event.target.name)) f.dataset.homeEdit='true';
 }
 root.addEventListener('input',markHomeEdit);
@@ -663,6 +674,7 @@ root.addEventListener('click',async event => {
   const button = event.target.closest('button');
   if (!button || issuing) return;
   try {
+    if (button.dataset.placement) return await placementUI.action(button.dataset.placement);
     if (button.dataset.plan) return await plannerUI.action(button);
     if (button.id==='return-home') {
       if (root.querySelector('form[data-submitting],form[data-busy]')) return notify('저장 중입니다. 잠시 후 다시 시도하세요.');
@@ -699,6 +711,7 @@ root.addEventListener('click',async event => {
     else if (button.hasAttribute('data-remove-room')) button.closest('.journal-room-input').remove();
     else if (button.dataset.editRooms) { editingAccount = button.dataset.editRooms; render(); }
     else if (button.dataset.panel) {
+      if (issuedCredentials.length && !confirm('임시 비밀번호를 다시 볼 수 없습니다. 전달을 마치고 이동할까요?')) return;
       schoolUI.reset(); selected=''; issuedCredentials = []; resetTarget = ''; editingAccount = '';
       panel = button.dataset.panel; studentFilter = ''; await refresh(); window.scrollTo(0,0);
     }

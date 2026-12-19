@@ -84,7 +84,7 @@ function temporaryPassword() {
   return Array.from({length:8}, () => alphabet[randomInt(alphabet.length)]).join('');
 }
 
-async function importRoster(db, csv, role) {
+async function importRoster(db, csv, role, recheck) {
   const rows = rosterRows(csv, role);
   const exists = db.prepare('SELECT 1 FROM accounts WHERE id=?');
   function checkConflicts() {
@@ -102,6 +102,7 @@ async function importRoster(db, csv, role) {
   }
   db.exec('BEGIN IMMEDIATE');
   try {
+    recheck?.();
     checkConflicts();
     const account = db.prepare("INSERT INTO accounts(id,name,role,hash,must_change_password) VALUES (?,?,?,?,1)");
     const membership = db.prepare('INSERT INTO memberships(account,room) VALUES (?,?)');
@@ -120,18 +121,19 @@ async function importRoster(db, csv, role) {
   return rows.map(({id,name,password}) => ({id,name,password}));
 }
 
-function importStudents(db, csv) { return importRoster(db, csv, 'student'); }
-function importTeachers(db, csv) { return importRoster(db, csv, 'teacher'); }
+function importStudents(db, csv, recheck) { return importRoster(db, csv, 'student', recheck); }
+function importTeachers(db, csv, recheck) { return importRoster(db, csv, 'teacher', recheck); }
 
-async function resetStudentPassword(db, value) {
+async function resetStudentPassword(db, value, recheck) {
   const id = field(value, 64);
-  const student = db.prepare("SELECT id,name,hash FROM accounts WHERE id=? AND role='student'").get(id);
+  const student = db.prepare("SELECT id,name,hash FROM accounts WHERE id=? AND role='student' AND id NOT IN (SELECT student FROM graduates)").get(id);
   if (!student) reject(404, '학생 계정을 찾을 수 없습니다.');
   const password = temporaryPassword();
   const hash = await passwordHash(password);
   db.exec('BEGIN IMMEDIATE');
   try {
-    const changed = db.prepare("UPDATE accounts SET hash=?,must_change_password=1 WHERE id=? AND role='student' AND hash=?").run(hash,id,student.hash);
+    recheck?.();
+    const changed = db.prepare("UPDATE accounts SET hash=?,must_change_password=1 WHERE id=? AND role='student' AND hash=? AND id NOT IN (SELECT student FROM graduates)").run(hash,id,student.hash);
     if (!changed.changes) reject(409,'이 계정의 비밀번호가 이미 변경되었습니다. 다시 확인해 주세요.');
     db.prepare('DELETE FROM sessions WHERE account=?').run(id);
     db.exec('COMMIT');
@@ -139,4 +141,4 @@ async function resetStudentPassword(db, value) {
   return {id,name:student.name,password};
 }
 
-module.exports = { headers, teacherHeaders, importStudents, importTeachers, resetStudentPassword };
+module.exports = { parseCsv, rosterRows, headers, teacherHeaders, importStudents, importTeachers, resetStudentPassword };

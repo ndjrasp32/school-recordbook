@@ -32,7 +32,7 @@ function openDatabase() {
   db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
   try {
     const { user_version: version } = db.prepare('PRAGMA user_version').get();
-    if (version > 8) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
+    if (version > 9) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
     if (version === 0) {
       db.exec(`CREATE TABLE accounts_next (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
@@ -148,6 +148,7 @@ function openDatabase() {
       UPDATE participants SET state='rejected' WHERE state='pending' AND program IN
         (SELECT program FROM recruitments WHERE started!='');
       PRAGMA user_version=8;`);
+    if (version < 9) require('./placement-schema')(db);
     db.exec('COMMIT; PRAGMA foreign_keys=ON');
     return db;
   } catch (error) {
@@ -213,7 +214,7 @@ function writeProfile(db, id, profile) {
     DO UPDATE SET number=excluded.number,phone=excluded.phone`).run(id, number ? Number(number) : null, phone);
 }
 
-async function addAccount(db, id, name, role, rooms, password, temporary = false, profile, subjects = []) {
+async function addAccount(db, id, name, role, rooms, password, temporary = false, profile, subjects = [], recheck) {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id)) reject(400, '아이디는 영문·숫자로 시작하는 1~64자로 입력해 주세요.');
   if (!managedRoles.includes(role)) reject(400, '교사 또는 학생을 선택해 주세요.');
   name = field(name, 80);
@@ -222,6 +223,7 @@ async function addAccount(db, id, name, role, rooms, password, temporary = false
   const hash = await passwordHash(password);
   db.exec('BEGIN IMMEDIATE');
   try {
+    recheck?.();
     if (db.prepare('SELECT 1 FROM accounts WHERE id=?').get(id)) reject(409, '이미 사용 중인 아이디입니다.');
     db.prepare('INSERT INTO accounts(id,name,role,hash,must_change_password) VALUES (?,?,?,?,?)').run(id, name, role, hash, Number(temporary));
     writeRooms(db, id, rooms);
@@ -260,7 +262,7 @@ function managedAccounts(db) {
   const accounts = new Map();
   const rows = db.prepare(`SELECT a.id,a.name,a.role,m.room,p.number,p.phone FROM accounts a LEFT JOIN memberships m ON m.account=a.id
     LEFT JOIN student_profiles p ON p.account=a.id
-    WHERE a.role IN ('student','teacher') ORDER BY a.name,a.id,m.room`).all();
+    WHERE a.role IN ('student','teacher') AND a.id NOT IN (SELECT student FROM graduates) ORDER BY a.name,a.id,m.room`).all();
   for (const {id,name,role,room,number,phone} of rows) {
     if (!accounts.has(id)) accounts.set(id, { id, name, role, rooms: [] });
     if (room != null) accounts.get(id).rooms.push(room);
@@ -276,7 +278,7 @@ function managedAccounts(db) {
 // overwrite a room change made since it last loaded the list.
 function changeRooms(db, data) {
   const id = field(data.id, 64);
-  const target = db.prepare("SELECT role FROM accounts WHERE id=? AND role IN ('student','teacher')").get(id);
+  const target = db.prepare("SELECT role FROM accounts WHERE id=? AND role IN ('student','teacher') AND id NOT IN (SELECT student FROM graduates)").get(id);
   if (!target) reject(404, '교사 또는 학생 계정을 찾을 수 없습니다.');
   const rooms = normalizeRooms(target.role, data.rooms);
   const current = db.prepare('SELECT room FROM memberships WHERE account=?').all(id).map(row => row.room).sort();

@@ -141,7 +141,7 @@ function createJournal() {
         const data = await readBody(req, 3000);
         const id = field(data.id, 64);
         if (typeof data.password !== 'string' || data.password.length > 256) reject(400, '로그인 정보를 확인해 주세요.');
-        const row = db.prepare('SELECT id,hash FROM accounts WHERE id=?').get(id);
+        const row = db.prepare('SELECT id,hash FROM accounts WHERE id=? AND id NOT IN (SELECT student FROM graduates)').get(id);
         const now = Date.now();
         for (const [key, entry] of failures) if (entry.until <= now) failures.delete(key);
         const keys = ['ip:' + req.socket.remoteAddress, 'account:' + id];
@@ -158,7 +158,7 @@ function createJournal() {
         if (failures.has(keys[0])) failures.get(keys[0]).count--;
         db.prepare('DELETE FROM sessions WHERE expires<=? OR digest=?').run(now, digest(token));
         const fresh = crypto.randomBytes(32).toString('hex');
-        const issued = db.prepare('INSERT INTO sessions(digest,account,expires) SELECT ?,id,? FROM accounts WHERE id=? AND hash=?')
+        const issued = db.prepare('INSERT INTO sessions(digest,account,expires) SELECT ?,id,? FROM accounts WHERE id=? AND hash=? AND id NOT IN (SELECT student FROM graduates)')
           .run(digest(fresh), now + lifetime, id, stored);
         if (!issued.changes) reject(401, '다시 로그인해 주세요.');
         res.setHeader('Set-Cookie', cookie(fresh, lifetime / 1000));
@@ -248,7 +248,7 @@ function createJournal() {
             if (q.get('student')&&!people.length) reject(404,'담당 학생을 확인하세요.');
             const year=structure(db).year;
             const reports=q.get('kind')==='reports';
-            const rows=[['학년도','학급','번호','학번','이름',...(reports?
+            const rows=[['학년도','학급','번호','학생 아이디','이름',...(reports?
               ['활동일','활동·회차','기록 영역','상태','한 일','배운 점','계획','검토 의견','추가 질문과 답변']:programs.areas)]];
             const sections=db.prepare('SELECT area,body FROM student_sections WHERE student=?');
             const entries=db.prepare(`SELECT r.student,r.activity,a.day,a.title,a.category,r.status,r.doing,r.learning,r.next,r.feedback
@@ -293,13 +293,26 @@ function createJournal() {
       }
       if (route.startsWith('/api/admin/')) {
         if (user.role !== 'admin') reject(403, '관리자만 사용할 수 있습니다.');
-        if (req.method !== 'POST' || !['/api/admin/accounts','/api/admin/rooms','/api/admin/import-students','/api/admin/import-teachers','/api/admin/reset-student'].includes(route)) reject(404, '경로를 찾을 수 없습니다.');
+        if (req.method !== 'POST' || !['/api/admin/placement','/api/admin/accounts','/api/admin/rooms','/api/admin/import-students','/api/admin/import-teachers','/api/admin/reset-student'].includes(route)) reject(404, '경로를 찾을 수 없습니다.');
         const data = await readBody(req, 96 * 1024);
-        if (route === '/api/admin/import-students') return json(res, 201, {issued: await importStudents(db, data.csv)});
-        if (route === '/api/admin/import-teachers') return json(res, 201, {issued: await importTeachers(db, data.csv)});
-        if (route === '/api/admin/reset-student') return json(res, 200, {issued: [await resetStudentPassword(db, data.id)]});
+        const checkAdmin=()=>{
+          const active=sessionUser();
+          if (active?.id!==user.id || active.role!=='admin' || active.must_change_password) reject(401,'다시 로그인해 주세요.');
+        };
+        checkAdmin();
+        if (route === '/api/admin/placement') {
+          const result=await require('./placements').processPlacement(db,user,data,checkAdmin);
+          if (data.op==='close') {
+            jobs.clear();
+            res.setHeader('Set-Cookie',cookie('',0));
+          }
+          return json(res,200,result);
+        }
+        if (route === '/api/admin/import-students') return json(res, 201, {issued: await importStudents(db, data.csv, checkAdmin)});
+        if (route === '/api/admin/import-teachers') return json(res, 201, {issued: await importTeachers(db, data.csv, checkAdmin)});
+        if (route === '/api/admin/reset-student') return json(res, 200, {issued: [await resetStudentPassword(db, data.id, checkAdmin)]});
         if (route === '/api/admin/accounts') {
-          await addAccount(db, data.id, data.name, data.role, data.rooms, data.password, true, data.profile, data.subjects);
+          await addAccount(db, data.id, data.name, data.role, data.rooms, data.password, true, data.profile, data.subjects, checkAdmin);
           return json(res, 201, { ok: true });
         }
         db.exec('BEGIN IMMEDIATE');

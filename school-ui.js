@@ -9,6 +9,7 @@ const schoolUI=(()=>{
     profile:'내 계정 정보와 설정을 확인하고 변경하세요.',
     usage:'학생 참여와 교사 활용, 학생부 작성 현황을 학년도 단위로 확인합니다.',
     roles:'교사는 누구나 활동을 개설할 수 있습니다. 담당 학급과 학년을 추가로 지정하세요.',
+    placement:'로그인 아이디는 그대로 두고, 학년도에 따라 학생의 학급과 번호를 관리합니다.',
     structure:'학교의 학년도와 학년별 학급 수를 설정하세요.',
     ai:'학교 공용 키와 개인 키를 구분해 관리합니다. 초안을 만들기 전에 보낼 내용을 확인할 수 있습니다.',
     programs:'직접 개설한 활동의 참여 명단과 중간·최종 보고서를 관리하세요.',
@@ -31,7 +32,7 @@ const schoolUI=(()=>{
   const shortRoom=r=>r.replace('학년 ','-').replace('반','');
   const empty=t=>`<p class="sch-empty">${h(t)}</p>`;
   const table=(head,body)=>`<div class="sch-scroll"><table><thead><tr>${head.map(t=>`<th>${t}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
-  const reset=()=>{state={};};
+  const reset=()=>{state={};placementUI.reset();};
   function dirty(includeEditor=true) {
     if (root.querySelector('form[data-plan-form][data-home-edit]')) return true;
     if (includeEditor&&state.editor?.dirty()) return true;
@@ -53,7 +54,7 @@ const schoolUI=(()=>{
   }
   const roleName=()=>['활동교사',workspace.roles.home.length?'담임':'',workspace.roles.lead.length?'학년부장':''].filter(Boolean).join(' · ');
   function tabs() {
-    if (workspace.user.role==='admin') return [['accounts','계정 관리','users'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
+    if (workspace.user.role==='admin') return [['accounts','계정 관리','users'],['placement','입학·진급','book'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
       ['import','학생 일괄 등록','note'],['import-teachers','교사 일괄 등록','users'],['issue','개별 계정 발급','plus'],['ai','학교 AI 설정','spark']];
     const calendar=['calendar','제출 캘린더','calendar'],notices=['notices','알림','bell'],profile=['profile','내 계정','person'];
     if (workspace.user.role==='student') return [calendar,['activities','활동 기록 쓰기','note'],['discover','활동 신청','plus'],['records','내 기록 모아보기','book'],notices,profile];
@@ -70,7 +71,7 @@ const schoolUI=(()=>{
     if (state.report) return {title:'보고서 검토',subtitle:'학생이 제출한 기록과 추가 답변을 확인하세요.'};
     if (state.annual) {
       const {student:s,home}=state.annual;
-      return {title:h(s.name)+' <span class="ed-name">학생 기록</span>',subtitle:h([s.room,s.number?s.number+'번':'','학번 '+s.id,home?'담임교사':'학년부장'].filter(Boolean).join('　·　'))};
+      return {title:h(s.name)+' <span class="ed-name">학생 기록</span>',subtitle:h([s.room,s.number?s.number+'번':'','아이디 '+s.id,home?'담임교사':'학년부장'].filter(Boolean).join('　·　'))};
     }
     if (state.detail) {
       const p=state.detail.program;
@@ -79,6 +80,7 @@ const schoolUI=(()=>{
     return {};
   }
   function view(id) {
+    if (id==='placement' && workspace.user.role==='admin') return placementUI.view();
     const plan=plannerUI.view(id);
     if (plan) return plan;
     const screen={usage,structure,roles,ai,programs,discover,annual,grade:annual,create}[id];
@@ -239,7 +241,7 @@ const schoolUI=(()=>{
   }
   function picker(grade=0) {
     return `<div class="sch-picker"><div class="sch-search"><label>학급<select name="searchRoom">${opt('','전체 학급')}${opts(workspace.school.rooms.filter(r=>!grade||r.grade===grade).map(r=>r.room))}</select></label>
-      <label>이름 또는 학번<input type="search" name="query" placeholder="이름 또는 학번" maxlength="80"></label>${button('search','학생 검색')}</div>
+      <label>이름·학번·아이디<input type="search" name="query" placeholder="이름·학번·아이디" maxlength="80"></label>${button('search','학생 검색')}</div>
       <div data-results aria-live="polite"></div><div data-chosen></div></div>`;
   }
   function chosen() {
@@ -349,7 +351,7 @@ const schoolUI=(()=>{
     const toolbar=`<div class="annual-tools">
       <form data-school="roster" class="roster-filters">
         <label>${gradeView?'담당 학년 및 학급':'담임 학급'}<select name="room">${opts(choices,room)}</select></label>
-        ${all?'':`<label>학생 검색<input type="search" data-find-student maxlength="80" placeholder="이름 또는 학번"></label>`}
+        ${all?'':`<label>학생 검색<input type="search" data-find-student maxlength="80" placeholder="이름·학번·아이디"></label>`}
       </form>
       <div class="annual-downloads">${gradeView?button('grade-activities','교사별 활동',parseInt(room,10))+button('grade-work','담임 활용 현황',parseInt(room,10)):''}<a class="btn btn-outline" href="${h(url)}" download>${icons.download} 학생부 CSV</a>
       <a class="btn btn-outline" href="${h(url)}&amp;kind=reports" download>${icons.download} 보고서 CSV</a></div></div>`;
@@ -365,8 +367,8 @@ const schoolUI=(()=>{
       }).join('');
       body=table(['학급','학생 수','참여 활동','제출 보고서','학생부 작성 영역',''],grouped);
     } else {
-      body=roster.length?table(['번호','이름','학번','참여 활동','제출 보고서','학생부 작성 영역',''],roster.map(s=>
-        `<tr data-student-line="${h(s.id+' '+s.name)}"><td>${s.number||'—'}</td><td><button class="entry-link" type="button" data-do="student" data-id="${h(s.id)}">${h(s.name)}</button></td><td>${h(s.id)}</td><td>${s.programs}개</td><td>${s.reports}건</td><td>${meter(s.sections,3)}</td><td>${button('student','기록 열기',s.id)}</td></tr>`).join(''))+
+      body=roster.length?table(['번호','이름','아이디','참여 활동','제출 보고서','학생부 작성 영역',''],roster.map(s=>
+        `<tr data-student-line="${h(s.id+' '+s.name+' '+studentCode(s.room,s.number))}"><td>${s.number||'—'}</td><td><button class="entry-link" type="button" data-do="student" data-id="${h(s.id)}">${h(s.name)}</button></td><td>${h(s.id)}</td><td>${s.programs}개</td><td>${s.reports}건</td><td>${meter(s.sections,3)}</td><td>${button('student','기록 열기',s.id)}</td></tr>`).join(''))+
         '<p data-no-results hidden>일치하는 학생이 없습니다.</p>':empty('이 반에 등록된 학생이 없습니다.');
     }
     return box(toolbar+summary+body,'annual-sheet '+(all?'grade-table':'class-table'));

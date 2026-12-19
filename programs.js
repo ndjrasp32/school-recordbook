@@ -53,15 +53,19 @@ function configure(db, data) {
     reject(400,'학년도와 학년별 학급 수를 확인하세요.');
   const old=structure(db);
   if (data.revision!==old.revision) reject(409,'다른 화면에서 학급 구성이 변경되었습니다.');
+  if (db.prepare('SELECT 1 FROM next_placements LIMIT 1').get())
+    reject(409,'저장한 반배정안을 먼저 확정하거나 비워 주세요.');
+  if (year!==old.year && db.prepare('SELECT 1 FROM annual_closures LIMIT 1').get())
+    reject(409,'입학·진급 메뉴에서 다음 학년도로 전환하세요.');
   if (year!==old.year && db.prepare(`SELECT 1 FROM activities UNION ALL SELECT 1 FROM observations
     UNION ALL SELECT 1 FROM student_sections LIMIT 1`).get()) reject(409,'활동이나 학생부가 있는 학년도는 변경할 수 없습니다.');
   const used = db.prepare(`SELECT room FROM memberships UNION SELECT scope FROM staff_roles WHERE kind='home'
-    UNION SELECT room FROM activities`).all();
+    UNION SELECT room FROM current_activities`).all();
   const next=new Set(counts.flatMap((n,g)=>Array.from({length:n},(_,i)=>(g+1)+'학년 '+(i+1)+'반')));
   const prior=new Set(old.rooms.map(r=>r.room));
   if (used.some(r=>prior.has(r.room) && !next.has(r.room)) ||
     db.prepare("SELECT 1 FROM staff_roles WHERE kind='lead' AND CAST(scope AS INTEGER)>?").get(counts.length) ||
-    db.prepare('SELECT 1 FROM programs WHERE grade>?').get(counts.length))
+    db.prepare('SELECT 1 FROM current_programs WHERE grade>?').get(counts.length))
     reject(409,'사용 중인 학급이나 학년은 줄일 수 없습니다. 배정과 활동을 먼저 확인하세요.');
   writeRooms(db,counts);
   db.prepare('UPDATE school_settings SET year=?,revision=revision+1').run(year);
@@ -270,7 +274,7 @@ function annual(db,user,id) {
   assignments.populate(db,reports);
   forms.populate(db,reports);
   const observations=home?db.prepare(`SELECT o.*,a.name AS authorName FROM observations o JOIN accounts a ON o.author=a.id
-    WHERE o.student=? ORDER BY o.day DESC,o.rowid DESC`).all(id):[];
+    WHERE o.student=? AND NOT EXISTS(SELECT 1 FROM closed_entries WHERE kind='observation' AND id=o.id) ORDER BY o.day DESC,o.rowid DESC`).all(id):[];
   const sections=db.prepare(`SELECT s.*,a.name AS editorName FROM student_sections s JOIN accounts a ON a.id=s.editor
     WHERE student=?`).all(id);
   return {student:row,home,lead,programs,reports,observations,sections,recordRules};
@@ -372,8 +376,9 @@ function read(db,user,op,q) {
     if (!query && !room) return [];
     return db.prepare(`SELECT a.id,a.name,m.room,p.number,c.grade FROM accounts a JOIN memberships m ON m.account=a.id
       LEFT JOIN student_profiles p ON p.account=a.id LEFT JOIN school_rooms c ON c.room=m.room
-      WHERE a.role='student' AND (?=0 OR c.grade=?) AND (?='' OR m.room=?) AND (instr(lower(a.name),lower(?))>0 OR instr(lower(a.id),lower(?))>0)
-      ORDER BY c.grade,c.num,p.number,a.id LIMIT 150`).all(grade,grade,room,room,query,query);
+      WHERE a.role='student' AND (?=0 OR c.grade=?) AND (?='' OR m.room=?) AND (instr(lower(a.name),lower(?))>0 OR instr(lower(a.id),lower(?))>0
+        OR (c.grade IS NOT NULL AND p.number IS NOT NULL AND printf('%d%02d%02d',c.grade,c.num,p.number)=?))
+      ORDER BY c.grade,c.num,p.number,a.id LIMIT 150`).all(grade,grade,room,room,query,query,query);
   }
   reject(404,'경로를 찾을 수 없습니다.');
 }

@@ -14,9 +14,9 @@ function profile(db,user) {
   return {
     choices:db.prepare('SELECT DISTINCT subject FROM teacher_subjects ORDER BY subject').all().map(r=>r.subject),
     trash:db.prepare(`SELECT p.id,p.title,p.day,t.removed,'program' kind FROM trashed_programs t
-      JOIN programs p ON p.id=t.id WHERE p.owner=?
+      JOIN current_programs p ON p.id=t.id WHERE p.owner=?
       UNION ALL SELECT a.id,a.title,a.day,t.removed,'classwork' FROM trashed_classwork t
-      JOIN activities a ON a.id=t.id WHERE a.owner=? ORDER BY removed DESC`).all(user.id,user.id)
+      JOIN current_activities a ON a.id=t.id WHERE a.owner=? ORDER BY removed DESC`).all(user.id,user.id)
   };
 }
 
@@ -103,9 +103,9 @@ function update(db,user,op,data) {
   const id=field(data.id,80);
   const program=data.kind==='program';
   if (!program && data.kind!=='classwork') reject(400,'활동 유형을 확인하세요.');
-  const entry=program?db.prepare('SELECT id FROM programs WHERE id=? AND owner=?').get(id,user.id)
-    :db.prepare(`SELECT id FROM activities WHERE id=? AND owner=?
-      AND NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=activities.id)`).get(id,user.id);
+  const entry=program?db.prepare('SELECT id FROM current_programs WHERE id=? AND owner=?').get(id,user.id)
+    :db.prepare(`SELECT id FROM current_activities WHERE id=? AND owner=?
+      AND NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=current_activities.id)`).get(id,user.id);
   if (!entry) reject(404,'직접 개설한 활동을 선택하세요.');
   // Store one tombstone per program. All rounds, answers, files and review
   // histories remain linked, and reappear together on restore.

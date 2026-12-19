@@ -106,7 +106,7 @@ const plannerUI=(()=>{
     const {user,profile,subjects,rooms}=workspace;
     const info=teacher()?[schoolUI.roleName(),rooms.join(', ')]:[rooms[0],profile.number?profile.number+'번':''];
     return `<div class="plan-account"><div><section class="panel journal-panel"><h2>내 정보</h2>
-      <dl>${[[teacher()?'아이디':'학번',user.id],['이름',user.name],[teacher()?'역할 · 담당 반':'학급 · 번호',info.filter(Boolean).join(' · ')]].map(([k,v])=>`<div><dt>${k}</dt><dd>${h(v||'미배정')}</dd></div>`).join('')}</dl>
+      <dl>${[['로그인 아이디',user.id],['이름',user.name],[teacher()?'역할 · 담당 반':'학급 · 번호',info.filter(Boolean).join(' · ')]].map(([k,v])=>`<div><dt>${k}</dt><dd>${h(v||'미배정')}</dd></div>`).join('')}</dl>
       <p>이름과 학급, 권한을 바꾸려면 관리자에게 문의하세요.</p></section>
       <form class="panel journal-panel" data-plan-form="password"><h2>비밀번호 변경</h2>
         <p>변경하면 모든 기기에서 로그아웃됩니다.</p>

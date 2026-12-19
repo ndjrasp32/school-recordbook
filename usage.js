@@ -18,7 +18,7 @@ function usage(db,user) {
   const operators=new Set();
   const students=new Map();
   for (const r of db.prepare(`SELECT a.id,coalesce(min(c.grade),0) grade FROM accounts a
-    LEFT JOIN memberships m ON a.id=m.account LEFT JOIN school_rooms c ON c.room=m.room WHERE a.role='student' GROUP BY a.id`).iterate()) {
+    LEFT JOIN memberships m ON a.id=m.account LEFT JOIN school_rooms c ON c.room=m.room WHERE a.role='student' AND a.id NOT IN (SELECT student FROM graduates) GROUP BY a.id`).iterate()) {
     students.set(r.id,{grade:grades[r.grade],active:false,saved:0});
     grades[r.grade].students++; totals.students++;
   }
