@@ -1,0 +1,502 @@
+'use strict';
+
+// A single open student's edits live only in memory. Each area retains the
+// version editing began from, including when a report is opened and closed.
+function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
+  let data=initial, area=workspace.areas[0], source=workspace.ai.personal?'personal':'shared';
+  const student=data.student.id;
+  const buffers=new Map(),picked=new Map(),targets=new Set();
+  let filter='',routing=false,generating=false,historyRows=[];
+  const areas=workspace.areas;
+  const canPick=r=>r.status==='approved'&&!!(r.doing||r.learning||r.feedback||r.next||hasAnswers(r));
+  const hasAnswers=r=>r.questions?.some(q=>r.answers?.[q.id]?.length);
+  const idOf=r=>r.program||r.activity;
+  const label=a=>a===areas[2]?'행발':a===areas[0]?'자율':a===areas[1]?'진로':a;
+  const keys=['personal','shared'].filter(k=>workspace.ai[k]);
+  const section=a=>data.sections.find(s=>s.area===a);
+  const short=a=>a===workspace.areas[2]?'행발':a;
+  const saved=()=>data.sections.filter(s=>s.body).length;
+  const form=()=>root.querySelector('form[data-school=section]');
+  const modal=()=>root.querySelector('.annual-modal');
+  function buffer(a) {
+    if (!buffers.has(a)) {
+      const row=section(a);
+      buffers.set(a,{text:row?.body||'',version:row?.version||0,extra:false,drafts:[]});
+    }
+    return buffers.get(a);
+  }
+  const changed=a=>buffer(a).text!==(section(a)?.body||'');
+  const dirty=()=>routing||generating||[...buffers.keys()].some(a=>changed(a)||buffer(a).drafts.length||buffer(a).saving);
+  function update(next) {
+    if (!next.home) {picked.clear();targets.clear();for(const b of buffers.values()) b.drafts=[];}
+    for (const a of buffers.keys()) {
+      const b=buffer(a);
+      if (!changed(a)&&!b.drafts.length&&!b.running&&!b.saving) Object.assign(b,{text:next.sections.find(s=>s.area===a)?.body||'',version:next.sections.find(s=>s.area===a)?.version||0});
+    }
+    const stillValid=new Map([...next.reports.filter(canPick).map(r=>[r.activity,r.destination]),...next.observations.map(n=>[n.id,n.area])]);
+    for (const [id,a] of picked) if (stillValid.get(id)!==a) picked.delete(id);
+    data=next;
+  }
+  const button=(op,text,cls='',attr='')=>`<button type="button" data-do="ed-${op}" class="${cls}" ${attr}>${text}</button>`;
+  const sub=(op,text)=>button(op,text,'btn btn-outline');
+  const link=(op,text)=>button(op,text,'ed-link');
+  const date=d=>h(d.slice(5).replace('-','.'));
+  const badge=a=>`<span class="ed-kind k${workspace.areas.indexOf(a)}">${h(short(a))}</span>`;
+  function reportBody(r) {
+    return `<div class="ed-report"><div class="ed-row"><strong>${h(r.stepLabel||'활동 보고서')}</strong>${tag(r.status)}</div>
+    ${[['한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['검토 의견',r.feedback]].filter(x=>x[1]).map(([k,v])=>`<div><b>${k}</b><p>${h(v)}</p></div>`).join('')}
+    ${reportQuestions.review(r)}${r.attachments.length?attachmentList(r.attachments):''}
+    <button class="ed-link" type="button" data-do="report" data-id="${h(r.activity)}" data-who="${h(student)}">보고서 열기 →</button></div>`;
+  }
+  function entries() {
+    const groups=new Map(data.programs.map(p=>[p.id,{...p,reports:[]}]));
+    for (const r of data.reports) {
+      const id=idOf(r);
+      if (!groups.has(id)) groups.set(id,{...r,id,reports:[]});
+      groups.get(id).reports.push(r);
+    }
+    return [...groups.values(),...data.observations.map(o=>({...o,categories:[o.area],destination:o.area,note:true}))]
+      .sort((a,b)=>b.day.localeCompare(a.day));
+  }
+  function eligible(e) {
+    if (!areas.includes(e.destination)) return [];
+    if (e.note) return [e.id];
+    return e.reports.filter(r=>canPick(r)&&(r.doing||r.learning||r.feedback||r.next||buffer(e.destination).extra)).map(r=>r.activity);
+  }
+  function grounds(a) {
+    const reports=data.reports.filter(r=>r.destination===a&&picked.get(r.activity)===a&&canPick(r));
+    const notes=data.observations.filter(n=>n.area===a&&picked.get(n.id)===a);
+    return {reports,notes,count:new Set(reports.map(idOf)).size,n:reports.length+notes.length};
+  }
+  function chosenAreas() {return areas.filter(a=>targets.has(a)&&grounds(a).n);}
+  function pick(ids,a,on) {
+    for (const id of ids) {if (on) picked.set(id,a);else picked.delete(id);}
+    if (on) targets.add(a);
+    else if (!grounds(a).n) targets.delete(a);
+  }
+  function batchBar() {
+    const enabled=chosenAreas();
+    const controls=areas.map(a=>{
+      const g=grounds(a);
+      return `<label class="area-pick"><input type="checkbox" name="targetArea" value="${h(a)}" ${targets.has(a)?'checked':''} ${generating?'disabled':''}>
+        <strong>${h(label(a))}</strong> <span>${g.count}개${g.notes.length?' · 관찰 '+g.notes.length+'건':''}</span></label>`;
+    }).join('');
+    const submit=button('preview',generating?'초안 작성 중…':(enabled.length?enabled.length+'개 영역 ':'')+'전송 내용 확인','btn btn-primary',!enabled.length||generating||routing?'disabled':'');
+    return `<div class="batch-line"><div class="batch-areas"><b>${icons.spark} AI 작성 영역</b>${controls}</div>
+      <div class="batch-go">${keys.length?`<select aria-label="AI 연결" name="source" ${generating?'disabled':''}>${keys.map(k=>`<option value="${k}" ${source===k?'selected':''}>${k==='personal'?'개인':'학교 공용'} · ${h(providers[workspace.ai[k].provider])}</option>`).join('')}</select>${submit}`:
+       '<button type="button" class="btn btn-outline" data-panel="ai">AI 연결 설정</button>'}</div></div>
+      <div class="batch-help">${generating?'영역별로 순서대로 작성하고 있습니다. 이 화면을 유지하세요.':routing?'기록 영역을 저장하고 있습니다.':
+      '연간 기록에서 근거를 고르면 해당 영역이 체크됩니다. 체크한 영역 중 근거가 있는 곳만 작성합니다.'} ${picked.size?link('clear','근거 선택 초기화'):''}</div>`;
+  }
+  const inView=e=>!filter||(e.destination?e.destination===filter:e.categories.includes(filter));
+  function timeline() {
+    const all=entries(),show=all.filter(inView);
+    const options=[...new Set([...areas,...all.flatMap(e=>e.categories)])];
+    return `<div class="ed-row ed-head"><h2>연간 활동 기록</h2>${data.home?link('note','＋ 관찰 기록'):''}</div>
+      <div class="ed-row ed-stats"><span>활동 <b>${show.filter(e=>!e.note).length}</b>　보고서 <b>${show.reduce((n,e)=>n+(e.reports?.length||0),0)}</b>${data.home?'　관찰 <b>'+show.filter(e=>e.note).length+'</b>':''}</span>
+      <select aria-label="기록 영역 필터" data-ed-filter><option value="">전체 영역</option>${options.map(a=>`<option value="${h(a)}" ${a===filter?'selected':''}>${h(short(a))}</option>`).join('')}</select></div>
+      ${data.home?`<div class="proof-tools"><span>확정 보고서와 관찰만 선택</span>${link('all','목록 전체 선택')}${link('none','해제')}</div>`:''}
+      <div class="ed-stream" tabindex="0" aria-label="최근 활동부터 보기">${show.map(e=>{
+        const rows=e.reports||[],ids=eligible(e),some=ids.some(id=>picked.get(id)===e.destination);
+        const multi=e.categories.length>1&&rows.some(canPick);
+        const state=rows.length===1?tag(rows[0].status):rows.length?`<span class="tag tag-blue">확정 ${rows.filter(r=>r.status==='approved').length}/${rows.length}</span>`:'<span class="tag tag-gray">미제출</span>';
+        const name=e.note?'담임 관찰 기록':e.title;
+        const action=data.home?`<div class="pick-side">${ids.length?`<input type="checkbox" name="entry" aria-label="${h(name)} 근거 선택" value="${h(e.id)}" ${ids.every(id=>picked.get(id)===e.destination)?'checked':some?'data-partial':''} ${routing||generating?'disabled':''}>`:''}</div>`:'';
+        const destination=multi&&data.home?`<div class="route-line"><label>학생부 배정<select name="destination" data-entry="${h(e.id)}" aria-label="${h(name)} 기록 영역" ${routing||generating?'disabled':''}>
+          <option value="">영역 선택</option>${e.categories.map(a=>`<option value="${h(a)}" ${e.destination===a?'selected':''}>${h(short(a))}</option>`).join('')}</select></label>
+          <small>${e.destination?'학생별 배정 저장됨':'한 영역을 정해 주세요'}</small></div>`:'';
+        return `<div class="entry-wrap ${some?'has-picked':''}" data-key="${h(e.id)}">${action}<div>
+          <details class="ed-entry"><summary><time datetime="${h(e.day)}" title="${h(e.day)}">${date(e.day)}</time>
+          <span class="ed-event"><strong>${h(name)}</strong>
+          <span>${e.categories.map(badge).join('')}<span>${h(e.note?e.authorName:e.teacher)} 교사</span></span></span>
+          ${e.note?'<span class="tag tag-gray">관찰</span>':state}<i aria-hidden="true"></i></summary>
+          ${e.note?`<div class="ed-report"><p>${h(e.body)}</p></div>`:rows.length?rows.map(r=>`${data.home&&rows.length>1&&ids.includes(r.activity)?`<label class="inline-check round-pick"><input type="checkbox" name="roundPick" value="${h(r.activity)}" ${picked.has(r.activity)?'checked':''} ${routing||generating?'disabled':''}>${h(r.stepLabel)} 근거로 사용</label>`:''}${reportBody(r)}`).join(''):'<div class="ed-report">참여 중이며 제출한 보고서가 없습니다.</div>'}</details>${destination}</div></div>`;
+      }).join('')||'<p class="sch-empty">이 영역에 활동 기록이 없습니다.</p>'}</div>`;
+  }
+  function tabs() {
+    return areas.map(a=>{
+      const b=buffer(a);
+      const marker=b.running?'작성 중':b.drafts.length?'새 초안 '+b.drafts.length:b.error?'확인':changed(a)?'수정 중':section(a)?.body?icons.check:'';
+      return button('area',h(short(a))+`<span class="ed-mark">${marker}</span>`,'ed-tab',`data-id="${h(a)}" aria-pressed="${area===a}"`);
+    }).join('');
+  }
+  function proofControls() {
+    const b=buffer(area),g=grounds(area),reports=data.reports.filter(r=>r.categories.includes(area));
+    const hasEntries=reports.length||data.programs.some(p=>p.categories.includes(area))||data.observations.some(n=>n.area===area);
+    const hasExtra=reports.some(r=>r.status==='approved'&&hasAnswers(r));
+    return `<div class="ed-proof">
+      <div class="ed-row"><strong>${h(label(area))} 근거　활동 ${g.count}개 · 관찰 ${g.notes.length}건</strong>${g.n&&keys.length&&!generating&&!routing?link('preview-one','이 영역만 작성'):''}</div>
+      <div class="ed-guidance">${!hasEntries?'이 영역에 활동 기록이 없습니다.':!g.n?'연간 기록에서 사용할 활동이나 관찰을 선택하세요.':'활동은 3개 안팎을 권장하며 개수 제한은 없습니다. 교사 평가도 함께 반영합니다.'}</div>
+      ${hasExtra?`<label class="inline-check"><input type="checkbox" name="includeExtra" ${b.extra?'checked':''} ${generating?'disabled':''}>추가 질문과 답변도 포함</label>`:''}
+      </div>`;
+  }
+  function status() {
+    const b=buffer(area),row=section(area);
+    if (b.saving) return '저장 중…';
+    if (b.running) return 'AI 초안 작성 중…';
+    if (b.drafts.length) return '미적용 초안은 이 학생 화면을 떠나면 사라집니다.';
+    if (changed(area)) return b.ai?(b.text===b.original?'AI 초안 · 저장 전':'AI 초안 수정 중 · 저장 전'):'수정 중 · 저장 전';
+    return row?'저장됨 · '+h(row.editorName)+' · '+h(localTime(row.updated)):'아직 저장된 내용이 없습니다.';
+  }
+  function draftValid(draft,a) {
+    return draft.ids.every(id=>data.reports.some(r=>r.activity===id&&r.destination===a&&r.status==='approved'));
+  }
+  function sourceTitles(item) {
+    const names=new Map();
+    for (const r of data.reports) if (item.reportIds.includes(r.activity)) {
+      names.set(idOf(r),data.programs.find(p=>p.id===r.program)?.title||r.title);
+    }
+    return [...names.values(),...(item.observationIds.length?['담임 관찰 '+item.observationIds.length+'건']:[])].join(' · ');
+  }
+  function editor() {
+    const b=buffer(area),draft=b.drafts[b.index||0];
+    return `<div class="ed-row ed-head"><h2>학생부 작성</h2>${link('summary','저장본 보기 '+saved()+' / 3')}</div>
+      <div class="ed-tabs" role="group" aria-label="학생부 영역">${tabs()}</div>
+      <form data-school="section" autocomplete="off">${data.home?proofControls():''}
+      ${b.drafts.length?`<section class="ed-proposal">
+        <div class="ed-row"><strong>AI 초안 · 적용 전</strong>${b.drafts.length>1?`<select name="draftIndex" aria-label="비교할 초안">${b.drafts.map((d,i)=>`<option value="${i}" ${i===b.index?'selected':''}>초안 ${b.drafts.length-i} · ${h(d.time)}</option>`).join('')}</select>`:''}</div>
+        <small class="draft-sources">작성 근거　${h(draft.sources)}</small>
+        <p>${h(draft.text)}</p>
+        ${draftValid(draft,area)?'':'<p class="ed-over">근거의 배정이 바뀌었습니다. 확인 후 이 영역의 초안을 다시 작성하세요.</p>'}
+        <div class="ed-row">${link('discard','초안 버리기')}${draftValid(draft,area)?(b.text?sub('append','기존 문장에 덧붙이기'):'')+sub('apply',b.text?'새 초안으로 바꾸기':'편집란에 적용'):''}</div></section>`:''}
+      ${b.fullDraft?`<details class="ed-long"><summary>한도에 맞춰 끝 문장을 덜어냈습니다. AI 원문 보기</summary><p>${h(b.fullDraft)}</p>${link('full','원문을 편집란에 넣기')}</details>`:''}
+      <div class="ed-row ed-label"><label for="ed-body">${h(area===workspace.areas[0]?'자율·자치활동':area)}</label><output for="ed-body" data-ed-count>${count(b.text)}</output></div>
+      <textarea id="ed-body" name="body" maxlength="6000" rows="8" required placeholder="${data.home&&keys.length&&grounds(area).n?'직접 작성하거나 위에서 전송 내용을 확인한 뒤 AI 초안을 만들어 보세요.':'근거를 확인하고 이 영역의 학생부 문장을 작성하세요.'}" ${b.saving?'readonly':''}>${h(b.text)}</textarea>
+      <div class="ed-limit-note">${data.recordRules.year}학년도 고등학교 기준 · 한글 3, 영문·숫자·줄바꿈 1바이트</div>
+      <div class="ed-over" role="alert" data-ed-warning>${warning(b.text)}</div>
+      <p class="form-message" role="alert">${h(b.error||'')}</p>
+      <div class="ed-row ed-foot"><div><span role="status" data-ed-status>${status()}</span>
+      ${button('undo','되돌리기','ed-link',(!changed(area)&&b.before===undefined)||b.saving?'hidden':'')} ${section(area)?.version>1?link('history','이전 저장본'):''}</div>
+      <button type="submit" class="btn btn-primary" ${b.saving||!changed(area)||!b.text.trim()||exceeds(b.text)?'disabled':''}>${h(short(area))} 저장</button></div></form>`;
+  }
+  function view() {
+    return `<div class="ed-toolbar"><div>${sub('back','← 학급 명단')}<button class="ed-link ed-jump" type="button" data-do="ed-jump">학생부 작성 ↓</button></div>
+      <div>${link('json','확정 근거 JSON')}${sub('csv',icons.download+' 학생부 CSV')}</div></div>
+      ${data.home?'<section class="batch-bar">'+batchBar()+'</section>':''}
+      <section class="ed-spread"><div class="ed-list">${timeline()}</div><div class="ed-editor">${editor()}</div></section>
+      <dialog class="q-modal annual-modal" aria-labelledby="ed-modal-title"></dialog>`;
+  }
+
+  const limit=()=>data.recordRules.limits[area];
+  const size=text=>new TextEncoder().encode(text.replace(/\r\n?/g,'\n')).length;
+  const exceeds=text=>size(text)>limit();
+  const fmt=n=>n.toLocaleString('ko-KR');
+  function count(text) {
+    return `<span class="${exceeds(text)?'ed-over':''}">${fmt(size(text))} / ${fmt(limit())} 바이트</span>`;
+  }
+  const warning=text=>exceeds(text)?`${fmt(size(text)-limit())}바이트 초과했습니다. 문장을 줄인 뒤 저장하세요.`:'';
+  // Keep the original available for inspection. Never slice a Hangul
+  // syllable, a word or a sentence, even when a provider ignores its limit.
+  function applyDraft(a,b,text) {
+    delete b.fullDraft;
+    b.before=b.text;
+    const max=data.recordRules.limits[a];
+    if (size(text)>max) {
+      let end=0;
+      for (const match of text.matchAll(/[.!?。！？](?=\s|$)/gu)) {
+        if (size(text.slice(0,match.index+1))>max) break;
+        end=match.index+1;
+      }
+      if (end) {b.fullDraft=text;text=text.slice(0,end);}
+    }
+    Object.assign(b,{text,original:text,ai:true,error:''});
+  }
+  function input(el) {
+    if (el.id!=='ed-body') return;
+    const f=el.form,b=buffer(area);
+    b.text=el.value;
+    f.querySelector('[data-ed-count]').innerHTML=count(b.text);
+    f.querySelector('[data-ed-warning]').textContent=warning(b.text);
+    f.querySelector('[data-ed-status]').innerHTML=status();
+    f.querySelector('[data-do=ed-undo]').hidden=!changed(area)&&b.before===undefined;
+    f.querySelector('[type=submit]').disabled=b.saving||!changed(area)||!b.text.trim()||exceeds(b.text);
+    root.querySelector('.ed-tabs').innerHTML=tabs();
+  }
+  function refreshList(reset=false) {
+    if (!active()||!form()) return;
+    const previous=root.querySelector('.ed-stream');
+    const y=reset?0:previous.scrollTop;
+    const expanded=new Set([...previous.querySelectorAll('.ed-entry[open]')].map(el=>el.closest('[data-key]').dataset.key));
+    root.querySelector('.ed-list').innerHTML=timeline();
+    const list=root.querySelector('.ed-stream');
+    for (const row of list.querySelectorAll('.entry-wrap')) if (expanded.has(row.dataset.key)) row.querySelector('details').open=true;
+    for (const check of list.querySelectorAll('[data-partial]')) check.indeterminate=true;
+    list.scrollTop=y;
+  }
+  function refreshPicks() {
+    if (!active()||!form()||!data.home) return;
+    root.querySelector('.batch-bar').innerHTML=batchBar();
+    form().querySelector('.ed-proof').outerHTML=proofControls();
+    refreshList();
+  }
+  async function setDestination(el) {
+    const entry=el.dataset.entry,next=el.value,e=entries().find(r=>r.id===entry);
+    const previous=e.destination;
+    el.value=previous;
+    if (generating||routing||next===previous) return;
+    if (previous&&!confirm('이 학생의 활동 배정을 변경할까요? 기존 학생부 문장과 이미 만든 초안은 바뀌지 않습니다.')) return;
+    routing=true;refreshPicks();
+    try {
+      await post('destination',{student,entry,area:next,previous});
+      if(!active()) return;
+      for (const p of data.programs) if (p.id===entry) p.destination=next;
+      for (const r of data.reports) if (idOf(r)===entry) {r.destination=next;picked.delete(r.activity);}
+      if (previous&&!grounds(previous).n) targets.delete(previous);
+      if (next) {
+        if (filter&&filter!==next) {filter=next;area=next;}
+        const ids=eligible(entries().find(r=>r.id===entry));
+        if (ids.length) pick(ids,next,true);
+      }
+      notify(next?h(short(next))+'에 배정했습니다.':'영역 배정을 해제했습니다.');
+    } catch(err) {if (active()) failed(err);}
+    finally {routing=false;redraw();refreshPicks();}
+  }
+  function change(el) {
+    if (el.hasAttribute('data-ed-filter')) {filter=el.value;refreshList(true);return;}
+    if (el.name==='confirm') {modal().querySelector('[data-do=ed-generate]').disabled=!el.checked;return;}
+    if (el.name==='draftIndex') {buffer(area).index=Number(el.value);redraw();return;}
+    if (generating||routing) return;
+    if (el.name==='source') {source=el.value;return;}
+    if (el.name==='destination') {setDestination(el);return;}
+    if (el.name==='targetArea') {
+      if (el.checked) {
+        targets.add(el.value);area=el.value;filter=area;redraw();refreshList(true);
+      } else targets.delete(el.value);
+    } else if (el.name==='includeExtra') {
+      buffer(area).extra=el.checked;
+      if (!el.checked) for(const r of data.reports) if(r.destination===area&&!(r.doing||r.learning||r.next||r.feedback)) picked.delete(r.activity);
+    } else if (['entry','roundPick'].includes(el.name)) {
+      const e=entries().find(r=>r.id===el.closest('[data-key]').dataset.key);
+      pick(el.name==='entry'?eligible(e):[el.value],e.destination,el.checked);
+    } else return;
+    refreshPicks();
+  }
+  function redraw(a=area) {
+    if (!active()||!form()) return;
+    if (area===a) {
+      const box=form().elements.body;
+      const focus=document.activeElement===box;
+      const start=box.selectionStart,end=box.selectionEnd,y=box.scrollTop;
+      root.querySelector('.ed-editor').innerHTML=editor();
+      if (focus) {
+        const next=form().elements.body;
+        next.focus({preventScroll:true});next.setSelectionRange(start,end);next.scrollTop=y;
+      }
+    } else root.querySelector('.ed-tabs').innerHTML=tabs();
+  }
+  function open(title,html) {
+    const d=modal();
+    d.innerHTML=`<div class="ed-row ed-head"><h2 id="ed-modal-title">${h(title)}</h2>${button('close','×','ed-x','aria-label="닫기"')}</div>${html}`;
+    d.oncancel=e=>{if (!canClose()) e.preventDefault();};
+    d.onclose=()=>{if(!d.open) d.replaceChildren();};
+    d.showModal();
+    return d;
+  }
+  function canClose() {
+    const f=modal().querySelector('form[data-school=observation]');
+    return !f||(!f.dataset.busy&&(!f.elements.body.value.trim()||confirm('저장하지 않은 관찰 내용을 버릴까요?')));
+  }
+  function overview() {
+    open(data.student.name+' · 학생부 저장본',`<div class="ed-row ed-caption"><span>${workspace.school.year}학년도 · ${h(data.student.room)} · ${h(student)}</span>${sub('csv',icons.download+' 학생부 CSV')}</div>
+    ${workspace.areas.map(a=>`<article class="ed-final"><div class="ed-row"><h3>${h(a)}</h3>${button('switch','편집 →','ed-link',`data-id="${h(a)}"`)}</div>
+    <p>${h(section(a)?.body||'아직 저장된 문장이 없습니다.')}</p>${section(a)?`<small>${fmt(size(section(a).body))} / ${fmt(data.recordRules.limits[a])} 바이트　·　${h(section(a).editorName)} · ${h(localTime(section(a).updated))}</small>`:''}</article>`).join('')}
+    ${dirty()?'<p>저장 전 변경 사항은 이 화면과 CSV에 포함되지 않습니다.</p>':''}`);
+  }
+  function note() {
+    open('담임 관찰 기록 추가',`<form data-school="observation" autocomplete="off"><div class="sch-pair">
+      <label>관찰일<input name="day" type="date" required min="${h(workspace.school.from)}" max="${h(lastDay())}" value="${defaultActivityDay()}"></label>
+      <label>관련 영역<select name="area">${workspace.areas.map(a=>`<option ${area===a?'selected':''}>${h(a)}</option>`).join('')}</select></label></div>
+      <label>관찰 내용<textarea name="body" rows="5" required maxlength="4000" placeholder="관찰한 행동과 상황을 구체적으로 기록하세요."></textarea></label>
+      <p class="form-message" role="alert"></p><button class="btn btn-primary" type="submit">관찰 기록 저장</button></form>`);
+  }
+  async function save(f) {
+    const a=area,b=buffer(a);
+    if (f.dataset.school==='observation') {
+      const fields=Object.fromEntries(new FormData(f));
+      f.elements.body.readOnly=true;
+      try {
+        const {observation}=await post('observation',{...fields,student});
+        if (!active()||!f.isConnected) return;
+        data.observations.unshift(observation);
+        modal().close();
+        filter=fields.area;refreshPicks();
+        notify('관찰 기록을 저장했습니다.');
+      } finally {f.elements.body.readOnly=false;}
+      return;
+    }
+    if (b.saving||!changed(a)||exceeds(b.text)) return;
+    b.saving=true;b.error='';
+    f.elements.body.readOnly=true;
+    try {
+      const {section:row}=await post('section',{student,area:a,body:b.text,version:b.version});
+      if (!active()) return;
+      data.sections=data.sections.filter(s=>s.area!==a).concat(row);
+      Object.assign(b,{version:row.version,text:row.body,ai:false});
+      delete b.before;delete b.original;delete b.fullDraft;
+      notify(short(a)+' 저장 완료');
+    } catch(err) {
+      b.error=err.message;
+      throw err;
+    } finally {
+      b.saving=false;
+      redraw(a);
+      if (active()&&form()) root.querySelector('[data-do=ed-summary]').textContent='저장본 보기 '+saved()+' / 3';
+    }
+  }
+  let pending;
+  function payload(which) {
+    return {student,source,items:which.map(a=>{
+      const {reports,notes}=grounds(a);
+      return {area:a,includeExtra:buffer(a).extra,reportIds:reports.map(r=>r.activity),observationIds:notes.map(r=>r.id)};
+    })};
+  }
+  async function preview(only=false) {
+    if (generating||routing||!data.home) return;
+    if (!keys.length) throw Error('AI 연결 설정에서 공용 또는 개인 키를 먼저 등록하세요.');
+    const which=only?[area]:chosenAreas();
+    if (!which.length||which.some(a=>!grounds(a).n)) throw Error('먼저 사용할 근거를 선택하세요.');
+    const params=payload(which),before=form(),snapshot=JSON.stringify(params);
+    const proof=await post('preview-batch',params);
+    if (!active()||!before.isConnected||modal().open||generating||routing||
+      snapshot!==JSON.stringify(payload(only?[area]:chosenAreas()))) return;
+    pending={...params,items:params.items.map((r,i)=>({...r,hash:proof.items[i].hash}))};
+    const p=proof.items[0];
+    open('AI 전송 내용 확인 · '+which.length+'개 영역',`<div class="ed-row ed-caption"><strong>${h(providers[p.provider])} · ${h(p.model)}</strong><span>영역별 1회씩 총 ${which.length}회 요청</span></div>
+      ${proof.items.map((r,i)=>`<section class="batch-preview"><h3>${h(r.area)}</h3><small>활동 ${r.activities}개 · 보고서 ${r.reports}건 · 관찰 ${r.notes}건</small>
+        <div class="draft-sources">선택 근거　${h(sourceTitles(params.items[i]))}</div>
+        <pre tabindex="0">${h(r.prompt)}</pre></section>`).join('')}
+      <p class="ed-warning">위 본문만 외부 AI에 보냅니다. 기존 학생부 문장과 첨부파일은 전송하지 않습니다. 이름, 연락처 등 개인정보가 있으면 해당 근거를 제외하세요.</p>
+      <label class="inline-check"><input type="checkbox" name="confirm">모든 영역의 전송 내용과 개인정보를 확인했습니다.</label>
+      <p class="form-message" role="alert"></p>
+      <div class="ed-actions">${sub('close','취소')}${button('generate',icons.spark+' '+which.length+'개 영역 초안 생성','btn btn-primary','disabled')}</div>`);
+  }
+  async function generate() {
+    const d=modal(),request=pending;
+    if (!request||!d.open||!d.querySelector('[name=confirm]')?.checked||generating||routing) return;
+    pending=null;generating=true;
+    const which=request.items.map(r=>r.area);
+    for (const a of which) Object.assign(buffer(a),{running:true,error:''});
+    d.close();
+    if (!which.includes(area)) area=which[0];
+    redraw();refreshPicks();
+    try {
+      const {id}=await post('generate-batch',{...request,confirm:true});
+      while(active()) {
+        await new Promise(r=>setTimeout(r,1200));
+        if (!active()) return;
+        const job=await get('job',{id});
+        if (!active()) return;
+        for (const item of job.items||[]) {
+          const b=buffer(item.area);
+          if (!b.running||!['done','failed'].includes(item.state)) continue;
+          b.running=false;
+          if (item.state==='done') {
+            const original=request.items.find(r=>r.area===item.area);
+            b.drafts.unshift({text:item.text,ids:original.reportIds,sources:sourceTitles(original),time:new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})});
+            b.index=0;
+          } else b.error=item.reason==='changed'?'배정 또는 근거가 변경되었습니다. 다시 확인하세요.':'초안을 만들지 못했습니다. 키와 모델, 사용 한도를 확인하세요.';
+          redraw(item.area);
+        }
+        if (job.state==='running') continue;
+        if (job.state!=='done') throw Error('초안 요청 상태를 확인할 수 없습니다.');
+        const ok=job.items.filter(i=>i.state==='done').length;
+        notify('초안 '+ok+'개 도착'+(ok<which.length?' · 실패 '+(which.length-ok)+'개':'')+' · 기존 문장은 유지됩니다.');
+        return;
+      }
+    } catch(e) {
+      if (!active()) return;
+      for (const a of which) if (buffer(a).running) buffer(a).error=e.message;
+      failed(e);
+    } finally {
+      generating=false;
+      for (const a of which) buffer(a).running=false;
+      if (active()) {redraw();refreshPicks();}
+    }
+  }
+  async function history(more=false) {
+    const a=area,params={student,area:a};
+    if (more) params.before=historyRows.at(-1).version;
+    const data=await get('history',params);
+    if (!active()||!form()||area!==a||(!more&&modal().open)||(more&&!modal().open)) return;
+    historyRows=more?[...historyRows,...data.rows]:data.rows;
+    const rows=data.rows.map(r=>`<article class="ed-final"><div class="ed-row"><strong>버전 ${r.version} · ${h(r.editorName)}</strong><small>${h(localTime(r.updated))}</small></div>
+      <p>${h(r.body)}</p>${button('restore','편집란에 불러오기','ed-link',`data-id="${r.version}"`)}</article>`).join('');
+    const tail=data.more?sub('older','이전 기록 더 보기'):'';
+    if (more) modal().querySelector('[data-do=ed-older]').outerHTML=rows+tail;
+    else open(short(a)+' · 이전 저장본',`<p class="ed-caption">불러와도 현재 저장본은 유지됩니다. 검토 후 저장하면 새 버전이 됩니다.</p>${rows||'<p>이전 저장본이 없습니다.</p>'}${tail}`);
+  }
+  async function download(kind) {
+    await privateDownload(kind==='json'?'evidence':'download',{student,room:data.student.room},
+      kind==='json'?'확정근거.json':'학생부.csv',active);
+  }
+  async function action(el) {
+    const op=el.dataset.do.slice(3),b=buffer(area);
+    if (op==='close'&&canClose()) modal().close();
+    if (op==='summary') overview();
+    if (op==='note') note();
+    if (op==='jump') root.querySelector('.ed-editor').scrollIntoView({block:'start'});
+    if (op==='json'||op==='csv') await download(op);
+    if (op==='switch'||op==='area') {
+      if (op==='switch') modal().close();
+      area=el.dataset.id;filter=area;
+      redraw();refreshList(true);
+      if (op==='switch') root.querySelector('.ed-editor').scrollIntoView({block:'nearest'});
+      root.querySelector('.ed-tab[aria-pressed=true]').focus({preventScroll:true});
+    }
+    if (['all','none','clear'].includes(op)&&!generating&&!routing) {
+      if (op==='clear') {picked.clear();targets.clear();}
+      else for (const entry of entries()) {
+        if (!inView(entry)) continue;
+        const ids=eligible(entry);
+        if (ids.length) pick(ids,entry.destination,op==='all');
+      }
+      refreshPicks();
+    }
+    if (op==='preview'||op==='preview-one') await preview(op==='preview-one');
+    if (op==='generate') await generate();
+    if (op==='history'||op==='older') await history(op==='older');
+    if (op==='restore'&&!b.saving) {
+      const row=historyRows.find(r=>r.version===Number(el.dataset.id));
+      if (row&&(!changed(area)||confirm('편집 중인 문장을 이전 저장본으로 바꿀까요?'))) {
+        b.before=b.text;b.text=row.body;b.ai=false;b.error='';delete b.fullDraft;modal().close();redraw();
+      }
+    }
+    if (op==='discard'&&b.drafts.length&&confirm('선택한 AI 초안만 버릴까요?')) {
+      b.drafts.splice(b.index,1);b.index=0;redraw();
+    }
+    if ((op==='apply'||op==='append')&&!b.saving&&b.drafts.length) {
+      const draft=b.drafts[b.index];
+      if (routing||!draftValid(draft,area)) return;
+      if (op==='append') {
+        b.before=b.text;
+        b.text=[b.text.trimEnd(),draft.text.trim()].filter(Boolean).join(' ');
+        b.original=b.text;b.ai=true;b.error='';delete b.fullDraft;
+      } else {
+        if (b.text&&!confirm('편집란을 새 초안으로 바꿀까요? 저장 전까지 되돌릴 수 있습니다.')) return;
+        applyDraft(area,b,draft.text);
+      }
+      b.drafts.splice(b.index,1);b.index=0;
+      redraw();
+    }
+    if (op==='full'&&b.fullDraft&&!b.saving&&(b.text===b.original||confirm('수정한 문장을 AI 원문으로 바꿀까요?'))) {
+      b.text=b.fullDraft;b.original=b.text;delete b.fullDraft;redraw();
+    }
+    if (op==='undo'&&!b.saving&&confirm('저장하지 않은 변경을 되돌릴까요?')) {
+      b.text=b.before??section(area)?.body??'';delete b.before;delete b.fullDraft;b.ai=false;b.error='';redraw();
+    }
+  }
+  return {view,update,dirty,input,change,action,save};
+}
+
+
+async function privateDownload(op,params,name,active) {
+  const response=await fetch('api/school/'+op,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(params)});
+  if (!response.ok) throw Object.assign(Error('다운로드 권한과 로그인을 확인하세요.'),{status:response.status});
+  const blob=await response.blob();
+  if (!active()) return;
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='school-'+workspace.school.year+'-'+name;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+}

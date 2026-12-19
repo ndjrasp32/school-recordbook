@@ -1,0 +1,353 @@
+'use strict';
+const { randomUUID } = require('node:crypto');
+const { reject, field, subjectsOf } = require('./account-store');
+const { structure, writeRooms, roles, yearSpan } = require('./school-store');
+const { studentInfo, staffAccess, reportAccess, kstMinute } = require('./report-access');
+const assignments = require('./assignments');
+const forms = require('./report-forms');
+
+const areas = ['자율활동','진로활동','행동특성 및 종합의견'];
+const categories = [...areas,'기타','교과세특'];
+// The existing category column is also printed on rosters and exported to CSV.
+// Only fixed labels in canonical order can be combined. No parsing of free text.
+const separator=' · ';
+function categoryOf(data,allowed=categories) {
+  const chosen=data.categories===undefined?[data.category]:data.categories;
+  if (!Array.isArray(chosen)||!chosen.length||chosen.length>areas.length||
+      new Set(chosen).size!==chosen.length||chosen.some(v=>!allowed.includes(v))||
+      (chosen.length>1&&chosen.some(v=>!areas.includes(v)))) reject(400,'학생부 영역을 선택하세요. 기타와 교과세특은 각각 단독으로 선택합니다.');
+  return categories.filter(a=>chosen.includes(a)).join(separator);
+}
+
+// Ministry of Education, high school handbook 2026 p.208. Recheck against
+// the 2027 handbook before opening the new academic year.
+const recordRules={year:2026,limits:{'자율활동':1500,'진로활동':1500,'행동특성 및 종합의견':900}};
+function sectionBody(value,area) {
+  const text=field(value,6000).replace(/\r\n?/g,'\n');
+  const max=recordRules.limits[area],used=Buffer.byteLength(text,'utf8');
+  if (used>max) reject(400,area+'의 한도는 '+max+'바이트입니다. '+(used-max)+'바이트를 줄여 주세요.');
+  return text;
+}
+
+function requireRole(user, role) {
+  if (user.role!==role) reject(403,'이 작업을 수행할 권한이 없습니다.');
+}
+
+function checkDate(day, from, until) {
+  if (typeof day!=='string' || !/^\d{4}-\d\d-\d\d$/.test(day) || !Number.isFinite(Date.parse(day)) ||
+    new Date(day).toISOString().slice(0,10)!==day || day<from || day>=until)
+    reject(400,'해당 학년도 안의 날짜를 선택하세요.');
+}
+
+function deadline(value) {
+  if (typeof value!=='string' || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(value))
+    reject(400,'마감 일시를 확인하세요.');
+  checkDate(value.slice(0,10),'2000-01-01','2200-01-01');
+  return value;
+}
+
+function configure(db, data) {
+  const {counts,year} = data;
+  if (!Array.isArray(counts) || counts.length<1 || counts.length>12 ||
+      counts.some(n=>!Number.isInteger(n)||n<1||n>99) || !Number.isInteger(year) || year<2000 || year>2198)
+    reject(400,'학년도와 학년별 학급 수를 확인하세요.');
+  const old=structure(db);
+  if (data.revision!==old.revision) reject(409,'다른 화면에서 학급 구성이 변경되었습니다.');
+  if (year!==old.year && db.prepare(`SELECT 1 FROM activities UNION ALL SELECT 1 FROM observations
+    UNION ALL SELECT 1 FROM student_sections LIMIT 1`).get()) reject(409,'활동이나 학생부가 있는 학년도는 변경할 수 없습니다.');
+  const used = db.prepare(`SELECT room FROM memberships UNION SELECT scope FROM staff_roles WHERE kind='home'
+    UNION SELECT room FROM activities`).all();
+  const next=new Set(counts.flatMap((n,g)=>Array.from({length:n},(_,i)=>(g+1)+'학년 '+(i+1)+'반')));
+  const prior=new Set(old.rooms.map(r=>r.room));
+  if (used.some(r=>prior.has(r.room) && !next.has(r.room)) ||
+    db.prepare("SELECT 1 FROM staff_roles WHERE kind='lead' AND CAST(scope AS INTEGER)>?").get(counts.length) ||
+    db.prepare('SELECT 1 FROM programs WHERE grade>?').get(counts.length))
+    reject(409,'사용 중인 학급이나 학년은 줄일 수 없습니다. 배정과 활동을 먼저 확인하세요.');
+  writeRooms(db,counts);
+  db.prepare('UPDATE school_settings SET year=?,revision=revision+1').run(year);
+}
+
+function assign(db, data) {
+  const id=field(data.teacher,64);
+  if (!db.prepare("SELECT 1 FROM accounts WHERE id=? AND role='teacher'").get(id)) reject(404,'교사 계정을 선택하세요.');
+  const current=roles(db,id);
+  if (!data.previous || ['home','lead'].some(k=>JSON.stringify(data.previous[k])!==JSON.stringify(current[k])))
+    reject(409,'권한이 변경되었습니다. 새로고침해 주세요.');
+  const school=structure(db);
+  if (!Array.isArray(data.home) || !Array.isArray(data.lead) ||
+    data.home.some(s=>!school.rooms.some(r=>r.room===s)) || data.lead.some(g=>!Number.isInteger(g)||g<1||g>school.counts.length))
+    reject(400,'지정할 학년과 학급을 확인하세요.');
+  db.prepare('DELETE FROM staff_roles WHERE teacher=?').run(id);
+  const put=db.prepare('INSERT INTO staff_roles VALUES (?,?,?)');
+  for (const kind of ['home','lead']) for (const scope of new Set(data[kind])) put.run(id,kind,String(scope));
+}
+
+function create(db, user, data) {
+  const {grade,mode,capacity,day,steps}=data;
+  const category=categoryOf(data);
+  const school=structure(db);
+  const title=field(data.title,160), guide=field(data.guide,4000), subject=field(data.subject??'',80,false);
+  checkDate(day,school.from,school.until);
+  if (subject && !subjectsOf(db,user.id).includes(subject)) reject(400,'기록 영역 또는 담당 교과목을 확인하세요.');
+  if (!Number.isInteger(grade)||grade<0||grade>school.counts.length||!['direct','first','select'].includes(mode))
+    reject(400,'참여 대상과 모집 방식을 확인하세요.');
+  if (!Number.isInteger(capacity)||capacity<1||capacity>10000) reject(400,'정원은 1~10,000명입니다.');
+  const closes=mode==='direct'?'':deadline(data.closes);
+  if (closes && (closes<kstMinute()||closes.slice(0,10)>=school.until)) reject(400,'신청 마감을 현재 이후로 지정하세요.');
+  if (!Array.isArray(steps)||steps.length<1||steps.length>21) reject(400,'중간 보고는 0~20회, 최종 보고는 1회입니다.');
+  const questions=forms.normalize(data.questions,steps.length);
+  const id=randomUUID();
+  db.prepare('INSERT INTO programs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(id,user.id,title,category,subject,day,guide,grade,mode,capacity,closes,new Date().toISOString());
+  const add=db.prepare('INSERT INTO activities(id,owner,room,title,category,day,guide,subject) VALUES (?,?,?,?,?,?,?,?)');
+  const step=db.prepare('INSERT INTO program_steps VALUES (?,?,?,?,?)');
+  let prior=closes;
+  steps.forEach((s,i)=>{
+    const due=deadline(s?.deadline);
+    if (due<kstMinute() || due<=prior || due.slice(0,10)<day || due.slice(0,10)>=school.until)
+      reject(400,'보고 기한은 활동일 이후, 신청 마감과 이전 회차보다 늦게 학년도 안에서 설정하세요.');
+    prior=due;
+    const label=i===steps.length-1?'최종 보고':'중간 보고 '+(i+1)+'차';
+    const uuid=randomUUID();
+    add.run(uuid,user.id,grade?grade+'학년':'전교',title+' · '+label,category,day,guide,subject);
+    step.run(uuid,id,i+1,label,due);
+    forms.install(db,uuid,questions,i+1,steps.length);
+  });
+  if (data.students?.length) {
+    if (mode!=='direct') reject(400,'신청 모집은 신청 명단에서 참여자를 확정하세요.');
+    enroll(db, user, {program:id,students:data.students,action:'add'});
+  }
+  return {id};
+}
+
+function ownProgram(db,user,id) {
+  const row=db.prepare('SELECT * FROM programs WHERE id=? AND owner=?').get(field(id,80),user.id);
+  if (!row) reject(404,'운영 중인 활동을 찾을 수 없습니다.');
+  return row;
+}
+
+function enroll(db,user,data) {
+  const applying=data.action==='apply';
+  const p=applying ? db.prepare("SELECT * FROM programs WHERE id=? AND mode!='direct'").get(field(data.program,80))
+    : ownProgram(db,user,data.program);
+  if (!p) reject(404,'모집 활동을 찾을 수 없습니다.');
+  const ids=applying?[user.id]:data.students;
+  if (!Array.isArray(ids)||!ids.length||ids.length>10000) reject(400,'학생을 선택하세요.');
+  if (applying && kstMinute()>p.closes) reject(409,'신청 기한이 지났습니다.');
+  let used=db.prepare("SELECT count(*) n FROM participants WHERE program=? AND state='accepted'").get(p.id).n;
+  const find=db.prepare('SELECT state FROM participants WHERE program=? AND student=?');
+  const insert=db.prepare('INSERT INTO participants VALUES (?,?,?,?)');
+  const change=db.prepare('UPDATE participants SET state=? WHERE program=? AND student=?');
+  for (const value of new Set(ids)) {
+    const id=field(value,64);
+    const s=studentInfo(db,id);
+    if (!s || (p.grade && p.grade!==s.grade)) reject(400,'참여 대상에 맞는 학생을 선택하세요.');
+    const old=find.get(p.id,id);
+    if (applying || data.action==='add') {
+      if (!applying && p.mode!=='direct') reject(400,'신청 명단에서 선발하세요.');
+      if (old) reject(409,'이미 신청하거나 등록한 학생입니다.');
+      const state=p.mode==='select'?'pending':'accepted';
+      if (state==='accepted' && ++used>p.capacity) reject(409,'모집 정원이 찼습니다.');
+      insert.run(p.id,id,state,new Date().toISOString());
+    } else if (data.action==='remove' && old?.state==='accepted') {
+      if (db.prepare(`SELECT 1 FROM program_steps s JOIN records r ON r.activity=s.activity
+        WHERE s.program=? AND r.student=?`).get(p.id,id)) reject(409,'작성한 보고서가 있어 제외할 수 없습니다.');
+      db.prepare('DELETE FROM participants WHERE program=? AND student=?').run(p.id,id);
+    } else {
+      if (p.mode!=='select'||!['accept','reject'].includes(data.action)||!old||old.state==='accepted')
+        reject(409,'신청 명단을 다시 확인하세요.');
+      if (data.action==='accept' && ++used>p.capacity) reject(409,'모집 정원이 찼습니다.');
+      change.run(data.action==='accept'?'accepted':'rejected',p.id,id);
+    }
+  }
+}
+
+function listPrograms(db,user) {
+  const common=`SELECT p.*,t.name AS teacher,
+    (SELECT count(*) FROM participants WHERE program=p.id AND state='accepted') AS enrolled,
+    (SELECT count(*) FROM program_steps WHERE program=p.id) AS rounds,
+    (SELECT max(deadline) FROM program_steps WHERE program=p.id) AS finalDue`;
+  if (user.role==='teacher') return db.prepare(common+`,
+    (SELECT count(*) FROM participants WHERE program=p.id AND state='pending') AS pending,
+    (SELECT count(*) FROM program_steps s JOIN records r ON r.activity=s.activity
+      WHERE s.program=p.id AND r.status='submitted') AS waiting
+    FROM programs p JOIN accounts t ON t.id=p.owner WHERE p.owner=? ORDER BY p.rowid DESC`).all(user.id);
+  return db.prepare(common+`,m.state FROM programs p JOIN accounts t ON t.id=p.owner
+    LEFT JOIN participants m ON m.program=p.id AND m.student=?
+    WHERE m.state IS NOT NULL OR (p.mode!='direct' AND (p.grade=0 OR p.grade=?) AND p.closes>=?)
+    ORDER BY p.rowid DESC`).all(user.id,studentInfo(db,user.id)?.grade??0,kstMinute());
+}
+
+function detail(db,user,id) {
+  const program=ownProgram(db,user,id);
+  const students=db.prepare(`SELECT p.student AS id,s.name,m.room,sp.number,p.applied,p.state FROM participants p
+    JOIN accounts s ON s.id=p.student JOIN memberships m ON m.account=s.id
+    LEFT JOIN student_profiles sp ON sp.account=s.id WHERE p.program=? ORDER BY p.rowid`).all(id);
+  const steps=db.prepare('SELECT * FROM program_steps WHERE program=? ORDER BY position').all(id);
+  const reports=db.prepare(`SELECT r.student,r.activity,r.status,r.version FROM records r
+    JOIN program_steps step ON step.activity=r.activity WHERE step.program=? AND r.status!='draft'`).all(id);
+  for (const step of steps) step.questions=forms.questions(db,step.activity);
+  return {program,steps,students,reports};
+}
+
+function annualRoster(db,user,room) {
+  const scope=roles(db,user.id);
+  const whole=/^([1-9]|1[0-2])학년 전체$/.exec(room);
+  const grade=whole?Number(whole[1]):db.prepare('SELECT grade FROM school_rooms WHERE room=?').get(room)?.grade;
+  if (!(scope.lead.includes(grade)||(!whole&&scope.home.includes(room)))) reject(403,'담당 학급 또는 학년을 선택하세요.');
+  return db.prepare(`SELECT a.id,a.name,sp.number,m.room,
+    (SELECT count(*) FROM participants p WHERE p.student=a.id AND state='accepted') AS programs,
+    (SELECT count(*) FROM records r WHERE student=a.id AND status!='draft') AS reports,
+    (SELECT count(*) FROM student_sections WHERE student=a.id AND body!='') AS sections
+    FROM memberships m JOIN accounts a ON a.id=m.account LEFT JOIN student_profiles sp ON sp.account=a.id
+    JOIN school_rooms c ON c.room=m.room
+    WHERE c.grade=? AND (? OR m.room=?) AND a.role='student'
+    ORDER BY c.num,sp.number IS NULL,sp.number,a.id`).all(grade,Number(!!whole),room);
+}
+
+function annual(db,user,id) {
+  const {row,home,lead}=staffAccess(db,user.id,id);
+  if (!home && !lead) reject(403,'담임 또는 학년부장 권한이 필요합니다.');
+  const programs=db.prepare(`SELECT p.id,p.title,p.category,p.day,t.name teacher FROM programs p
+    JOIN participants m ON m.program=p.id JOIN accounts t ON t.id=p.owner WHERE m.student=? AND m.state='accepted'
+    ORDER BY p.day DESC`).all(id);
+  const reports=db.prepare(`SELECT r.*,a.room,a.title,a.category,a.subject,a.day,t.name AS teacher,reviewer.name AS teacherName,
+    step.program,step.label AS stepLabel,step.position FROM records r
+    JOIN activities a ON a.id=r.activity JOIN accounts t ON t.id=a.owner LEFT JOIN accounts reviewer ON reviewer.id=r.reviewer
+    LEFT JOIN program_steps step ON step.activity=r.activity
+    WHERE r.student=? AND r.status!='draft' ORDER BY a.day DESC,step.position DESC,a.rowid DESC`).all(id);
+  // An assignment belongs to a student and the entire activity, across rounds.
+  const choices=new Map(db.prepare('SELECT entry,area FROM student_area_choices WHERE student=?').all(id).map(c=>[c.entry,c.area]));
+  for (const item of [...programs,...reports]) {
+    item.categories=item.category.split(separator);
+    const selected=choices.get(item.program||item.activity||item.id);
+    item.destination=item.categories.length===1?item.category:item.categories.includes(selected)?selected:'';
+  }
+  assignments.populate(db,reports);
+  forms.populate(db,reports);
+  const observations=home?db.prepare(`SELECT o.*,a.name AS authorName FROM observations o JOIN accounts a ON o.author=a.id
+    WHERE o.student=? ORDER BY o.day DESC,o.rowid DESC`).all(id):[];
+  const sections=db.prepare(`SELECT s.*,a.name AS editorName FROM student_sections s JOIN accounts a ON a.id=s.editor
+    WHERE student=?`).all(id);
+  return {student:row,home,lead,programs,reports,observations,sections,recordRules};
+}
+
+function report(db,user,activity,student) {
+  const access=reportAccess(db,user,activity,student);
+  const current=db.prepare("SELECT * FROM records WHERE activity=? AND student=? AND status!='draft'").get(activity,student);
+  if (!current) reject(404,'제출된 보고서가 없습니다.');
+  assignments.populate(db,[current]);
+  forms.populate(db,[current]);
+  const edits=db.prepare(`SELECT e.original,e.edited,a.name FROM report_edits e JOIN accounts a ON a.id=e.editor
+    WHERE activity=? AND student=? ORDER BY e.version`).all(activity,student);
+  return {current,edits,task:access.task,canEdit:!!(access.manage||access.lead),manage:!!access.manage,student:studentInfo(db,student)};
+}
+
+function revise(db,user,data) {
+  const {current,canEdit}=report(db,user,field(data.activity,80),field(data.student,64));
+  if (!canEdit) reject(403,'활동 담당 교사 또는 학년부장만 수정할 수 있습니다.');
+  if (data.version!==current.version) reject(409,'다른 화면에서 보고서를 수정했습니다. 새로고침하세요.');
+  const now=new Date().toISOString();
+  const fields=['doing','learning','next'].map(k=>field(data[k],4000,false));
+  if (!fields.some(Boolean) && !current.attachments.length) reject(400,'원문을 모두 지울 수 없습니다.');
+  db.prepare('INSERT INTO report_edits VALUES (?,?,?,?,?,?)').run(current.activity,current.student,current.version,user.id,now,
+    JSON.stringify({doing:current.doing,learning:current.learning,next:current.next}));
+  db.prepare('UPDATE records SET doing=?,learning=?,next=?,version=version+1,updated=? WHERE activity=? AND student=?')
+    .run(...fields,now,current.activity,current.student);
+}
+
+function chooseArea(db,user,data) {
+  const student=field(data.student,64),entry=field(data.entry,80);
+  const info=annual(db,user,student);
+  if (!info.home) reject(403,'담임이 담당 학생의 기록 영역을 정할 수 있습니다.');
+  const activity=info.reports.find(r=>(r.program||r.activity)===entry && r.status==='approved');
+  if (!activity||activity.categories.length<2||
+      (data.area!==''&&(!areas.includes(data.area)||!activity.categories.includes(data.area))))
+    reject(400,'이 활동의 기록 후보 영역을 확인하세요.');
+  if (activity.destination!==data.previous) reject(409,'기록 영역이 바뀌었습니다. 새로고침한 뒤 확인하세요.');
+  if (data.area==='') db.prepare('DELETE FROM student_area_choices WHERE student=? AND entry=?').run(student,entry);
+  else db.prepare(`INSERT INTO student_area_choices VALUES(?,?,?,?,?)
+    ON CONFLICT(student,entry) DO UPDATE SET area=excluded.area,editor=excluded.editor,updated=excluded.updated`)
+    .run(student,entry,data.area,user.id,new Date().toISOString());
+  return {entry,area:data.area};
+}
+
+function sectionHistory(db,user,q) {
+  const student=field(q.get('student'),64),area=field(q.get('area'),40);
+  const {home,lead}=staffAccess(db,user.id,student);
+  if (!home&&!lead) reject(403,'담당 학생만 조회할 수 있습니다.');
+  const before=Number(q.get('before')||Number.MAX_SAFE_INTEGER);
+  if (!areas.includes(area)||!Number.isSafeInteger(before)||before<1) reject(400,'저장 이력 범위를 확인하세요.');
+  const rows=db.prepare(`SELECT s.body,s.version,s.updated,a.name AS editorName
+    FROM section_history s JOIN accounts a ON a.id=s.editor
+    WHERE s.student=? AND s.area=? AND s.version<? ORDER BY s.version DESC LIMIT 11`).all(student,area,before);
+  return {rows:rows.slice(0,10),more:rows.length>10};
+}
+
+function writeAnnual(db,user,data,observation) {
+  const student=field(data.student,64);
+  const {home,lead}=staffAccess(db,user.id,student);
+  if (!home && (observation || !lead)) reject(403,'담당 범위와 권한을 확인하세요.');
+  if (!areas.includes(data.area)) reject(400,'학생부 영역을 선택하세요.');
+  const now=new Date().toISOString();
+  if (observation) {
+    checkDate(data.day,...yearSpan(db));
+    const id=randomUUID();
+    db.prepare('INSERT INTO observations VALUES (?,?,?,?,?,?,?)').run(id,student,user.id,data.area,data.day,field(data.body,4000),now);
+    return {ok:true,observation:db.prepare('SELECT o.*,a.name AS authorName FROM observations o JOIN accounts a ON a.id=o.author WHERE o.id=?').get(id)};
+  } else {
+    const old=db.prepare('SELECT version FROM student_sections WHERE student=? AND area=?').get(student,data.area);
+    if ((old?.version||0)!==data.version) reject(409,'학생부가 다른 화면에서 변경됐습니다. 내용을 복사한 뒤 새로고침하세요.');
+    // This snapshot and its replacement share the same write transaction.
+    const body=sectionBody(data.body,data.area);
+    if (old) db.prepare(`INSERT INTO section_history(student,area,version,body,editor,updated)
+      SELECT student,area,version,body,editor,updated FROM student_sections
+      WHERE student=? AND area=? AND version=?`).run(student,data.area,old.version);
+    db.prepare(`INSERT INTO student_sections VALUES (?,?,?,?,?,1) ON CONFLICT(student,area)
+      DO UPDATE SET body=excluded.body,editor=excluded.editor,updated=excluded.updated,version=version+1`)
+      .run(student,data.area,body,user.id,now);
+    return {ok:true,section:db.prepare('SELECT s.*,a.name AS editorName FROM student_sections s JOIN accounts a ON a.id=s.editor WHERE s.student=? AND s.area=?').get(student,data.area)};
+  }
+}
+
+function read(db,user,op,q) {
+  requireRole(user,'teacher');
+  if (op==='program') return detail(db,user,q.get('id'));
+  if (op==='roster') return annualRoster(db,user,q.get('room'));
+  if (op==='history') return sectionHistory(db,user,q);
+  if (op==='annual') return annual(db,user,q.get('student'));
+  if (op==='report') return report(db,user,field(q.get('activity'),80),field(q.get('student'),64));
+  if (op==='search') {
+    const grade=Number(q.get('grade')||0);
+    const query=field(q.get('q')||'',80,false);
+    const room=field(q.get('room')||'',80,false);
+    if (!query && !room) return [];
+    return db.prepare(`SELECT a.id,a.name,m.room,p.number,c.grade FROM accounts a JOIN memberships m ON m.account=a.id
+      LEFT JOIN student_profiles p ON p.account=a.id LEFT JOIN school_rooms c ON c.room=m.room
+      WHERE a.role='student' AND (?=0 OR c.grade=?) AND (?='' OR m.room=?) AND (instr(lower(a.name),lower(?))>0 OR instr(lower(a.id),lower(?))>0)
+      ORDER BY c.grade,c.num,p.number,a.id LIMIT 150`).all(grade,grade,room,room,query,query);
+  }
+  reject(404,'경로를 찾을 수 없습니다.');
+}
+
+function write(db,user,op,data) {
+  if (op==='structure'||op==='roles') {
+    requireRole(user,'admin');
+    if (op==='structure') configure(db,data);
+    else assign(db,data);
+    return;
+  }
+  if (op==='apply') {
+    requireRole(user,'student');
+    return enroll(db,user,{...data,action:'apply'});
+  }
+  requireRole(user,'teacher');
+  if (op==='create') return create(db,user,data);
+  if (op==='participants' && data.action!=='apply') return enroll(db,user,data);
+  if (op==='revise') return revise(db,user,data);
+  if (op==='destination') return chooseArea(db,user,data);
+  if (op==='observation'||op==='section') return writeAnnual(db,user,data,op==='observation');
+  reject(404,'경로를 찾을 수 없습니다.');
+}
+
+module.exports={read,write,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};
+

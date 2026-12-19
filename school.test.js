@@ -1,0 +1,530 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {spawn}=require('node:child_process');
+const {once}=require('node:events');
+const {mkdtempSync,rmSync,statSync}=require('node:fs');
+const {join}=require('node:path');
+const {tmpdir}=require('node:os');
+const {randomUUID}=require('node:crypto');
+const {openDatabase,passwordHash,addAccount}=require('./account-store');
+
+test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'recordbook-school-'));
+  process.env.RECORDBOOK_DATA_DIR=dir;
+  const db=openDatabase(),password='scoped-test-password';
+  let server;
+  t.after(async()=>{
+    if(server && server.exitCode===null) { const stopped=once(server,'exit'); server.kill(); await stopped; }
+    db.close(); rmSync(dir,{recursive:true,force:true});
+  });
+  db.prepare('INSERT INTO accounts(id,name,role,hash,must_change_password) VALUES (?,?,?,?,0)')
+    .run('admin','관리자','admin',await passwordHash(password));
+  for(const teacher of ['owner','home','lead','other']) await addAccount(db,teacher,teacher,'teacher',teacher==='other'?['1-1']:[],password);
+  for (const [id,room] of [['s001','1-1'],['s002','1-2'],['s003','2-1']]) await addAccount(db,id,'학생'+id,'student',[room],password);
+  // This process has no network path to AI providers, including on failure.
+  const mock=String.raw`globalThis.fetch=async(url,o)=>{
+    const body=JSON.parse(o.body);
+    if (o.body.includes('강제 실패 예시')) throw Error();
+    if (o.redirect!=='error'|| /s001|010-9000|무관한|미확정/.test(o.body)||!o.body.includes('설계')) throw Error();
+    if(url==='https://api.upstage.ai/v1/chat/completions'&&o.headers.Authorization==='Bearer mock-school-key'&&body.messages)
+      return Response.json({choices:[{message:{content:'solar'}}]});
+    if(url==='https://api.openai.com/v1/responses'&&o.headers.Authorization==='Bearer personal-openai'&&body.store===false)
+      return Response.json({status:'completed',output:[{content:[{type:'output_text',text:'openai'}]}]});
+    if(url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-')&&o.headers['x-goog-api-key']==='personal-gemini'&&body.contents)
+      return Response.json({candidates:[{content:{parts:[{text:'gemini'}]}}]});
+    throw Error();
+  }`;
+  server=spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(mock),'server.js'],{
+    cwd:__dirname,env:{...process.env,RECORDBOOK_MODE:'shared',PORT:'0'},stdio:['ignore','pipe','inherit']});
+  const base=(await once(server.stdout,'data'))[0].toString().match(/http:\/\/[^\s]+/)[0]+'api/';
+  const cookies={};
+  for (const id of ['admin','owner','home','lead','other','s001','s002','s003']) {
+    const res=await fetch(base+'login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,password})});
+    assert.equal(res.status,200);
+    cookies[id]=res.headers.get('set-cookie').split(';')[0];
+  }
+  const send=(id,route,data)=>fetch(base+route,{method:data?'POST':'GET',
+    headers:{cookie:cookies[id],'content-type':'application/json'},body:data?JSON.stringify(data):undefined});
+  async function call(id,route,data,expected=200) {
+    const r=await send(id,route,data),text=await r.text();
+    assert.equal(r.status,expected,id+' '+route+' '+text.slice(0,160));
+    return r.headers.get('content-type').includes('json')?JSON.parse(text):text;
+  }
+  const school=(id,op,...p)=>call(id,'school/'+op,...p);
+  const get=id=>call(id,'workspace');
+  const empty={home:[],lead:[]},room='1학년 1반',area='자율활동';
+  const role=(teacher,home,lead,previous=empty)=>({teacher,home,lead,previous});
+  const year=Math.max(2027,new Date().getFullYear()+1);
+  const day=year+'-05-05';
+  const config={year,counts:[3,2,1],revision:1};
+  const activity={title:'모형 제작',mode:'direct',day,category:area,grade:0,capacity:3,guide:'기록을 제출하세요.',
+    steps:[{deadline:year+'-05-06T16:00'},{deadline:year+'-05-12T16:00'}],students:['s001','s003']};
+  let pid,task,final;
+  await t.test('학급 편성 보호, 겸임과 기존 담당 반의 권한 분리',async()=>{
+    assert.equal((await get('admin')).school.rooms.length,30);
+    await school('owner','structure',config,403);
+    await school('admin','structure',config);
+    await school('admin','structure',{...config,revision:2,counts:[1]},409);
+    await school('admin','roles',role('lead',[],[1]));
+    await school('admin','roles',role('home',[room],[2]));
+    await school('admin','roles',role('home',[],[]),409);
+    await school('s001','search?q=s',undefined,403);
+    await school('other','annual?student=s001',undefined,403);
+    await school('home','annual?student=s002',undefined,403);
+    await school('home','annual?student=s003');
+    await school('lead','annual?student=s003',undefined,403);
+    const scope=await school('lead','roster?room='+encodeURIComponent('1학년 전체'));
+    assert.deepEqual(scope.map(s=>s.id),['s001','s002']);
+    assert.equal((await school('owner','search?q=s&grade=1')).length,2);
+    assert.equal((await school('owner','search?q=s'))[0].phone,undefined);
+  });
+  await t.test('대상 학년과 선착순 마지막 한 자리, 신청 후 선발, 회차 기한과 원자적 취소',async()=>{
+    const opens={...activity,mode:'first',grade:1,capacity:1,closes:year+'-05-01T18:00',students:[]};
+    const p=(await school('lead','create',opens)).id;
+    await school('s003','apply',{program:p},400);
+    const res=await Promise.all(['s001','s002'].map(id=>send(id,'school/apply',{program:p})));
+    assert.deepEqual(res.map(r=>r.status).sort(),[200,409]);
+    const p2=(await school('home','create',{...opens,mode:'select'})).id;
+    await school('s002','apply',{program:p2});
+    assert.equal((await get('s002')).activities.some(a=>a.program===p2),false);
+    await school('lead','participants',{program:p2,action:'accept',students:['s002']},404);
+    await school('home','participants',{program:p2,action:'accept',students:['s002']});
+    assert.equal((await get('s002')).activities.filter(a=>a.program===p2).length,2);
+    await school('owner','create',{...activity,steps:activity.steps.slice().reverse()},400);
+    assert.equal((await get('owner')).programs.length,0);
+    pid=(await school('owner','create',activity)).id;
+    [task,final]=(await school('owner','program?id='+pid)).steps.map(s=>s.activity);
+    await school('other','program?id='+pid,undefined,404);
+    await call('s002','record',{activity:task,version:0,status:'draft'},404);
+    db.prepare("UPDATE program_steps SET deadline='2001-03-05T09:00' WHERE activity=?").run(final);
+    await call('s001','record',{activity:final,version:0,status:'draft'},409);
+    await call('s001','files/start',{activity:final},409);
+    const returned={student:'s003',activity:task,doing:'검토',learning:'변경',next:'',attachments:[]};
+    await call('s003','record',{...returned,version:0,status:'submitted'});
+    await call('owner','review',{...returned,version:1,status:'returned',feedback:'보완'});
+    db.prepare("UPDATE program_steps SET deadline='2001-03-05T09:00' WHERE activity=?").run(task);
+    await call('s003','record',{...returned,version:2,status:'draft'});
+    await call('s003','record',{...returned,version:3,status:'submitted'});
+    db.prepare('UPDATE program_steps SET deadline=? WHERE activity=?').run(activity.steps[0].deadline,task);
+  });
+  await t.test('임시 저장 비공개, 과제물 다운로드, 검토와 수정 이력, 연간 학생부 충돌 방지',async()=>{
+    const target={activity:task,student:'s001'},file=randomUUID();
+    await call('s001','files/start',{id:file,activity:task,name:'자료.pdf',size:3});
+    await call('s001','files/chunk',{id:file,offset:0,content:'YWJj'});
+    const report={...target,doing:'설계 학생s001 010-9000-1234',learning:'관찰',next:'',attachments:[file]};
+    await call('s001','record',{...report,version:0,status:'draft'});
+    await call('lead','files/'+file,undefined,404);
+    assert.equal((await school('home','annual?student=s001')).reports.length,0);
+    await call('s001','record',{...report,version:1,status:'submitted'});
+    for(const id of ['owner','home','lead']) assert.equal(await call(id,'files/'+file),'abc');
+    for(const id of ['s002','other','admin']) await call(id,'files/'+file,undefined,404);
+    assert.equal((await get('other')).records.length,0);
+    await school('owner','participants',{program:pid,action:'remove',students:['s001']},409);
+    await school('home','revise',{...report,version:2},403);
+    await school('lead','revise',{...report,learning:'과정 기록',version:2});
+    await school('owner','revise',{...report,version:2},409);
+    await call('owner','review',{...target,version:3,status:'approved',feedback:'완료'});
+    const edit=await school('home','report?activity='+task+'&student=s001');
+    assert.equal(edit.edits.length,1);
+    assert.equal((await call('lead','ai-evidence?student=s001')).records.length,1);
+    const section={student:'s001',area,body:'관찰함.',day,version:0};
+    await school('lead','observation',section,403);
+    await school('home','observation',section);
+    await school('home','observation',{...section,area:'진로활동',body:'무관한 관찰'});
+    assert.equal((await school('lead','annual?student=s001')).observations.length,0);
+    await school('owner','section',section,403);
+    await school('home','section',section);
+    await school('lead','section',section,409);
+    await school('lead','section',{...section,version:1,body:'검토 후 저장함.'});
+    const route='download?room='+encodeURIComponent('1학년 전체');
+    assert.match(await school('lead',route),/검토 후 저장함/);
+    assert.match(await school('lead',route+'&kind=reports'),/과정 기록/);
+    await school('home',route,undefined,403);
+  });
+  await t.test('비로그인, 다른 출처, 무관한 사용자와 삭제 요청으로부터 저장본과 다운로드 보호',async()=>{
+    const target={student:'s001',area,room}, editor={...target,version:2,body:'변경 확인용'};
+    const read=()=>db.prepare("SELECT * FROM student_sections WHERE student='s001'").all();
+    const previous=read();
+    assert.ok(previous.length);
+    for (const op of ['annual','history','report','evidence','export','download','revise','section','destination','key','generate-batch']) {
+      const response=await fetch(base+'school/'+op,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(editor)});
+      assert.equal(response.status,401,op);
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      assert.deepEqual(Object.keys(await response.json()),['error']);
+    }
+    for (const route of ['export.csv','files/example','school/download','school/responses.csv','school/usage.pdf','workspace']) {
+      const response=await fetch(base+route);
+      assert.equal(response.status,401,route);
+      assert.equal(response.headers.get('access-control-allow-origin'),null);
+      await response.arrayBuffer();
+    }
+    for(const origin of ['cross-site','same-site']) {
+      const headers={cookie:cookies.home,'content-type':'application/json','sec-fetch-site':origin};
+      for(const [path,opts] of [['workspace',{}],['school/section',{method:'POST',body:JSON.stringify(editor)}]]) {
+        const response=await fetch(base+path,{...opts,headers});
+        assert.equal(response.status,403);
+        await response.arrayBuffer();
+      }
+    }
+    for(const method of ['DELETE','PUT','PATCH']) {
+      const response=await fetch(base+'school/section',{method,headers:{cookie:cookies.home}});
+      assert.equal(response.status,405);
+      await response.arrayBuffer();
+    }
+    for(const id of ['s002','admin','owner','other']) {
+      await school(id,'section',editor,403);
+      await school(id,'download',target,403);
+      await school(id,'history',target,403);
+    }
+    assert.deepEqual(read(),previous);
+  });
+  await t.test('질문 종류와 회차, 필수 응답, 임시 저장·재시도와 권한별 다운로드',async()=>{
+    const questions=[
+      {type:'short',label:'모둠 이름',required:true},
+      {type:'long',label:'더 알아볼 내용',required:false,scope:'final'},
+      {type:'single',label:'조사 지역',required:true,options:['상류','중류']},
+      {type:'multi',label:'조사 항목',required:true,options:['수온','수심','수질']},
+      {type:'select',label:'역할',required:false,options:['분석','조사']},
+      {type:'date',label:'탐사일',required:true,scope:'1'}
+    ];
+    for (const q of [{type:'script'},{type:'single',options:['A','A']},{scope:'2'},{label:' '}]) {
+      await school('owner','create',{...activity,questions:[{...questions[0],...q}]},400);
+    }
+    await school('owner','create',{...activity,questions:Array(13).fill(questions[0])},400);
+    const {id}=await school('owner','create',{...activity,questions});
+    const [a,b]=(await school('owner','program?id='+id)).steps;
+    assert.deepEqual(a.questions.map(q=>q.id),['q1','q3','q4','q5','q6']);
+    assert.deepEqual(b.questions.map(q=>q.id),['q1','q2','q3','q4','q5']);
+    assert.equal((await get('s001')).activities.find(r=>r.id===a.activity).questions.length,5);
+    assert.equal((await get('s002')).activities.some(r=>r.id===a.activity),false);
+    const download='responses.csv?activity='+a.activity;
+    const reportURL='report?activity='+a.activity+'&student=s001';
+    const report={activity:a.activity,status:'draft',version:0,doing:'설계',learning:'비교함',next:'',attachments:[],returnWorkspace:true,answers:{q1:'미공개 응답'}};
+    await call('s001','record',report);
+    await call('s001','record',report);
+    await call('s001','record',{...report,answers:{q1:'다른 내용'}},409);
+    assert.doesNotMatch(await school('owner',download),/미공개 응답/);
+    await school('lead',reportURL,undefined,404);
+    const valid={q1:'=추가근거',q3:'중류',q4:['수온','수심'],q5:'분석',q6:day};
+    const entry={...report,version:1,status:'submitted',answers:valid};
+    for (const invalid of [{q1:' '},{q2:'다른 회차'},{q3:'하류'},{q4:[]},{q4:['수온','수온']},{q4:'수온'},{q5:'발표'},{q6:'2027-02-30'}]) {
+      await call('s001','record',{...entry,answers:{...valid,...invalid}},400);
+    }
+    const saved=await call('s001','record',entry);
+    assert.deepEqual(saved.records.find(r=>r.activity===a.activity).answers,valid);
+    for (const t of ['owner','lead','home']) assert.deepEqual((await school(t,reportURL)).current.answers,valid);
+    await school('other',reportURL,undefined,404);
+    for (const t of ['lead','home','other']) await school(t,download,undefined,404);
+    await school('s001',download,undefined,403);
+    const csv=await school('owner',download);
+    assert.match(csv,/'=추가근거/);assert.match(csv,/수온 \/ 수심/);assert.doesNotMatch(csv,/더 알아볼 내용/);
+    await call('owner','review',{activity:a.activity,student:'s001',version:2,status:'returned',feedback:'다시 확인'});
+    assert.deepEqual((await get('s001')).records.find(r=>r.activity===a.activity).answers,valid);
+    await call('s001','record',{...entry,version:3,answers:{...valid,q3:'상류'}});
+    await call('owner','review',{activity:a.activity,student:'s001',version:4,status:'approved',feedback:''});
+    assert.match(await school('home','download?kind=reports&room='+encodeURIComponent(room)),/조사 지역 — 상류/);
+    const evidence=(await call('lead','ai-evidence?student=s001')).records.find(r=>r.activity.id===a.activity);
+    assert.equal(evidence.studentReport.additional[1].answer,'상류');
+    await school('admin','key',{key:'mock-school-key',provider:'solar'});
+    const params={student:'s001',area,source:'shared'};
+    assert.doesNotMatch((await school('home','preview',params)).prompt,/추가근거/);
+    assert.match((await school('home','preview',{...params,includeExtra:true})).prompt,/추가근거/);
+  });
+  await t.test('관리자 통계와 PDF는 개인 식별 정보 없이 실제 활동·회차를 구분한다',async()=>{
+    for (const id of ['s001','owner','home','lead']) {
+      await school(id,'usage',undefined,403);
+      await school(id,'usage.pdf',undefined,403);
+    }
+    const sum=await school('admin','usage');
+    assert.doesNotMatch(JSON.stringify(sum),/s001|학생|010-9000|관찰함|설계|자료.pdf|owner|mock-school|추가근거/);
+    const n=sql=>db.prepare(sql).get().n;
+    assert.equal(sum.totals.students,3);
+    assert.equal(sum.totals.activities,n('SELECT count(*) n FROM programs'));
+    assert.equal(sum.totals.reports,n("SELECT count(*) n FROM records WHERE status!='draft'"));
+    assert.equal(sum.totals.active,n("SELECT count(distinct student) n FROM records WHERE status!='draft'"));
+    assert.equal(sum.totals.sections,1);
+    assert.equal(sum.totals.observations,2);
+    assert.equal(sum.totals.files,1);
+    assert.deepEqual(sum.areas,[1,0,0]);
+    assert.deepEqual(sum.months.map(m=>m.month),[3,4,5,6,7,8,9,10,11,12,1,2]);
+    for (const key of ['reports','approved','activities']) assert.equal(sum.months.reduce((s,m)=>s+m[key],0),sum.totals[key]);
+    for (const key of ['reports','students','active','sections','approved']) assert.equal(sum.grades.reduce((s,g)=>s+g[key],0),sum.totals[key]);
+    const pdf=await send('admin','school/usage.pdf');
+    assert.equal(pdf.status,200);
+    assert.equal(pdf.headers.get('content-type'),'application/pdf');
+    assert.match(pdf.headers.get('cache-control'),/no-store/);
+    assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),'%PDF-');
+  });
+  await t.test('교사별 개설 활동은 관리자 전용이고 집계 및 회차가 일치한다',async()=>{
+    for (const id of ['s001','owner','home','lead','other']) await school(id,'teacher-usage',undefined,403);
+    const stats=await school('admin','usage');
+    const {teachers}=await school('admin','teacher-usage');
+    assert.equal(teachers.length,stats.totals.teachers);
+    assert.ok(teachers.some(t=>!t.activities.length));
+    const items=teachers.flatMap(t=>t.activities);
+    assert.equal(items.length,stats.totals.activities);
+    assert.ok(items.some(a=>a.rounds>1));
+    for(const key of ['reports','approved','participants'])
+      assert.equal(items.reduce((sum,a)=>sum+a[key],0),stats.totals[key==='participants'?'participations':key]);
+    assert.doesNotMatch(JSON.stringify(teachers),/s001|010-9000|관찰함|자료.pdf|mock-school|추가근거/);
+  });
+  await t.test('학년부장은 담당 학년 참여와 담임의 집계만 조회하며 권한 회수가 즉시 적용된다',async()=>{
+    const scoped='grade-usage?grade=1';
+    for (const id of ['owner','other','home','s001','admin']) await school(id,scoped,undefined,403);
+    for (const q of ['','?grade=2','?grade=0','?grade=1&grade=2','?grade=1.0']) await school('lead','grade-usage'+q,undefined,403);
+    const example=await school('owner','create',{...activity,title:'타학년 한정',grade:2,students:['s003']});
+    const second=await school('owner','create',{...activity,title:'타학년만 참여한 전교 활동',students:['s003']});
+    const related=await school('owner','create',{...activity,title:'우리 학년 대상 모집 전',grade:1,students:[]});
+    const report=await school('lead',scoped);
+    const group=report.teachers.flatMap(t=>t.activities);
+    assert.equal(report.grade,1);
+    assert.ok(group.some(a=>a.title==='우리 학년 대상 모집 전'&&a.participants===0));
+    assert.ok(group.some(a=>a.title==='모형 제작'&&a.rounds===2&&a.participants===1&&a.reports===1&&a.approved===1));
+    assert.doesNotMatch(JSON.stringify(report),/타학년|s001|s002|s003|학생s|010-9000|관찰함|무관한 관찰|자료.pdf|mock-school|추가근거/);
+    assert.equal(report.homerooms.length,1);
+    const tutor=report.homerooms[0];
+    assert.deepEqual([tutor.id,tutor.observations,tutor.observed,tutor.students,tutor.sections],['home',2,1,1,0]);
+    assert.ok(tutor.lastWork);
+    const two=await school('home','grade-usage?grade=2');
+    assert.ok(two.teachers.flatMap(t=>t.activities).some(a=>a.title==='타학년 한정'));
+    assert.equal(two.homerooms.length,0);
+    await school('admin','roles',role('lead',[],[],{home:[],lead:[1]}));
+    await school('lead',scoped,undefined,403);
+    await school('admin','roles',role('lead',[],[1]));
+  });
+  await t.test('학생별 조회·근거 선택·자료 다운로드에도 서버가 권한을 다시 확인한다',async()=>{
+    const student='s001',params={student,area,source:'shared'};
+    await school('admin','key',{key:'mock-school-key',provider:'solar'});
+    const report=(await school('home','annual',{student})).reports.find(r=>r.activity===task);
+    assert.equal(report.program,pid);
+    assert.equal(report.stepLabel,'중간 보고 1차');
+    await school('s001','annual',{student},403);
+    await school('other','annual',{student},403);
+    await school('home','annual',{student:'s002'},403);
+    await school('home','download',{student:'s002',room},404);
+    await school('home','download',{room},400);
+    await school('s002','evidence',{student},403);
+    await school('s001','section',{student,area,body:'본문',version:1},403);
+    await school('owner','preview',params,403);
+    await school('home','preview',{...params,reportIds:[],observationIds:[]},409);
+    await school('home','preview',{...params,reportIds:['not-eligible']},409);
+    await school('home','preview',{...params,reportIds:[task,task]},409);
+    await school('home','observation',{student,area,day,body:'학생s002 s003 user@example.org +82 10 1234 5678 010.1111.2222 990102-1234567'});
+    const masked=await school('home','preview',params);
+    assert.doesNotMatch(masked.prompt,/s002|s003|example|1234|1111|990102|자료.pdf/);
+    assert.match(masked.prompt,/\[이메일\]/);
+    const selected=await school('home','preview',{...params,reportIds:[task],observationIds:[]});
+    assert.equal(selected.notes,0);
+    assert.equal(selected.reports,1);
+    assert.doesNotMatch(selected.prompt,/관찰함/);
+    await school('home','generate',{...params,hash:selected.hash,confirm:true},409);
+    const res=await send('home','school/annual',{student});
+    assert.match(res.headers.get('cache-control'),/no-store/);
+    assert.equal(res.headers.get('referrer-policy'),'no-referrer');
+  });
+  await t.test('학년도별 영역 한도, 줄바꿈과 초과 저장 방지, 근거 없는 영역',async()=>{
+    const student='s001';
+    const rules=(await school('home','annual',{student})).recordRules;
+    assert.deepEqual(rules,{year:2026,limits:{'자율활동':1500,'진로활동':1500,'행동특성 및 종합의견':900}});
+    for (const [area,max] of Object.entries(rules.limits)) {
+      const version=area==='자율활동'?2:0;
+      const text='가'.repeat(max/3-1)+'\r\nA1';
+      const data={student,area,body:text,version};
+      await school('lead','section',{...data,body:'한'.repeat(max/3)+'A'},400);
+      await school('home','section',{...data,body:text+'1'},400);
+      const saved=(await school('home','section',data)).section;
+      assert.equal(Buffer.byteLength(saved.body),max);
+      assert.equal(saved.body,text.replace('\r\n','\n'));
+      await school('lead','section',{...data,version:version+1,body:text+'나'},400);
+      assert.equal((await school('home','annual',{student})).sections.find(s=>s.area===area).body,saved.body);
+    }
+    const behavior={student,source:'shared',area:'행동특성 및 종합의견'};
+    await school('home','preview',behavior,409);
+    await school('home','observation',{student,area:behavior.area,day,body:'자료를 정리함.'});
+    const proof=await school('home','preview',behavior);
+    assert.equal(proof.reports,0);assert.equal(proof.notes,1);
+    assert.match(proof.prompt,/900바이트/);assert.match(proof.prompt,/근거가 적으면 짧게/);
+    assert.doesNotMatch(proof.prompt,/설계|가가가/);
+    const selected=await school('home','preview',{student,area,source:'shared',reportIds:[task],observationIds:[]});
+    assert.equal(selected.activities,1);
+    assert.match(selected.prompt,/1500바이트/);
+    assert.match(selected.prompt,/교사 평가  완료/);
+  });
+  await t.test('세 개는 권장 수이며 다섯 활동의 모든 회차와 평가도 선택 가능',async()=>{
+    const student='s001',area='진로활동',reportIds=[];
+    for(let i=1;i<=5;i++) {
+      const {id}=await school('owner','create',{...activity,title:'탐색 활동 '+i,students:[student],category:area});
+      const rounds=(await school('owner','program?id='+id)).steps;
+      for(const {activity:aid} of rounds){
+        await call(student,'record',{activity:aid,doing:'설계 '+i,learning:'비교함',next:'',attachments:[],status:'submitted',version:0});
+        await call('owner','review',{activity:aid,student,status:'approved',feedback:'평가 '+i,version:1});
+        reportIds.push(aid);
+      }
+    }
+    const params={student,area,reportIds,observationIds:[],source:'shared'};
+    const proof=await school('home','preview',params);
+    assert.equal(proof.activities,5);
+    assert.equal(proof.reports,10);
+    assert.match(proof.prompt,/평가 5/);
+    assert.match(proof.prompt,/평가 1/);
+    const part=await school('home','preview',{...params,reportIds:reportIds.slice(0,6)});
+    assert.equal(part.activities,3);
+    assert.doesNotMatch(part.prompt,/평가 [45]/);
+    const {id}=await school('home','generate',{...params,hash:proof.hash,confirm:true},202);
+    assert.equal((await school('home','job?id='+id)).text,'solar');
+  });
+  await t.test('복수 영역 배정은 학생별로 저장하고 같은 활동의 모든 회차에 적용한다',async()=>{
+    const career='진로활동',student='s001',categories=[career,area];
+    for(const bad of [[],['기타',area],['교과세특',career],[career,career],['잘못된 값'],null,area])
+      await school('owner','create',{...activity,categories:bad},400);
+    const {id}=await school('owner','create',{...activity,title:'복수 영역 프로젝트',categories,students:[student,'s002']});
+    const detail=await school('owner','program?id='+id);
+    assert.equal(detail.program.category,'자율활동 · 진로활동');
+    const ids=detail.steps.map(s=>s.activity);
+    for(const aid of ids){
+      for(const who of [student,'s002']){
+        await call(who,'record',{activity:aid,doing:'설계 및 비교',learning:'분석',next:'',attachments:[],status:'submitted',version:0});
+        await call('owner','review',{activity:aid,student:who,version:1,status:'approved',feedback:'근거를 제시함'});
+      }
+    }
+    const data={student,entry:id,previous:'',area:career};
+    for (const who of ['owner','other','s001','lead']) await school(who,'destination',data,403);
+    await school('home','destination',{...data,student:'s002'},403);
+    await school('home','destination',{...data,area:'행동특성 및 종합의견'},400);
+    const params={student,reportIds:ids,observationIds:[],source:'shared',area:career};
+    await school('home','preview',params,409);
+    await school('home','destination',data);
+    await school('home','destination',{...data,area},409);
+    const read=async who=> (await school('lead','annual',{student:who})).reports.filter(r=>r.program===id).map(r=>r.destination);
+    assert.deepEqual(await read(student),[career,career]);assert.deepEqual(await read('s002'),['','']);
+    const preview=await school('home','preview',params);
+    assert.equal(preview.activities,1);assert.equal(preview.reports,2);
+    await school('home','preview',{...params,area},409);
+    await school('home','destination',{...data,previous:career,area});
+    await school('home','generate',{...params,confirm:true,hash:preview.hash},409);
+    assert.deepEqual(await read(student),[area,area]);
+    await school('home','destination',{...data,previous:area,area:''});
+  });
+  await t.test('한 학생의 2·4·1개 활동을 분리해 작성하고 일부 실패에도 다른 문장과 저장본을 보존한다',async()=>{
+    const student='s001',titles=['자율활동','진로활동','행동특성 및 종합의견'];
+    const data={student,source:'shared',items:[]};
+    const before=JSON.stringify((await school('home','annual',{student})).sections);
+    for(const [i,target] of titles.entries()){
+      const reportIds=[];
+      for(let j=0;j<[2,4,1][i];j++){
+        const {id}=await school('owner','create',{...activity,category:target,title:'분리 근거 '+i+'번 '+j,students:[student]});
+        const aid=(await school('owner','program?id='+id)).steps[0].activity;
+        await call(student,'record',{activity:aid,doing:'설계 비교 '+i,learning:'측정',next:'',attachments:[],status:'submitted',version:0});
+        await call('owner','review',{activity:aid,student,version:1,status:'approved',feedback:'과정 기록'});
+        reportIds.push(aid);
+      }
+      data.items.push({area:target,reportIds,observationIds:[]});
+    }
+    for(const who of ['s001','lead','other','owner'])await school(who,'preview-batch',data,403);
+    for(const items of [[],[data.items[0],data.items[0]],[{area}],null])await school('home','preview-batch',{...data,items},400);
+    const check=async params=>{
+      const proof=await school('home','preview-batch',params);
+      return {...params,items:params.items.map((item,i)=>{
+        const p=proof.items[i];
+        assert.equal(p.activities,item.reportIds.length);
+        for (const [j,target] of titles.entries()) assert.equal(p.prompt.includes('분리 근거 '+j+'번'),item.area===target);
+        assert.doesNotMatch(p.prompt,/가가가|저장함|무관한/);
+        return {...item,hash:p.hash};
+      }),confirm:true};
+    };
+    const run=async payload=>{
+      const {id}=await school('home','generate-batch',payload,202);
+      await school('lead','job',{id},404);
+      for(let n=0;n<40;n++){
+        const j=await school('home','job',{id});
+        if(j.state==='done')return j.items;
+        await new Promise(r=>setTimeout(r,12));
+      }
+      assert.fail('초안 시간 초과');
+    };
+    const confirmed=await check(data);
+    await school('home','generate-batch',{...confirmed,confirm:false},409);
+    await school('home','generate-batch',{...confirmed,items:confirmed.items.map((r,i)=>i===2?{...r,hash:'stale'}:r)},409);
+    assert.deepEqual((await run(confirmed)).map(x=>x.text),['solar','solar','solar']);
+    const one={...data,items:[{...data.items[1],reportIds:data.items[1].reportIds.slice(0,3)}]};
+    assert.deepEqual((await run(await check(one))).map(x=>x.area),[titles[1]]);
+    const {observation}=await school('home','observation',{student,area:titles[1],day,body:'강제 실패 예시'});
+    data.items[1].observationIds=[observation.id];
+    assert.deepEqual((await run(await check(data))).map(x=>x.state),['done','failed','done']);
+    assert.equal(JSON.stringify((await school('home','annual',{student})).sections),before);
+  });
+  await t.test('저장 이력은 담당 교사만 조회하고 낡은 버전과 초과 본문은 이력을 만들지 않는다',async()=>{
+    const student='s001',params={student,area};
+    const current=(await school('home','annual', {student})).sections.find(r=>r.area===area);
+    const prior=(await school('home','history',params)).rows;
+    assert.deepEqual(prior.map(r=>r.body),['검토 후 저장함.','관찰함.']);
+    for(const who of ['owner','s001','other','admin']) await school(who,'history',params,403);
+    await school('home','history',{...params,student:'s002'},403);
+    await school('home','history?student=s001&area='+encodeURIComponent(area),undefined,405);
+    await school('home','section',{...params,body:'충돌',version:current.version-1},409);
+    await school('home','section',{...params,body:'가'.repeat(501),version:current.version},400);
+    assert.deepEqual((await school('lead','history',params)).rows,prior);
+    const saved=await school('home','section',{...params,body:prior[1].body,version:current.version});
+    assert.equal(saved.section.version,current.version+1);
+    const now=await school('lead','history',params);
+    assert.equal(now.rows[0].body,current.body);
+    assert.deepEqual((await school('lead','history',{...params,before:current.version})).rows,prior);
+  });
+  await t.test('학교·개인 키 보호, 외부 전송 확인, 제공사별 모의 응답과 권한 회수',async()=>{
+    await school('admin','key',{key:'mock-school-key',provider:'solar'});
+    await school('owner','key',{key:'mock-school-key',provider:'solar'},403);
+    assert.equal((await get('s001')).ai,undefined);
+    for(const provider of ['solar','openai','gemini']) {
+      if (provider!=='solar') await school('home','key',{key:'personal-'+provider,provider});
+      const params={student:'s001',area,reportIds:[task],observationIds:[],source:provider==='solar'?'shared':'personal'};
+      const proof=await school('home','preview',params);
+      assert.doesNotMatch(JSON.stringify(proof),/s001|010-9000|무관한|mock-school|personal-/);
+      await school('lead','preview',params,403);
+      await school('home','generate',{...params,hash:proof.hash},409);
+      await school('home','generate',{...params,hash:'stale',confirm:true},409);
+      const {id}=await school('home','generate',{...params,hash:proof.hash,confirm:true},202);
+      await school('lead','job?id='+id,undefined,404);
+      assert.equal((await school('home','job?id='+id)).text,provider);
+    }
+    assert.equal(statSync(join(dir,'school-ai.key')).mode&0o777,0o600);
+    assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM ai_keys').all()),/mock-school|personal-/);
+    assert.doesNotMatch(JSON.stringify(await get('home')),/mock-school|personal-/);
+    await school('admin','roles',role('home',[],[],{home:[room],lead:[2]}));
+    await school('home','annual?student=s001',undefined,403);
+    await school('home','key',{remove:true});
+    await school('admin','key',{remove:true});
+    assert.equal(db.prepare('SELECT count(*) n FROM ai_keys').get().n,0);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+  });
+});
+
+
+test('기존 6형식 저장 문장을 보존하면서 배정과 이력 테이블만 추가한다',async()=>{
+  const prev=process.env.RECORDBOOK_DATA_DIR,dir=mkdtempSync(join(tmpdir(),'section-upgrade-'));
+  process.env.RECORDBOOK_DATA_DIR=dir;
+  let db;
+  try {
+    db=openDatabase();
+    db.exec(`DROP TABLE student_area_choices;
+      DROP TABLE section_history;
+      PRAGMA user_version=6;
+      INSERT INTO accounts VALUES('staff','담임','teacher','test-only',0),('child','학생','student','test-only',0);
+      INSERT INTO memberships VALUES('child','1학년 1반');
+      INSERT INTO staff_roles VALUES('staff','home','1학년 1반');
+      INSERT INTO student_sections VALUES('child','자율활동','기존 문장','staff','2027-03-01T01:00:00Z',4);`);
+    const prior=db.prepare('SELECT * FROM student_sections').get();
+    db.close();db=openDatabase();
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version,7);
+    assert.deepEqual(db.prepare('SELECT * FROM student_sections').get(),prior);
+    assert.equal(db.prepare('SELECT count(*) n FROM section_history').get().n,0);
+    require('./programs').write(db,{role:'teacher',id:'staff'},'section',{student:'child',area:'자율활동',body:'새 문장',version:4});
+    db.close();db=openDatabase();
+    assert.deepEqual(db.prepare('SELECT * FROM section_history').get(),prior);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+  } finally {
+    if(db?.isOpen)db.close();
+    if(prev===undefined)delete process.env.RECORDBOOK_DATA_DIR;else process.env.RECORDBOOK_DATA_DIR=prev;
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
