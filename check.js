@@ -1,8 +1,11 @@
 'use strict';
 const [major,minor]=process.versions.node.split('.').map(Number);
 if (major<22 || (major===22 && minor<13)) throw Error('Node.js 22.13 이상이 필요합니다.');
-const {DatabaseSync}=require('node:sqlite');
-const db=new DatabaseSync(':memory:');
+const Database=require('better-sqlite3-multiple-ciphers');
+const db=new Database(':memory:');
+db.pragma("cipher='sqlcipher'");db.pragma('legacy=4');
+if(db.pragma('cipher',{simple:true})!=='sqlcipher'||Number(db.pragma('hmac_use',{simple:true}))!==1)throw Error('암호화 모드를 확인하세요.');
+console.log('DB 암호화 모듈 확인 완료 · SQLCipher 4 호환 모드');
 console.log('Node.js '+process.versions.node+'   /   SQLite '+db.prepare('SELECT sqlite_version() v').get().v);
 db.close();
 require('node:child_process').execFileSync('/usr/bin/python3',['-I','-B','-c',

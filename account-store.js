@@ -1,5 +1,5 @@
 const { migrateSchool, checkRoom } = require('./school-store');
-const { DatabaseSync } = require('node:sqlite');
+const {appDatabase}=require('./storage');
 const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const fs = require('node:fs');
@@ -25,8 +25,7 @@ function openDatabase() {
   const dir = dataDirectory();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, 'journal.sqlite');
-  fs.closeSync(fs.openSync(file, 'a', 0o600));
-  const db = new DatabaseSync(file);
+  const db = appDatabase(file);
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL');
   // SQLite table CHECK constraints require a rebuild. Keep dependent rows and
   // their foreign keys intact and validate them before committing the migration.
@@ -113,7 +112,7 @@ function openDatabase() {
     db.exec('COMMIT; PRAGMA foreign_keys=ON');
     return db;
   } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK');
+    if (db.inTransaction) db.exec('ROLLBACK');
     db.close();
     throw error;
   }

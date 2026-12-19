@@ -118,7 +118,7 @@ function teacherUsage(db,user,grade=null) {
       AND (:grade IS NULL OR a.room IN (SELECT room FROM school_rooms WHERE grade=:grade))
       AND NOT EXISTS(SELECT 1 FROM program_steps s WHERE s.activity=a.id)
     ORDER BY day DESC,title`);
-  for(const {owner,...item} of rows.iterate({':from':from,':until':until,':grade':grade})) index.get(owner)?.activities.push(item);
+  for(const {owner,...item} of rows.iterate({from,until,grade})) index.get(owner)?.activities.push(item);
   if (grade===null) return {year,teachers};
   // Derive current work from already recorded facts. This is not a login log.
   const homerooms=db.prepare(`WITH staff AS (
@@ -144,7 +144,7 @@ function teacherUsage(db,user,grade=null) {
       max(coalesce(n.latest,''),coalesce(s.latest,'')) AS lastWork
     FROM staff t LEFT JOIN notes n ON t.id=n.author AND t.room=n.room
     LEFT JOIN saved s ON t.id=s.editor AND t.room=s.room LEFT JOIN roster r ON r.room=t.room
-    ORDER BY t.num,t.name,t.id`).all({':grade':grade,':from':from,':until':until});
+    ORDER BY t.num,t.name,t.id`).all({grade,from,until});
   for (const t of homerooms) t.opened=index.get(t.id).activities.length;
   return {year,grade,teachers:teachers.filter(t=>t.activities.length),homerooms};
 }

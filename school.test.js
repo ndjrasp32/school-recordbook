@@ -11,7 +11,9 @@ const {openDatabase,passwordHash,addAccount}=require('./account-store');
 
 test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'recordbook-school-'));
-  process.env.RECORDBOOK_DATA_DIR=dir;
+  process.env.RECORDBOOK_DATA_DIR = require('node:path').join(dir,'data');
+  process.env.RECORDBOOK_DB_KEY_FILE = require('node:path').join(dir,'vault','database.key');
+  require('./storage').init();
   const db=openDatabase(),password='scoped-test-password';
   let server;
   t.after(async()=>{
@@ -487,7 +489,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       await school('lead','job?id='+id,undefined,404);
       assert.equal((await school('home','job?id='+id)).text,provider);
     }
-    assert.equal(statSync(join(dir,'school-ai.key')).mode&0o777,0o600);
+    assert.equal(statSync(join(dir,'data','school-ai.key')).mode&0o777,0o600);
     assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM ai_keys').all()),/mock-school|personal-/);
     assert.doesNotMatch(JSON.stringify(await get('home')),/mock-school|personal-/);
     await school('admin','roles',role('home',[],[],{home:[room],lead:[2]}));
@@ -502,7 +504,9 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
 
 test('기존 6형식 저장 문장을 보존하면서 배정과 이력 테이블만 추가한다',async()=>{
   const prev=process.env.RECORDBOOK_DATA_DIR,dir=mkdtempSync(join(tmpdir(),'section-upgrade-'));
-  process.env.RECORDBOOK_DATA_DIR=dir;
+  process.env.RECORDBOOK_DATA_DIR = require('node:path').join(dir,'data');
+  process.env.RECORDBOOK_DB_KEY_FILE = require('node:path').join(dir,'vault','database.key');
+  require('./storage').init();
   let db;
   try {
     db=openDatabase();
@@ -523,7 +527,7 @@ test('기존 6형식 저장 문장을 보존하면서 배정과 이력 테이블
     assert.deepEqual(db.prepare('SELECT * FROM section_history').get(),prior);
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
   } finally {
-    if(db?.isOpen)db.close();
+    if(db?.open)db.close();
     if(prev===undefined)delete process.env.RECORDBOOK_DATA_DIR;else process.env.RECORDBOOK_DATA_DIR=prev;
     rmSync(dir,{recursive:true,force:true});
   }

@@ -11,7 +11,9 @@ const { openDatabase, addAccount } = require('./journal');
 
 test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', async context => {
   const dir = mkdtempSync(path.join(tmpdir(), 'recordbook-test-'));
-  process.env.RECORDBOOK_DATA_DIR = dir;
+  process.env.RECORDBOOK_DATA_DIR = require('node:path').join(dir,'data');
+  process.env.RECORDBOOK_DB_KEY_FILE = require('node:path').join(dir,'vault','database.key');
+  require('./storage').init();
   const pw = 'temporary-test-password';
   let server;
   let base;
@@ -381,9 +383,11 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
 
 test('기존 계정·수업·기록·세션의 참조를 유지하며 DB를 한 번만 갱신한다', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'recordbook-legacy-'));
-  process.env.RECORDBOOK_DATA_DIR = dir;
+  process.env.RECORDBOOK_DATA_DIR = require('node:path').join(dir,'data');
+  process.env.RECORDBOOK_DB_KEY_FILE = require('node:path').join(dir,'vault','database.key');
+  require('node:fs').mkdirSync(process.env.RECORDBOOK_DATA_DIR,{mode:0o700});
   try {
-    const old = new DatabaseSync(path.join(dir,'journal.sqlite'));
+    const old = new DatabaseSync(path.join(process.env.RECORDBOOK_DATA_DIR,'journal.sqlite'));
     old.exec(`CREATE TABLE accounts (id TEXT PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('student','teacher')),hash TEXT NOT NULL);
       CREATE TABLE memberships (account TEXT REFERENCES accounts,room TEXT NOT NULL,PRIMARY KEY(account,room));
       CREATE TABLE sessions (digest TEXT PRIMARY KEY,account TEXT REFERENCES accounts,expires INTEGER NOT NULL);
@@ -399,8 +403,9 @@ test('기존 계정·수업·기록·세션의 참조를 유지하며 DB를 한 
       const columns = table === 'activities' ? 'id,owner,room,title,category,day,guide' : '*';
       return db.prepare('SELECT '+columns+' FROM '+table+' ORDER BY rowid').all();
     });
-    const before = snapshot(old);
+    const before = snapshot(old).map(rows=>rows.map(r=>({...r})));
     old.close();
+    require('./storage').migrate();
     for (let i=0;i<2;i++) {
       const db = openDatabase();
       assert.equal(db.prepare('PRAGMA user_version').get().user_version,7);
