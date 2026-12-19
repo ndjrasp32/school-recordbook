@@ -83,7 +83,7 @@ function login() {
       <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required></div>
       <button class="btn btn-primary">로그인</button></form>
       <details class="login-help"><summary>비밀번호를 잊으셨나요?</summary><p>학생은 학교 관리자에게 이름과 아이디를 알려 주세요. 본인 확인 후 해당 계정의 임시 비밀번호를 받을 수 있습니다.</p></details>
-    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.3.0</span></footer></div></main>`;
+    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.3.1</span></footer></div></main>`;
   const year=root.querySelector('[data-school-year]');
   api('year').then(data=>{if(year.isConnected)year.textContent=data.year+'학년도';}).catch(()=>{});
 }

@@ -1363,6 +1363,8 @@ button:disabled { opacity:.62; cursor: default; }
 .place-tabs button {background:transparent;border:0;border-bottom:3px solid transparent;min-height:46px;color:#566578;font-weight:600;font-size:15px;cursor:pointer;padding:0 3px}
 .place-tabs button[aria-pressed=true] {border-color:#772843;color:#772843}
 .place-row {justify-content:space-between}
+.place-templates {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.app-shell .placement-ui .place-templates .btn {min-height:44px;box-sizing:border-box;text-decoration:none}
 .app-shell .placement-ui .place-row h2 {margin:0}
 .placement-ui .journal-panel>p,.placement-ui form>p {color:#506075;margin:14px 0;line-height:1.75;word-break:keep-all}
 .placement-ui .place-columns {margin:22px 0;background:#f1f4f7;border-radius:8px;padding:12px 18px;gap:0}

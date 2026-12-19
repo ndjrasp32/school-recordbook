@@ -21,7 +21,10 @@ const placementUI=(()=>{
   function upload(isNew,year) {
     return `<form data-placement="${isNew?'preview-admit':'preview'}">
       <div class="place-row"><h2>${isNew?year+'학년도 신입생 아이디 발급':(year+1)+'학년도 반배정표 등록'}</h2>
-      ${button('template',icons.download+' CSV 양식')}</div>
+      <div class="place-templates">
+        <a class="btn btn-outline" href="api/admin/${isNew?'intake':'promotion'}-template.xlsx" download>${icons.download} 엑셀 양식</a>
+        ${button('template',icons.download+' CSV 양식')}
+      </div></div>
       <p>${isNew?'1학년 전체 명단을 한 번에 올리세요. 가나다순으로 '+year+'001부터 부여하고, 동명이인은 반·번호순으로 정렬합니다. 추가 등록 시 기존 아이디는 유지됩니다.':
       '이전 학년·반·번호와 이름이 모두 일치해야 합니다. 학년별로 나누어 올릴 수 있고, 다시 올린 학생의 배정안만 바뀝니다.'}</p>
       <div class="place-columns">${(isNew?intake:promote).map(c=>'<span>'+c+(c==='연락처'?' (선택)':'')+'</span>').join('')}</div>

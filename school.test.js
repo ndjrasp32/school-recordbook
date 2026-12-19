@@ -650,6 +650,20 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
   });
 
+  await t.test('입학·진급 엑셀 양식은 관리자에게만 해당 학년도의 빈 파일로 제공한다',async()=>{
+    for (const [file,filename] of [['intake-template.xlsx',year+'-신입생.xlsx'],['promotion-template.xlsx',(year+1)+'-반배정표.xlsx']]) {
+      const route='admin/'+file;
+      assert.equal((await fetch(base+route)).status,401);
+      for (const id of ['owner','home','lead','s001']) await call(id,route,undefined,403);
+      const r=await send('admin',route);
+      assert.equal(r.status,200);
+      assert.equal(r.headers.get('content-type'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      assert.ok(r.headers.get('content-disposition').endsWith("filename*=UTF-8''"+encodeURIComponent(filename)));
+      assert.match(r.headers.get('cache-control'),/no-store/);
+      assert.deepEqual(Buffer.from(await r.arrayBuffer()),require('node:fs').readFileSync(join(__dirname,file)));
+    }
+  });
+
   await t.test('관리자 전용 신입생 발급, 가나다순·동명이인 순번과 중복·변경 방지',async()=>{
     const place=(op,data={},status=200)=>call('admin','admin/placement',{op,...data},status);
     for (const id of ['owner','s001','lead']) await call(id,'admin/placement',{op:'status'},403);

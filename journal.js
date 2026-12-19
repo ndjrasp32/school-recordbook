@@ -1,4 +1,6 @@
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const assignments = require('./assignments');
 const forms = require('./report-forms');
 const programs = require('./programs');
@@ -293,6 +295,19 @@ function createJournal() {
       }
       if (route.startsWith('/api/admin/')) {
         if (user.role !== 'admin') reject(403, '관리자만 사용할 수 있습니다.');
+        if (req.method==='GET' && (route==='/api/admin/intake-template.xlsx' || route==='/api/admin/promotion-template.xlsx')) {
+          const intake=route==='/api/admin/intake-template.xlsx';
+          const file=intake?'intake-template.xlsx':'promotion-template.xlsx';
+          const {year}=db.prepare('SELECT year FROM school_settings').get();
+          const filename=intake?year+'-신입생.xlsx':(year+1)+'-반배정표.xlsx';
+          const bytes=fs.readFileSync(path.join(__dirname,file));
+          res.writeHead(200,{
+            'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition':"attachment; filename=\""+file+"\"; filename*=UTF-8''"+encodeURIComponent(filename),
+            'Content-Length':bytes.length,'Cache-Control':'private, no-store'
+          });
+          return res.end(bytes);
+        }
         if (req.method !== 'POST' || !['/api/admin/placement','/api/admin/accounts','/api/admin/rooms','/api/admin/import-students','/api/admin/import-teachers','/api/admin/reset-student'].includes(route)) reject(404, '경로를 찾을 수 없습니다.');
         const data = await readBody(req, 96 * 1024);
         const checkAdmin=()=>{
