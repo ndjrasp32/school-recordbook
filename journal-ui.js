@@ -63,6 +63,7 @@ function checkSessionTime(){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) checkSessionTime();});
 function login() {
   sessionEpoch++;
+  plannerUI.reset();
   sessionDeadline=0;
   clearTimeout(sessionTimer);
   document.querySelector('#modal-root').replaceChildren();
@@ -82,7 +83,7 @@ function login() {
       <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required></div>
       <button class="btn btn-primary">로그인</button></form>
       <details class="login-help"><summary>비밀번호를 잊으셨나요?</summary><p>학생은 학교 관리자에게 이름과 학번을 알려 주세요. 본인 확인 후 해당 계정의 임시 비밀번호를 받을 수 있습니다.</p></details>
-    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.1.0</span></footer></div></main>`;
+    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.2.0</span></footer></div></main>`;
   const year=root.querySelector('[data-school-year]');
   api('year').then(data=>{if(year.isConnected)year.textContent=data.year+'학년도';}).catch(()=>{});
 }
@@ -242,6 +243,7 @@ async function saveReport(payload, message) {
       await retryTransfer(error,++failures,message);
     }
   }
+  if (submitted&&workspace.planner.hideDone) selected='';
   render();
   notify(savedMessage);
 }
@@ -252,7 +254,7 @@ function write(a) {
   const closed=a.deadline && a.deadline<workspace.serverNow && r?.status!=='returned' && !(r?.status==='draft'&&r.reviewer);
   const locked = previousRoom || closed || ['approved','submitted'].includes(r?.status);
   return `<section class="panel journal-panel">
-    <div class="form-title-row"><div><small>${h(a.room)} · ${h(a.teacher)} 선생님 · ${activityArea(a)}</small><h2>${h(a.title)}</h2></div>${tag(r?.status)}</div>
+    <div class="form-title-row"><div><small>${h(a.room)} · ${h(a.teacher)} 선생님 · ${activityArea(a)}</small><h2>${h(a.title)}</h2></div>${plannerUI.complete(r)?'<span class="tag tag-green">제출 완료 · '+(r.status==='approved'?'교사 확정':'검토 대기')+'</span>':tag(r?.status)}</div>
     ${a.deadline ? '<p class="notice">제출 기한 '+h(a.deadline.replace('T',' '))+' (한국 시간)'+(closed?' · 마감':'')+'</p>' : ''}
     ${previousRoom ? '<p class="notice">이전 반에서 작성한 기록입니다. 열람만 할 수 있습니다.</p>' : ''}
     <div class="prompt-note"><b>활동 안내</b><div class="journal-text">${h(a.guide)}</div></div>
@@ -270,7 +272,7 @@ function teacherActivity(a) {
   const submitted = new Set(workspace.records.filter(r => r.activity === a.id && r.status === 'submitted').map(r => r.student));
   const students = workspace.roster.filter(s => s.room === a.room && (!studentFilter || s.id === studentFilter)).sort((a,b) => Number(submitted.has(b.id))-Number(submitted.has(a.id)) || compareText(a.id,b.id));
   return `<section class="panel journal-panel"><h2>${h(a.title)}</h2><small>${activityArea(a)}</small><p class="journal-text">${h(a.guide)}</p>
-    <div class="section-head"><h3>학생 기록</h3><span>${h(a.room)}</span></div>${students.map(s => {
+    ${plannerUI.removeButton(a,'classwork')}<div class="section-head"><h3>학생 기록</h3><span>${h(a.room)}</span></div>${students.map(s => {
       const r = workspace.records.find(row => row.activity === a.id && row.student === s.id);
       return `<details class="journal-review"><summary><strong>${h(s.name)}</strong> <small>${h(s.id)}</small> ${r ? tag(r.status) : '<span class="tag tag-gray">제출 전</span>'}</summary>
         ${r ? `<dl>${[['내가 한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['교사 피드백',r.feedback]].filter(([,v]) => v).map(([k,v]) => `<dt>${k}</dt><dd class="journal-text">${h(v)}</dd>`).join('')}</dl>
@@ -290,13 +292,13 @@ function activityPage(teacher) {
   }
   const statusOf = id => statuses.get(id) || 'missing';
   const waiting = id => counts.get(id) || 0;
-  const priority = {returned:0,draft:1,missing:2,submitted:3,approved:4};
-  const activities = [...workspace.activities].sort((a,b) => teacher ? waiting(b.id)-waiting(a.id) : priority[statusOf(a.id)]-priority[statusOf(b.id)]);
+  const activities = teacher ? [...workspace.activities].sort((a,b)=>waiting(b.id)-waiting(a.id)) : plannerUI.activityOrder();
   const current = activities.find(a => a.id === selected) || activities[0];
   selected = current?.id || '';
+  if (!current && !teacher && workspace.activities.length) return `<section class="panel empty-state"><h2>남은 보고서가 없습니다</h2><p>숨긴 기록은 언제든 다시 볼 수 있습니다.</p>${plannerUI.hideControl()}</section>`;
   if (!current) return `<section class="panel empty-state"><h2>아직 등록된 활동이 없습니다</h2>${teacher ? '<button class="btn btn-primary" data-panel="new">첫 활동 등록</button>' : '<button class="btn btn-outline" data-panel="discover">신청할 활동 찾기</button><p>활동에 참여하면 이곳에서 기록을 시작할 수 있어요.</p>'}</section>`;
   return `<div class="write-layout"><section class="panel activity-list"><div class="activity-list-head"><strong>${teacher ? '담당 반 활동' : '참여 활동'}</strong><span>${activities.length}개</span></div>
-    <div class="activity-list-scroll">${activities.map(a => `<button data-activity="${h(a.id)}" class="activity-select-card journal-item ${a.id === selected ? 'selected' : ''}">${activityLabel(a)}${teacher ? `<small>검토 대기 ${waiting(a.id)}건</small>` : tag(statusOf(a.id))}</button>`).join('')}</div></section>
+     ${teacher?'':'<div class="plan-extra">'+plannerUI.hideControl()+'</div>'}<div class="activity-list-scroll">${activities.map(a => `<button data-activity="${h(a.id)}" class="activity-select-card journal-item ${a.id === selected ? 'selected' : ''}">${activityLabel(a)}${teacher ? `<small>검토 대기 ${waiting(a.id)}건</small>` : ['submitted','approved'].includes(statusOf(a.id))?'<span class="tag tag-green">제출 완료</span>':tag(statusOf(a.id))}</button>`).join('')}</div></section>
     ${teacher ? teacherActivity(current) : write(current)}</div>`;
 }
 
@@ -480,6 +482,7 @@ function render() {
   }
   const admin = workspace.user.role === 'admin';
   const teacher = workspace.user.role === 'teacher';
+  if (!admin) plannerUI.start();
   const tabs=schoolUI.tabs();
   if (!tabs.some(t => t[0] === panel)) panel = tabs[0][0];
   const heading=schoolUI.heading();
@@ -490,7 +493,7 @@ function render() {
     <button id="logout" class="btn btn-outline signout-button">로그아웃</button></div>
     <nav class="nav-list">${tabs.map(([id,label,icon]) => `<button data-panel="${id}" class="nav-link ${panel === id ? 'active' : ''}"><span class="nav-icon">${icons[icon]}</span>${label}</button>`).join('')}</nav>
     </aside><button type="button" class="nav-dismiss" aria-label="메뉴 닫기"></button><main class="main-area"><header class="topbar"><div class="topbar-left"><button class="mobile-menu" id="menu" aria-label="메뉴 열기">${icons.menu}</button><span class="crumb">${h(recordbookSite.title)} / ${title}</span></div>
-    <span class="year-pill">${workspace.school.year}학년도</span><button type="button" id="return-home" class="return-home" aria-label="시작 화면으로 돌아가기" title="시작 화면으로 돌아가기">${icons.home}<span>시작 화면</span></button></header><div class="main-content">
+    ${admin?'':plannerUI.bell()}<span class="year-pill">${workspace.school.year}학년도</span><button type="button" id="return-home" class="return-home" aria-label="시작 화면으로 돌아가기" title="시작 화면으로 돌아가기">${icons.home}<span>시작 화면</span></button></header><div class="main-content">
     <div class="page-heading"><div><h1>${heading.title||title}</h1><p>${heading.subtitle||schoolUI.description[panel] || ({accounts:'등록된 학생과 교사를 찾고, 반 배정과 학생 비밀번호를 관리합니다.',import:'학생 명단으로 학급과 계정을 한 번에 등록합니다.','import-teachers':'교사 계정과 담당 반·교과목을 한 번에 등록합니다.',issue:'교사와 학생에게 학교 계정을 개별로 발급합니다.',activities:teacher?'담당 반의 제출 기록을 읽고 피드백을 남기세요.':'참여한 활동을 골라 내가 한 일과 배운 점을 적으세요.',records:teacher?'확정 기록을 CSV로 받거나 학생을 선택해 과제물이 연결된 세특 근거 자료를 받으세요.':'내가 작성한 기록과 선생님의 피드백을 확인하세요.',new:'학생들이 기록할 활동과 참여 학급을 지정하세요.'})[panel]}</p></div><button id="refresh" class="btn btn-outline">새로고침</button></div>
     ${schoolUI.view(panel) || (panel === 'accounts' ? accountsPage() : ['import','import-teachers'].includes(panel) ? importPage(panel === 'import-teachers') : panel === 'issue' ? issueAccountPage() : panel === 'activities' ? activityPage(teacher) : panel === 'new' ? newActivity() : recordsPage(teacher))}
     </div></main></div>`;
@@ -500,9 +503,13 @@ async function refresh(goHome=false) {
   const epoch=sessionEpoch;
   const result=await api('workspace');
   if (epoch!==sessionEpoch) return;
+  if (!goHome&&panel==='discover'&&result.user.role==='student'&&!result.passwordChangeRequired) {
+    result.discovery=await api('school/discover');
+    if (epoch!==sessionEpoch||panel!=='discover') return;
+  }
   workspace=result;
   if (goHome) {
-    schoolUI.reset();
+    schoolUI.reset();plannerUI.reset();
     panel=''; selected=''; studentFilter=''; editingAccount=''; resetTarget=''; issuedCredentials=[];
     accountQuery=''; accountOrder='class'; accountRole=''; accountPage=0;
   }
@@ -530,6 +537,7 @@ root.addEventListener('submit', async event => {
   event.preventDefault();
   if (issuing) return;
   const form = event.target;
+  if (form.dataset.planForm) return plannerUI.submit(form);
   if (form.dataset.school) return schoolUI.submit(form,event.submitter);
   const values = new FormData(form);
   const data = Object.fromEntries(values);
@@ -645,7 +653,7 @@ root.addEventListener('change',event => {
 // Forms outside the editor and submission screen also hold unsaved work.
 function markHomeEdit(event) {
   const f=event.target.form;
-  if (f?.matches('#activity,#issue-account,#assign-rooms,#import-students,#import-teachers,form.review,[data-school="create"],[data-school="structure"],[data-school="roles"],[data-school="key"]') &&
+  if (f?.matches('[data-plan-form],#activity,#issue-account,#assign-rooms,#import-students,#import-teachers,form.review,[data-school="create"],[data-school="structure"],[data-school="roles"],[data-school="key"]') &&
       !['teacher','query','searchRoom'].includes(event.target.name)) f.dataset.homeEdit='true';
 }
 root.addEventListener('input',markHomeEdit);
@@ -655,6 +663,7 @@ root.addEventListener('click',async event => {
   const button = event.target.closest('button');
   if (!button || issuing) return;
   try {
+    if (button.dataset.plan) return await plannerUI.action(button);
     if (button.id==='return-home') {
       if (root.querySelector('form[data-submitting],form[data-busy]')) return notify('저장 중입니다. 잠시 후 다시 시도하세요.');
       if (issuedCredentials.length && !confirm('임시 비밀번호는 다시 볼 수 없습니다. 보관을 마치고 시작 화면으로 이동할까요?')) return;
@@ -691,7 +700,7 @@ root.addEventListener('click',async event => {
     else if (button.dataset.editRooms) { editingAccount = button.dataset.editRooms; render(); }
     else if (button.dataset.panel) {
       schoolUI.reset(); selected=''; issuedCredentials = []; resetTarget = ''; editingAccount = '';
-      panel = button.dataset.panel; studentFilter = ''; await refresh();
+      panel = button.dataset.panel; studentFilter = ''; await refresh(); window.scrollTo(0,0);
     }
     else if (button.dataset.activity) { selected = button.dataset.activity; studentFilter = ''; render(); }
     else if (button.dataset.open) {

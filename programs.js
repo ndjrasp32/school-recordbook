@@ -98,6 +98,7 @@ function create(db, user, data) {
   const questions=forms.normalize(data.questions,steps.length);
   const id=randomUUID();
   db.prepare('INSERT INTO programs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(id,user.id,title,category,subject,day,guide,grade,mode,capacity,closes,new Date().toISOString());
+  if (mode!=='direct') db.prepare('INSERT INTO recruitments(program) VALUES(?)').run(id);
   const add=db.prepare('INSERT INTO activities(id,owner,room,title,category,day,guide,subject) VALUES (?,?,?,?,?,?,?,?)');
   const step=db.prepare('INSERT INTO program_steps VALUES (?,?,?,?,?)');
   let prior=closes;
@@ -120,73 +121,117 @@ function create(db, user, data) {
 }
 
 function ownProgram(db,user,id) {
-  const row=db.prepare('SELECT * FROM programs WHERE id=? AND owner=?').get(field(id,80),user.id);
+  const row=db.prepare('SELECT * FROM active_programs WHERE id=? AND owner=?').get(field(id,80),user.id);
   if (!row) reject(404,'운영 중인 활동을 찾을 수 없습니다.');
   return row;
 }
 
+function enrollee(db,p,id) {
+  const student=studentInfo(db,id);
+  if (!student || (p.grade && p.grade!==student.grade)) reject(400,'참여 대상에 맞는 학생을 선택하세요.');
+}
+
+// A candidate is never an accepted participant. Only launch() can publish
+// an application-based roster. The journal serializes these writes.
 function enroll(db,user,data) {
   const applying=data.action==='apply';
-  const p=applying ? db.prepare("SELECT * FROM programs WHERE id=? AND mode!='direct'").get(field(data.program,80))
+  const p=applying ? db.prepare("SELECT * FROM active_programs WHERE id=? AND mode!='direct'").get(field(data.program,80))
     : ownProgram(db,user,data.program);
   if (!p) reject(404,'모집 활동을 찾을 수 없습니다.');
   const ids=applying?[user.id]:data.students;
   if (!Array.isArray(ids)||!ids.length||ids.length>10000) reject(400,'학생을 선택하세요.');
   if (applying && kstMinute()>p.closes) reject(409,'신청 기한이 지났습니다.');
-  let used=db.prepare("SELECT count(*) n FROM participants WHERE program=? AND state='accepted'").get(p.id).n;
+  const direct=p.mode==='direct';
+  if (!direct && !db.prepare("UPDATE recruitments SET revision=revision+1 WHERE program=? AND started=''").run(p.id).changes)
+    reject(409,'명단이 확정되어 모집이 종료되었습니다.');
+  let used=direct?db.prepare("SELECT count(*) n FROM participants WHERE program=? AND state='accepted'").get(p.id).n:
+    db.prepare('SELECT count(*) n FROM candidates WHERE program=?').get(p.id).n;
   const find=db.prepare('SELECT state FROM participants WHERE program=? AND student=?');
   const insert=db.prepare('INSERT INTO participants VALUES (?,?,?,?)');
   const change=db.prepare('UPDATE participants SET state=? WHERE program=? AND student=?');
+  const choose=db.prepare('INSERT OR IGNORE INTO candidates VALUES (?,?)');
+  const drop=db.prepare('DELETE FROM candidates WHERE program=? AND student=?');
   for (const value of new Set(ids)) {
     const id=field(value,64);
-    const s=studentInfo(db,id);
-    if (!s || (p.grade && p.grade!==s.grade)) reject(400,'참여 대상에 맞는 학생을 선택하세요.');
     const old=find.get(p.id,id);
     if (applying || data.action==='add') {
-      if (!applying && p.mode!=='direct') reject(400,'신청 명단에서 선발하세요.');
+      enrollee(db,p,id);
       if (old) reject(409,'이미 신청하거나 등록한 학생입니다.');
-      const state=p.mode==='select'?'pending':'accepted';
-      if (state==='accepted' && ++used>p.capacity) reject(409,'모집 정원이 찼습니다.');
-      insert.run(p.id,id,state,new Date().toISOString());
-    } else if (data.action==='remove' && old?.state==='accepted') {
+      insert.run(p.id,id,direct?'accepted':'pending',new Date().toISOString());
+      if (direct) used++;
+      else if (!applying||p.mode==='first') used+=choose.run(p.id,id).changes;
+    } else if (direct && data.action==='remove' && old?.state==='accepted') {
       if (db.prepare(`SELECT 1 FROM program_steps s JOIN records r ON r.activity=s.activity
         WHERE s.program=? AND r.student=?`).get(p.id,id)) reject(409,'작성한 보고서가 있어 제외할 수 없습니다.');
       db.prepare('DELETE FROM participants WHERE program=? AND student=?').run(p.id,id);
-    } else {
-      if (p.mode!=='select'||!['accept','reject'].includes(data.action)||!old||old.state==='accepted')
-        reject(409,'신청 명단을 다시 확인하세요.');
-      if (data.action==='accept' && ++used>p.capacity) reject(409,'모집 정원이 찼습니다.');
-      change.run(data.action==='accept'?'accepted':'rejected',p.id,id);
-    }
+    } else if (!direct && old && ['accept','reject'].includes(data.action)) {
+      if (data.action==='accept') {
+        enrollee(db,p,id);
+        used+=choose.run(p.id,id).changes;
+        change.run('pending',p.id,id);
+      } else {
+        used-=drop.run(p.id,id).changes;
+        change.run('rejected',p.id,id);
+      }
+    } else reject(409,'신청 명단을 다시 확인하세요.');
+    if (used>p.capacity) reject(409,'모집 정원이 찼습니다.');
   }
 }
 
-function listPrograms(db,user) {
+function launch(db,user,data) {
+  const p=ownProgram(db,user,data.program);
+  const recruitment=db.prepare('SELECT * FROM recruitments WHERE program=?').get(p.id);
+  if (!recruitment||recruitment.started||data.revision!==recruitment.revision)
+    reject(409,'신청 명단이 변경되었거나 이미 시작했습니다. 최신 명단을 다시 확인하세요.');
+  const chosen=db.prepare('SELECT student FROM candidates WHERE program=?').all(p.id);
+  if (!chosen.length||chosen.length>p.capacity) reject(409,'정원 안에서 한 명 이상을 선택하세요.');
+  for (const row of chosen) enrollee(db,p,row.student);
+  db.prepare(`UPDATE participants SET state=CASE WHEN student IN
+    (SELECT student FROM candidates WHERE program=?) THEN 'accepted' ELSE 'rejected' END WHERE program=?`).run(p.id,p.id);
+  db.prepare('UPDATE recruitments SET started=?,revision=revision+1 WHERE program=?').run(new Date().toISOString(),p.id);
+  db.prepare('DELETE FROM candidates WHERE program=?').run(p.id);
+  return {started:true,count:chosen.length};
+}
+
+function listPrograms(db,user,discover=false) {
   const common=`SELECT p.*,t.name AS teacher,
     (SELECT count(*) FROM participants WHERE program=p.id AND state='accepted') AS enrolled,
     (SELECT count(*) FROM program_steps WHERE program=p.id) AS rounds,
     (SELECT max(deadline) FROM program_steps WHERE program=p.id) AS finalDue`;
   if (user.role==='teacher') return db.prepare(common+`,
     (SELECT count(*) FROM participants WHERE program=p.id AND state='pending') AS pending,
+    EXISTS(SELECT 1 FROM recruitments WHERE program=p.id AND started='') AS recruiting,
+    (SELECT count(*) FROM candidates WHERE program=p.id) AS shortlisted,
     (SELECT count(*) FROM program_steps s JOIN records r ON r.activity=s.activity
       WHERE s.program=p.id AND r.status='submitted') AS waiting
-    FROM programs p JOIN accounts t ON t.id=p.owner WHERE p.owner=? ORDER BY p.rowid DESC`).all(user.id);
-  return db.prepare(common+`,m.state FROM programs p JOIN accounts t ON t.id=p.owner
+    FROM active_programs p JOIN accounts t ON t.id=p.owner WHERE p.owner=? ORDER BY p.created DESC,p.id`).all(user.id);
+  requireRole(user,'student');
+  if (!discover) return db.prepare(common+`,m.state FROM participants m JOIN active_programs p ON p.id=m.program
+    JOIN accounts t ON t.id=p.owner WHERE m.student=? AND m.state='accepted'
+    ORDER BY p.created DESC,p.id`).all(user.id);
+  // Recruitment notices have a separate, limited projection. Neither an
+  // application nor a provisional choice exposes report deadlines or forms.
+  return db.prepare(`SELECT p.id,p.title,p.guide,p.category,p.subject,p.day,p.grade,p.mode,p.capacity,p.closes,
+    t.name teacher,CASE WHEN q.started='' AND m.state IS NOT NULL THEN 'pending' ELSE m.state END state,
+    CASE WHEN p.mode='first' AND q.started='' THEN (SELECT count(*) FROM candidates WHERE program=p.id) END reserved
+    FROM active_programs p JOIN accounts t ON t.id=p.owner JOIN recruitments q ON q.program=p.id
     LEFT JOIN participants m ON m.program=p.id AND m.student=?
-    WHERE m.state IS NOT NULL OR (p.mode!='direct' AND (p.grade=0 OR p.grade=?) AND p.closes>=?)
-    ORDER BY p.rowid DESC`).all(user.id,studentInfo(db,user.id)?.grade??0,kstMinute());
+    WHERE m.state IS NOT NULL OR (q.started='' AND (p.grade=0 OR p.grade=?) AND p.closes>=?)
+    ORDER BY p.created DESC,p.id`).all(user.id,studentInfo(db,user.id)?.grade??0,kstMinute());
 }
 
 function detail(db,user,id) {
   const program=ownProgram(db,user,id);
-  const students=db.prepare(`SELECT p.student AS id,s.name,m.room,sp.number,p.applied,p.state FROM participants p
+  const recruitment=db.prepare('SELECT started,revision FROM recruitments WHERE program=?').get(id);
+  const students=db.prepare(`SELECT p.student AS id,s.name,m.room,sp.number,p.applied,p.state,
+    EXISTS(SELECT 1 FROM candidates WHERE program=p.program AND student=p.student) AS chosen FROM participants p
     JOIN accounts s ON s.id=p.student JOIN memberships m ON m.account=s.id
     LEFT JOIN student_profiles sp ON sp.account=s.id WHERE p.program=? ORDER BY p.rowid`).all(id);
   const steps=db.prepare('SELECT * FROM program_steps WHERE program=? ORDER BY position').all(id);
   const reports=db.prepare(`SELECT r.student,r.activity,r.status,r.version FROM records r
     JOIN program_steps step ON step.activity=r.activity WHERE step.program=? AND r.status!='draft'`).all(id);
   for (const step of steps) step.questions=forms.questions(db,step.activity);
-  return {program,steps,students,reports};
+  return {program,steps,students,reports,recruitment};
 }
 
 function annualRoster(db,user,room) {
@@ -195,8 +240,8 @@ function annualRoster(db,user,room) {
   const grade=whole?Number(whole[1]):db.prepare('SELECT grade FROM school_rooms WHERE room=?').get(room)?.grade;
   if (!(scope.lead.includes(grade)||(!whole&&scope.home.includes(room)))) reject(403,'담당 학급 또는 학년을 선택하세요.');
   return db.prepare(`SELECT a.id,a.name,sp.number,m.room,
-    (SELECT count(*) FROM participants p WHERE p.student=a.id AND state='accepted') AS programs,
-    (SELECT count(*) FROM records r WHERE student=a.id AND status!='draft') AS reports,
+    (SELECT count(*) FROM participants p JOIN active_programs ap ON ap.id=p.program WHERE p.student=a.id AND state='accepted') AS programs,
+    (SELECT count(*) FROM records r JOIN active_activities act ON act.id=r.activity WHERE student=a.id AND status!='draft') AS reports,
     (SELECT count(*) FROM student_sections WHERE student=a.id AND body!='') AS sections
     FROM memberships m JOIN accounts a ON a.id=m.account LEFT JOIN student_profiles sp ON sp.account=a.id
     JOIN school_rooms c ON c.room=m.room
@@ -207,14 +252,14 @@ function annualRoster(db,user,room) {
 function annual(db,user,id) {
   const {row,home,lead}=staffAccess(db,user.id,id);
   if (!home && !lead) reject(403,'담임 또는 학년부장 권한이 필요합니다.');
-  const programs=db.prepare(`SELECT p.id,p.title,p.category,p.day,t.name teacher FROM programs p
+  const programs=db.prepare(`SELECT p.id,p.title,p.category,p.day,t.name teacher FROM active_programs p
     JOIN participants m ON m.program=p.id JOIN accounts t ON t.id=p.owner WHERE m.student=? AND m.state='accepted'
     ORDER BY p.day DESC`).all(id);
   const reports=db.prepare(`SELECT r.*,a.room,a.title,a.category,a.subject,a.day,t.name AS teacher,reviewer.name AS teacherName,
     step.program,step.label AS stepLabel,step.position FROM records r
-    JOIN activities a ON a.id=r.activity JOIN accounts t ON t.id=a.owner LEFT JOIN accounts reviewer ON reviewer.id=r.reviewer
+    JOIN active_activities a ON a.id=r.activity JOIN accounts t ON t.id=a.owner LEFT JOIN accounts reviewer ON reviewer.id=r.reviewer
     LEFT JOIN program_steps step ON step.activity=r.activity
-    WHERE r.student=? AND r.status!='draft' ORDER BY a.day DESC,step.position DESC,a.rowid DESC`).all(id);
+    WHERE r.student=? AND r.status!='draft' ORDER BY a.day DESC,step.position DESC,a.title,a.id`).all(id);
   // An assignment belongs to a student and the entire activity, across rounds.
   const choices=new Map(db.prepare('SELECT entry,area FROM student_area_choices WHERE student=?').all(id).map(c=>[c.entry,c.area]));
   for (const item of [...programs,...reports]) {
@@ -310,6 +355,10 @@ function writeAnnual(db,user,data,observation) {
 }
 
 function read(db,user,op,q) {
+  if (op==='discover') {
+    requireRole(user,'student');
+    return listPrograms(db,user,true);
+  }
   requireRole(user,'teacher');
   if (op==='program') return detail(db,user,q.get('id'));
   if (op==='roster') return annualRoster(db,user,q.get('room'));
@@ -342,6 +391,7 @@ function write(db,user,op,data) {
   }
   requireRole(user,'teacher');
   if (op==='create') return create(db,user,data);
+  if (op==='launch') return launch(db,user,data);
   if (op==='participants' && data.action!=='apply') return enroll(db,user,data);
   if (op==='revise') return revise(db,user,data);
   if (op==='destination') return chooseArea(db,user,data);

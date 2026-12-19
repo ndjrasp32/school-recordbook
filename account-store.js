@@ -32,7 +32,7 @@ function openDatabase() {
   db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
   try {
     const { user_version: version } = db.prepare('PRAGMA user_version').get();
-    if (version > 7) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
+    if (version > 8) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
     if (version === 0) {
       db.exec(`CREATE TABLE accounts_next (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
@@ -109,6 +109,45 @@ function openDatabase() {
         PRIMARY KEY(student,entry)
       );
       PRAGMA user_version=7;`);
+    if (version < 8) db.exec(`CREATE TABLE trashed_programs (
+        id TEXT PRIMARY KEY REFERENCES programs(id), removed TEXT NOT NULL
+      );
+      CREATE TABLE trashed_classwork (
+        id TEXT PRIMARY KEY REFERENCES activities(id), removed TEXT NOT NULL
+      );
+      CREATE VIEW active_programs AS SELECT * FROM programs WHERE id NOT IN (SELECT id FROM trashed_programs);
+      CREATE VIEW active_activities AS SELECT a.* FROM activities a
+        WHERE a.id NOT IN (SELECT id FROM trashed_classwork)
+        AND NOT EXISTS (SELECT 1 FROM program_steps s JOIN trashed_programs t ON t.id=s.program WHERE s.activity=a.id);
+      CREATE TABLE planner_preferences (
+        account TEXT PRIMARY KEY REFERENCES accounts(id), hide_done INTEGER NOT NULL CHECK(hide_done IN (0,1))
+      );
+      CREATE TABLE notification_reads (
+        account TEXT NOT NULL REFERENCES accounts(id), activity TEXT NOT NULL REFERENCES activities(id),
+        token TEXT NOT NULL, PRIMARY KEY(account,activity)
+      ) WITHOUT ROWID;
+      CREATE TABLE recruitments (
+        program TEXT PRIMARY KEY REFERENCES programs(id), started TEXT NOT NULL DEFAULT '',
+        revision INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE candidates (
+        program TEXT NOT NULL, student TEXT NOT NULL, PRIMARY KEY(program,student),
+        FOREIGN KEY(program,student) REFERENCES participants(program,student) ON DELETE CASCADE
+      ) WITHOUT ROWID;
+      -- Keep any program with saved work running. In an unused recruitment,
+      -- carry the former choices over as provisional candidates, never as access.
+      INSERT INTO recruitments(program,started)
+        SELECT p.id,CASE WHEN EXISTS(SELECT 1 FROM program_steps s WHERE s.program=p.id AND
+          (EXISTS(SELECT 1 FROM records r WHERE r.activity=s.activity) OR
+           EXISTS(SELECT 1 FROM assignment_files f WHERE f.activity=s.activity)))
+          THEN p.created ELSE '' END FROM programs p WHERE p.mode!='direct';
+      INSERT INTO candidates SELECT m.program,m.student FROM participants m
+        JOIN recruitments q ON q.program=m.program WHERE q.started='' AND m.state='accepted';
+      UPDATE participants SET state='pending' WHERE state='accepted' AND program IN
+        (SELECT program FROM recruitments WHERE started='');
+      UPDATE participants SET state='rejected' WHERE state='pending' AND program IN
+        (SELECT program FROM recruitments WHERE started!='');
+      PRAGMA user_version=8;`);
     db.exec('COMMIT; PRAGMA foreign_keys=ON');
     return db;
   } catch (error) {
@@ -262,15 +301,19 @@ function changeRooms(db, data) {
   writeRooms(db, id, rooms);
 }
 
-async function choosePassword(db, user, tokenDigest, password) {
-  const hash = await passwordHash(password);
-  const old = db.prepare('SELECT hash FROM accounts WHERE id=? AND must_change_password=1').get(user.id);
-  if (!old) reject(409, '새 비밀번호 설정이 이미 끝났습니다.');
-  if (await matchesPassword(password, old.hash)) reject(400, '임시 비밀번호와 다른 비밀번호를 입력해 주세요.');
+async function choosePassword(db, user, tokenDigest, password, currentPassword = null) {
+  const first=Number(user.must_change_password);
+  const old=db.prepare('SELECT hash FROM accounts WHERE id=? AND must_change_password=?').get(user.id,first);
+  if (!old) reject(409,'비밀번호 설정이 변경되었습니다. 다시 로그인해 주세요.');
+  if (!first && (typeof currentPassword!=='string'||currentPassword.length>256||!await matchesPassword(currentPassword,old.hash)))
+    reject(400,'현재 비밀번호를 확인해 주세요.');
+  const hash=await passwordHash(password);
+  if (first ? await matchesPassword(password,old.hash) : currentPassword===password)
+    reject(400,first?'임시 비밀번호와 다른 비밀번호를 입력해 주세요.':'현재 비밀번호와 다른 비밀번호를 입력해 주세요.');
   db.exec('BEGIN IMMEDIATE');
   try {
-    const result = db.prepare(`UPDATE accounts SET hash=?,must_change_password=0 WHERE id=? AND hash=? AND must_change_password=1
-      AND EXISTS(SELECT 1 FROM sessions WHERE digest=? AND account=? AND expires>?)`).run(hash, user.id, old.hash, tokenDigest, user.id, Date.now());
+    const result = db.prepare(`UPDATE accounts SET hash=?,must_change_password=0 WHERE id=? AND hash=? AND must_change_password=?
+      AND EXISTS(SELECT 1 FROM sessions WHERE digest=? AND account=? AND expires>?)`).run(hash, user.id, old.hash, first, tokenDigest, user.id, Date.now());
     if (!result.changes) reject(401, '다시 로그인해 주세요.');
     db.prepare('DELETE FROM sessions WHERE account=?').run(user.id);
     db.exec('COMMIT');

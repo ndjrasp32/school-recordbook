@@ -1232,6 +1232,131 @@ button:disabled { opacity:.62; cursor: default; }
  .area-pick span {width:100%;text-align:center}
 }
 
+/* 제출 일정과 계정 관리 */
+.app-shell :where(.plan-bell,.plan-filter,.plan-link,.plan-delete,.plan-move button,.plan-switch button,.plan-grid button,.plan-row) {
+  font:inherit;cursor:pointer;color:inherit;border:0;background:transparent;box-shadow:none;border-radius:7px;
+}
+.app-shell :is(.plan-bell,.plan-filter,.plan-delete,.plan-link,.plan-switch button,.plan-move button) {
+  min-height:var(--control-height); display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  font-size:14px;font-weight:600;padding:0 10px;white-space:nowrap;
+}
+.app-shell :is(.plan-bell,.plan-delete,.plan-filter,.plan-empty) svg {
+  width:19px;height:19px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linejoin:round;stroke-linecap:round;
+}
+.app-shell .plan-bell {color:#4b5a6a;position:relative}
+.app-shell .plan-bell b {font-size:12px;line-height:20px;min-width:20px;background:#812e4d;color:white;border-radius:20px;padding:0 5px}
+.app-shell .plan-link {color:#722948}
+.app-shell .plan-link:disabled {opacity:.5;cursor:default}
+.app-shell .plan-delete {color:#a33737;font-size:13px}
+.app-shell .plan-delete svg {width:16px;height:16px}
+.app-shell .sch-scroll td .plan-delete {min-height:34px;vertical-align:middle}
+.app-shell .plan-delete:hover {background:#fff0ed}
+.app-shell .plan-layout,.app-shell .plan-account {display:grid;grid-template-columns:minmax(328px,.82fr) minmax(340px,1.18fr);gap:22px;align-items:start}
+.app-shell .plan-layout>.panel,.app-shell .plan-list {padding:0;min-width:0;background:white}
+.app-shell .plan-head {display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;padding:14px 21px;min-height:74px;border-bottom:1px solid var(--line)}
+.app-shell .plan-head h2,.app-shell .plan-account h2 {font-size:18px;line-height:1.45;letter-spacing:-.03em;margin:0;color:var(--ink)}
+.app-shell .plan-head em {font-style:normal;font-size:16px;color:#812e4d;margin-left:3px}
+.app-shell .plan-move,.app-shell .plan-switch {display:flex;align-items:center;gap:3px}
+.app-shell .plan-move button {font-size:13px;min-width:38px;padding:0 8px}
+.app-shell .plan-move button[aria-label] {font-size:24px;font-weight:400;line-height:1}
+.app-shell .plan-switch button {padding:0 14px;color:#596979}
+.app-shell .plan-switch button[aria-pressed=true] {background:#f5eaf0;color:#772744}
+.app-shell :is(.plan-move button,.plan-link:enabled,.plan-filter,.plan-switch button,.plan-bell):hover {background:#f7f2f5}
+.app-shell .plan-grid {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px 1px;padding:14px 14px 10px;text-align:center}
+.plan-grid>span {font-size:13px;color:#5d6c7c;padding:5px 0}
+.app-shell .plan-grid button {display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-weight:550;height:clamp(44px,4.3vw,60px);line-height:1.4;gap:4px;font-size:15px;font-variant-numeric:tabular-nums}
+.app-shell .plan-grid>:nth-child(7n+1) {color:#b14445}
+.app-shell .plan-grid>:nth-child(7n) {color:#365fa5}
+.app-shell .plan-grid button:hover {background:#f5f7f9}
+.app-shell .plan-grid button[aria-current] {box-shadow:inset 0 0 0 1.5px #853753;color:#772744;font-weight:750}
+.app-shell .plan-grid button[aria-pressed=true] {color:#6d203d;background:#f8e9f0;box-shadow:inset 0 0 0 2px #853753}
+.plan-grid button span,.plan-key,.plan-key span {display:flex;align-items:center;justify-content:center;gap:3px;min-height:7px}
+.plan-key {margin:4px 16px 0;border-top:1px solid #e9ecef;padding:16px 0 7px;flex-wrap:wrap;gap:7px 15px;color:#46576b;font-size:12px}
+.plan-key span {gap:6px}
+.plan-month p {margin:4px 14px 18px;line-height:1.55;font-size:12px;text-align:center;color:#586879;word-break:keep-all}
+.plan-month i[class] {width:7px;height:7px;border-radius:50%;background:#4264a3}
+.plan-month i.urgent {background:#c44e28}
+.plan-month i.past {background:#8896a5}
+.plan-month i.done {background:#198161}
+.plan-list,.app-shell .write-layout>.journal-panel {scroll-margin-top:89px}
+.app-shell .plan-row {width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:18px 22px;text-align:left;border-radius:0;border-bottom:1px solid #e6ebef}
+.app-shell .plan-row:last-child {border-bottom:0;border-radius:0 0 10px 10px}
+.app-shell .plan-row.unread {box-shadow:inset 3px 0 #963f62}
+.app-shell .plan-row:hover {background:#faf6f8}
+.app-shell .plan-row:focus-visible {outline-offset:-3px}
+.plan-info {display:grid;gap:5px;min-width:0}
+.plan-info b {font-size:16px;letter-spacing:-.025em;line-height:1.55;overflow-wrap:anywhere;color:#202e40}
+.plan-info small {font-size:13px;color:#5b697b}
+.plan-time {display:flex;gap:5px 10px;align-items:center;flex-wrap:wrap;font-size:13px;font-weight:500;color:#4c6074;font-variant-numeric:tabular-nums}
+.plan-status {display:inline-block;font-size:12px;background:#ebf1fb;color:#2b5492;padding:4px 8px;border-radius:5px;line-height:1.45}
+.plan-status.urgent {background:#fff0e5;color:#a53e17}
+.plan-status.past {background:#eff2f5;color:#556678}
+.plan-status.done {background:#e6f5ee;color:#136449}
+.plan-new {font-size:12px;color:#842f50;font-weight:650}
+.plan-go {display:flex;align-items:center;gap:8px;white-space:nowrap;color:#79304b;font-size:13px;font-weight:650}
+.plan-go i {font-size:22px;font-style:normal;font-weight:400}
+.plan-empty {text-align:center;padding:48px 20px;color:#596979;font-size:15px;line-height:1.7;word-break:keep-all}
+.app-shell .plan-empty svg {width:32px;height:32px;color:#9a647a}
+.app-shell .plan-filter {font-weight:500;font-size:13px;color:#43566a;padding:0 5px}
+.app-shell .plan-filter span {display:grid;place-items:center;background:white;border:1px solid #95a1ac;color:transparent;border-radius:4px;width:17px;height:17px}
+.app-shell .plan-filter svg {width:15px;height:15px;stroke-width:2.5}
+.app-shell .plan-filter[aria-pressed=true] span {background:#7b2e4b;border-color:#7b2e4b;color:#fff}
+.plan-extra {padding:0 14px;border-bottom:1px solid var(--line)}
+.app-shell .plan-account {grid-template-columns:repeat(2,minmax(0,1fr))}
+.plan-account>div {display:grid;gap:20px;min-width:0}
+.app-shell .plan-account .journal-panel {padding:24px;min-width:0;margin:0}
+.plan-account dl {margin:12px 0}
+.plan-account dl div,.plan-trash {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid #e7ebef;font-size:14px}
+.plan-account dd {margin:0;text-align:right;font-weight:600}
+.plan-account dt {flex:none;color:#596979}
+.plan-account .journal-panel p,.plan-trash small {font-size:13px;color:#596979;line-height:1.65;word-break:keep-all}
+.app-shell .plan-account label {display:block;margin:16px 0;font-size:14px;font-weight:600}
+.plan-field {display:grid;grid-template-columns:minmax(0,1fr) 100px;align-items:center;gap:10px;margin-bottom:12px}
+.plan-account [data-subjects] {border-top:1px solid var(--line);padding-top:16px;margin:16px 0}
+.plan-account [data-subjects]:empty:before {content:"등록한 교과목이 없습니다.";font-size:14px;color:#586879}
+.plan-account .form-message:empty {display:none}
+.app-shell .plan-account p.form-message {color:#a33737}
+.plan-trash small {display:block;margin-top:4px}
+.plan-trash b {line-height:1.55}
+@media(max-width:1020px) {
+  .app-shell .plan-layout {grid-template-columns:1fr}
+  .app-shell .plan-month {max-width:100%}
+  .app-shell .plan-grid button {height:44px}
+}
+@media(max-width:780px) {
+  .app-shell .plan-account {grid-template-columns:1fr}
+  .app-shell .plan-bell {width:42px;height:44px;flex-shrink:0}
+  .app-shell .plan-bell span {display:none}
+  .app-shell .plan-bell b {position:absolute;top:0;right:-2px;font-size:11px;min-width:17px;line-height:17px}
+  .app-shell .plan-bell svg {width:21px;height:21px}
+  .app-shell .plan-head {padding:9px 13px;min-height:62px}
+  .app-shell .plan-grid {padding:8px;gap:1px}
+  .app-shell .plan-row {padding:15px;gap:7px}
+  .app-shell .plan-head h2 {font-size:16px}
+  .app-shell .plan-account .journal-panel {padding:18px}
+  .app-shell .plan-time {gap:4px 6px;font-size:12px}
+  .app-shell .plan-go {gap:4px;font-size:12px}
+  .app-shell .plan-key {gap:6px 10px}
+  .app-shell .plan-info b {font-size:15px}
+}
+@media(max-width:390px) {
+  .app-shell .plan-go {font-size:0}
+  .app-shell .plan-go i {font-size:22px}
+  .app-shell .plan-filter {font-size:12px;padding:0}
+  .plan-field {grid-template-columns:minmax(0,1fr) 82px}
+  .app-shell .plan-field .btn {padding-inline:6px}
+}
+
+.plan-class {border-top:1px solid var(--line);text-align:center}
+.app-shell .plan-focus {display:inline-block;color:#7c2848;font-weight:750;box-shadow:inset 0 -2px #953658;padding-block:5px;scroll-margin:100px}
+.app-shell .plan-grid button:focus-visible,.app-shell .plan-move button:focus-visible {outline:2px solid #873454;outline-offset:-2px}
+
+.school-ui .launch-row {padding-top:18px;border-top:1px solid var(--line);margin-top:18px;line-height:1.6}
+.school-ui .launch-row b {color:#7c2848}
+.school-ui .program-guide+.program-guide {border-top:1px solid var(--line);padding-top:14px;margin-top:14px}
+
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}
 .app-shell .login-brand b,.journal-login .login-brand b {white-space:normal;overflow-wrap:anywhere;line-height:1.3}

@@ -88,7 +88,7 @@ function summary(row) {
 // and a grade lead continue to use the narrower annual roster export.
 function collect(db,user,activity) {
   if (user.role!=='teacher') reject(403,'활동 개설 교사만 사용할 수 있습니다.');
-  const task=db.prepare('SELECT p.title,s.label,s.program FROM program_steps s JOIN programs p ON p.id=s.program WHERE p.owner=? AND s.activity=?')
+  const task=db.prepare('SELECT p.title,s.label,s.program FROM program_steps s JOIN active_programs p ON p.id=s.program WHERE p.owner=? AND s.activity=?')
     .get(user.id,field(activity,80));
   if (!task) reject(404,'운영 중인 회차를 찾을 수 없습니다.');
   const form=questions(db,activity);

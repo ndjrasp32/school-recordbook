@@ -139,7 +139,7 @@ function populate(db,records) {
 
 async function download(db,user,id,res) {
   const f = db.prepare(`SELECT f.id,f.name,f.size,f.student,f.activity FROM assignment_files f
-    JOIN records r ON r.activity=f.activity AND r.student=f.student
+    JOIN active_activities a ON a.id=f.activity JOIN records r ON r.activity=f.activity AND r.student=f.student
     WHERE f.id=? AND f.linked=1 AND (f.student=? OR (?='teacher' AND r.status!='draft'))`).get(id,user.id,user.role);
   if (f && user.id!==f.student) reportAccess(db,user,f.activity,f.student);
   if (!f) reject(404,'열 수 있는 첨부 파일이 없습니다.');

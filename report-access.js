@@ -20,7 +20,7 @@ function staffAccess(db,teacher,student) {
 }
 
 function reportAccess(db,user,activity,student) {
-  const task = db.prepare(`SELECT a.*, step.program,step.deadline,step.label FROM activities a
+  const task = db.prepare(`SELECT a.*, step.program,step.deadline,step.label FROM active_activities a
     LEFT JOIN program_steps step ON step.activity=a.id WHERE a.id=?`).get(activity);
   if (!task) reject(404,'활동을 찾을 수 없습니다.');
   const member = id => !!db.prepare('SELECT 1 FROM memberships WHERE room=? AND account=?').get(task.room,id);

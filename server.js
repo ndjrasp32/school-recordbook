@@ -8,7 +8,7 @@ const base = '/recordbook';
 const port = Number(process.env.PORT || 4275);
 const shared = require('./journal.js').createJournal();
 const files = new Map([
-  ['/', 'index.html'], ['/ui-common.js', 'ui-common.js'], ['/annual-ui.js','annual-ui.js'], ['/school-ui.js','school-ui.js'], ['/questions-ui.js','questions-ui.js'], ['/campus.svg','campus.svg'], ['/styles.css', 'styles.css'], ['/entry.js', 'journal-ui.js'],
+  ['/', 'index.html'], ['/ui-common.js', 'ui-common.js'], ['/annual-ui.js','annual-ui.js'], ['/school-ui.js','school-ui.js'], ['/planner-ui.js','planner-ui.js'], ['/questions-ui.js','questions-ui.js'], ['/campus.svg','campus.svg'], ['/styles.css', 'styles.css'], ['/entry.js', 'journal-ui.js'],
 
 ]);
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };

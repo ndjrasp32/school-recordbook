@@ -23,18 +23,18 @@ function usage(db,user) {
     grades[r.grade].students++; totals.students++;
   }
   totals.teachers=db.prepare("SELECT count(*) n FROM accounts WHERE role='teacher'").get().n;
-  for (const r of db.prepare(`SELECT owner,day FROM programs WHERE day>=? AND day<?
-    UNION ALL SELECT owner,day FROM activities a WHERE day>=? AND day<?
+  for (const r of db.prepare(`SELECT owner,day FROM active_programs WHERE day>=? AND day<?
+    UNION ALL SELECT owner,day FROM active_activities a WHERE day>=? AND day<?
     AND NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=a.id)`).iterate(from,until,from,until)) {
     totals.activities++;byMonth(r.day).activities++;operators.add(r.owner);
   }
   // Count each student/program pair once, including direct enrollment.
   // A traditional classroom task has no sign-up list, so use submitted work.
-  totals.participations=db.prepare(`SELECT count(*) n FROM participants m JOIN programs p ON m.program=p.id
+  totals.participations=db.prepare(`SELECT count(*) n FROM participants m JOIN active_programs p ON m.program=p.id
     WHERE state='accepted' AND p.day>=? AND p.day<?`).get(from,until).n;
   for (const r of db.prepare(`SELECT r.student,r.status,r.reviewer,a.day,s.program,
     (SELECT count(*) FROM assignment_files f WHERE f.activity=r.activity AND f.student=r.student AND f.linked=1) files
-    FROM records r JOIN activities a ON r.activity=a.id LEFT JOIN program_steps s ON s.activity=a.id
+    FROM records r JOIN active_activities a ON r.activity=a.id LEFT JOIN program_steps s ON s.activity=a.id
     WHERE r.status!='draft' AND a.day>=? AND a.day<?`).iterate(from,until)) {
     const student=students.get(r.student),m=byMonth(r.day);
     if (!student) continue;
@@ -47,7 +47,7 @@ function usage(db,user) {
   for (const r of db.prepare('SELECT author FROM observations WHERE day>=? AND day<?').iterate(from,until)) {
     operators.add(r.author);totals.observations++;
   }
-  for (const r of db.prepare(`SELECT DISTINCT e.editor FROM report_edits e JOIN activities a ON a.id=e.activity
+  for (const r of db.prepare(`SELECT DISTINCT e.editor FROM report_edits e JOIN active_activities a ON a.id=e.activity
     WHERE a.day>=? AND a.day<?`).iterate(from,until)) operators.add(r.editor);
   const names=require('./programs').areas;
   for (const r of db.prepare("SELECT student,editor,area FROM student_sections WHERE body!=''").iterate()) {
@@ -95,7 +95,7 @@ function teacherUsage(db,user,grade=null) {
       SELECT DISTINCT m.account FROM memberships m JOIN school_rooms c ON c.room=m.room WHERE c.grade=:grade
     ), submitted AS (
       SELECT a.id, count(*) AS reports, sum(r.status='approved') AS approved
-      FROM activities a JOIN records r ON r.activity=a.id
+      FROM active_activities a JOIN records r ON r.activity=a.id
       WHERE a.day>=:from AND a.day<:until AND r.status!='draft'
         AND (:grade IS NULL OR r.student IN pupils) GROUP BY a.id
     ), enrolled AS (
@@ -106,14 +106,14 @@ function teacherUsage(db,user,grade=null) {
       CASE WHEN p.grade=0 THEN '전교' ELSE p.grade||'학년' END AS scope,
       count(s.activity) AS rounds,coalesce(e.total,0) AS participants,
       coalesce(sum(r.reports),0) AS reports,coalesce(sum(r.approved),0) AS approved
-    FROM programs p LEFT JOIN program_steps s ON s.program=p.id
+    FROM active_programs p LEFT JOIN program_steps s ON s.program=p.id
     LEFT JOIN submitted r ON r.id=s.activity LEFT JOIN enrolled e ON e.program=p.id
     WHERE p.day>=:from AND p.day<:until
       AND (:grade IS NULL OR p.grade=:grade OR (p.grade=0 AND e.total>0)) GROUP BY p.id
     UNION ALL
     SELECT a.owner,a.title,a.category,a.day,a.subject,a.room,1,
       coalesce(r.reports,0),coalesce(r.reports,0),coalesce(r.approved,0)
-    FROM activities a LEFT JOIN submitted r ON r.id=a.id
+    FROM active_activities a LEFT JOIN submitted r ON r.id=a.id
     WHERE a.day>=:from AND a.day<:until
       AND (:grade IS NULL OR a.room IN (SELECT room FROM school_rooms WHERE grade=:grade))
       AND NOT EXISTS(SELECT 1 FROM program_steps s WHERE s.activity=a.id)

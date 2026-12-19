@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const assignments = require('./assignments');
 const forms = require('./report-forms');
 const programs = require('./programs');
+const planner = require('./planner');
 const {structure, roles, yearSpan} = require('./school-store');
 const {reportAccess, checkDeadline, kstMinute, staffAccess} = require('./report-access');
 const ai = require('./school-ai');
@@ -43,13 +44,13 @@ function createJournal() {
     }
     const teacher = user.role === 'teacher';
     const activities = db.prepare(`SELECT a.*, t.name AS teacher,step.program,step.deadline,step.label AS stepLabel
-      FROM activities a JOIN accounts t ON t.id=a.owner LEFT JOIN program_steps step ON step.activity=a.id
+      FROM active_activities a JOIN accounts t ON t.id=a.owner LEFT JOIN program_steps step ON step.activity=a.id
       WHERE (step.program IS NULL AND (EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=?)
         OR (? AND EXISTS(SELECT 1 FROM records WHERE activity=a.id AND student=?))))
         OR EXISTS(SELECT 1 FROM participants WHERE program=step.program AND student=? AND state='accepted')
-      ORDER BY a.day DESC,step.deadline,a.rowid DESC`).all(user.id, Number(!teacher), user.id,user.id);
+      ORDER BY a.day DESC,step.deadline,a.title,a.id`).all(user.id, Number(!teacher), user.id,user.id);
     const records = db.prepare(`SELECT r.*, s.name AS studentName, t.name AS teacherName FROM records r
-      JOIN activities a ON a.id=r.activity
+      JOIN active_activities a ON a.id=r.activity
       JOIN accounts s ON s.id=r.student LEFT JOIN accounts t ON t.id=r.reviewer
       WHERE (? IS NULL OR r.student=?) AND (r.student=? OR (? AND r.status!='draft'
         AND NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=r.activity)
@@ -64,7 +65,7 @@ function createJournal() {
       for (const a of activities) if (a.program) a.questions=forms.questions(db,a.id);
       forms.populate(db,records);
     }
-    return { ...common, roles:teacher?roles(db,user.id):undefined, programs:programs.listPrograms(db,user),
+    return { ...common, planner:planner.snapshot(db,user), profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, programs:programs.listPrograms(db,user),
       areas:programs.areas,programCategories:programs.categories,serverNow:kstMinute(),fileLimits: assignments.limits, rooms: roomsOf(user.id), subjects: teacher ? subjectsOf(db, user.id) : [], categories, activities, records, roster };
   }
 
@@ -182,6 +183,24 @@ function createJournal() {
         }
         reject(403, '먼저 새 비밀번호를 설정해 주세요.');
       }
+      if (req.method==='POST' && route==='/api/change-password') {
+        const data=await readBody(req,3000);
+        const active=sessionUser();
+        if (!active||active.id!==user.id||active.must_change_password) reject(401,'다시 로그인해 주세요.');
+        if (!['teacher','student'].includes(active.role)) reject(403,'학생 또는 교사 계정이 필요합니다.');
+        const key='password:'+user.id, now=Date.now();
+        const prior=failures.get(key);
+        const attempt=prior?.until>now?prior:{count:0,until:now+600000};
+        if (attempt.count>=8) reject(429,'잠시 후 다시 시도해 주세요.');
+        attempt.count++;
+        failures.set(key,attempt);
+        await choosePassword(db,active,digest(token),data.password,data.current);
+        failures.delete(key);
+        res.setHeader('Set-Cookie',cookie('',0));
+        return json(res,200,{ok:true});
+      }
+      if (req.method==='GET' && route==='/api/school/planner')
+        return json(res,200,{account:user.id,...planner.snapshot(db,user)});
       if (req.method==='GET' && route==='/api/school/grade-usage') {
         const targets=url.searchParams.getAll('grade');
         const grade=targets.length===1 && /^[1-9]\d?$/.test(targets[0]) ? Number(targets[0]) : 0;
@@ -233,7 +252,7 @@ function createJournal() {
               ['활동일','활동·회차','기록 영역','상태','한 일','배운 점','계획','검토 의견','추가 질문과 답변']:programs.areas)]];
             const sections=db.prepare('SELECT area,body FROM student_sections WHERE student=?');
             const entries=db.prepare(`SELECT r.student,r.activity,a.day,a.title,a.category,r.status,r.doing,r.learning,r.next,r.feedback
-              FROM records r JOIN activities a ON a.id=r.activity WHERE r.student=? AND r.status!='draft' ORDER BY a.day,a.rowid`);
+              FROM records r JOIN active_activities a ON a.id=r.activity WHERE r.student=? AND r.status!='draft' ORDER BY a.day,a.title,a.id`);
             for (const s of people) {
               const info=[year,s.room,s.number,s.id,s.name];
               if (reports) {
@@ -262,7 +281,9 @@ function createJournal() {
         let result;
         db.exec('BEGIN IMMEDIATE');
         try {
-          result=op==='key'?ai.setKey(db,active,data):programs.write(db,active,op,data);
+          if (['read-notices','hide-done','my-subjects','trash','restore'].includes(op))
+            result=planner.update(db,active,op,data);
+          else result=op==='key'?ai.setKey(db,active,data):programs.write(db,active,op,data);
           db.exec('COMMIT');
         } catch(error) {
           db.exec('ROLLBACK');

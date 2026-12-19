@@ -408,7 +408,7 @@ test('기존 계정·수업·기록·세션의 참조를 유지하며 DB를 한 
     require('./storage').migrate();
     for (let i=0;i<2;i++) {
       const db = openDatabase();
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version,7);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version,8);
       assert.equal(db.prepare("SELECT subject FROM activities WHERE id='task'").get().subject,'');
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
       assert.deepEqual(snapshot(db),before);

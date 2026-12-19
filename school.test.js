@@ -92,6 +92,8 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     assert.equal((await get('s002')).activities.some(a=>a.program===p2),false);
     await school('lead','participants',{program:p2,action:'accept',students:['s002']},404);
     await school('home','participants',{program:p2,action:'accept',students:['s002']});
+    assert.equal((await get('s002')).activities.filter(a=>a.program===p2).length,0);
+    await school('home','launch',{program:p2,revision:(await school('home','program?id='+p2)).recruitment.revision});
     assert.equal((await get('s002')).activities.filter(a=>a.program===p2).length,2);
     await school('owner','create',{...activity,steps:activity.steps.slice().reverse()},400);
     assert.equal((await get('owner')).programs.length,0);
@@ -473,6 +475,154 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     assert.equal(now.rows[0].body,current.body);
     assert.deepEqual((await school('lead','history',{...params,before:current.version})).rows,prior);
   });
+  await t.test('같은 반 학생별 일정, 알림 읽음, 제출 완료 숨기기와 보완 요청 재표시',async()=>{
+    await addAccount(db,'peer','같은 반 학생','student',['1-1'],password);
+    const signed=await send('peer','login',{id:'peer',password});
+    assert.equal(signed.status,200);cookies.peer=signed.headers.get('set-cookie').split(';')[0];
+    const published=(await school('owner','create',{...activity,title:'개인 일정',students:['peer']})).id;
+    const own=await get('peer'), [one,two]=own.planner.rows;
+    assert.equal(own.planner.rows.length,2);
+    assert.deepEqual(own.planner.rows.map(r=>r.deadline),activity.steps.map(s=>s.deadline));
+    assert.equal(own.planner.unread,2);
+    assert.equal(own.programs[0].id,published);
+    for (const id of ['s001','other','home','lead']) {
+      const plan=await school(id,'planner?student=peer');
+      assert.equal(plan.rows.some(r=>r.program===published),false);
+    }
+    await school('admin','planner',undefined,403);
+    await school('s001','read-notices',{tokens:[one.token]});
+    assert.equal((await school('peer','planner')).unread,2);
+    await school('peer','read-notices',{tokens:[one.token,two.token]});
+    assert.equal((await school('peer','planner')).unread,0);
+    await school('peer','hide-done',{hide:true});
+    assert.equal((await get('s001')).planner.hideDone,false);
+    await school('owner','hide-done',{hide:true},400);
+    const body={activity:one.activity,doing:'관찰',learning:'발견',next:'',attachments:[]};
+    await call('peer','record',{...body,version:0,status:'submitted'});
+    const saved=await get('peer');
+    assert.equal(saved.planner.hideDone,true);
+    assert.equal(saved.planner.rows.at(-1).done,true);
+    assert.equal(saved.records.length,1);
+    const waiting=(await school('owner','planner')).rows.find(r=>r.activity===one.activity);
+    assert.equal(waiting.waiting,1);assert.equal(waiting.received,1);
+    await call('owner','review',{...body,student:'peer',version:1,status:'returned',feedback:'다시 쓰기'});
+    const returned=(await school('peer','planner')).rows.find(r=>r.activity===one.activity);
+    assert.equal(returned.done,false);assert.equal(returned.revise,true);assert.equal(returned.unread,true);
+    await school('peer','read-notices',{tokens:[one.token]});
+    assert.equal((await school('peer','planner')).unread,1);
+    await call('peer','record',{...body,version:2,status:'draft'});
+    assert.equal((await school('peer','planner')).rows[0].revise,true);
+    const {phase}=require('./planner'),due='2027-05-10T11:00';
+    for(const [stamp,want] of [['06T23:59','new'],['07T00:00','soon'],['09T00:00','tomorrow'],['10T11:00','today'],['10T11:01','past']])
+      assert.equal(phase(due,'2027-05-'+stamp),want);
+  });
+  await t.test('선착순·심사 후보는 시작 전 비공개, 교사 추가·제외, 명단 충돌과 시작 후 신청 차단',async()=>{
+    for (const mode of ['first','select']) {
+      const id=(await school('owner','create',{...activity,mode,students:[],capacity:2,closes:year+'-05-01T13:00'})).id;
+      const details=()=>school('owner','program?id='+id);
+      const before=await details();
+      const first=before.steps[0].activity;
+      const checkHidden=async who=>{
+        const w=await get(who);
+        assert.ok(!w.planner.rows.some(r=>r.program===id));
+        assert.ok(!w.activities.some(r=>r.program===id));
+        assert.ok(!w.programs.some(p=>p.id===id));
+        const notice=(await school(who,'discover')).find(p=>p.id===id);
+        assert.ok(notice && !('finalDue' in notice) && !('steps' in notice) && !('rounds' in notice));
+        await call(who,'record',{activity:first,status:'draft',version:0},404);
+        await call(who,'files/start',{activity:first},404);
+      };
+      await checkHidden('peer');
+      await school('peer','apply',{program:id});
+      await school('s001','apply',{program:id});
+      const applied=await details();
+      assert.equal(applied.students.filter(s=>s.chosen).length,mode==='first'?2:0);
+      if (mode==='select') {
+        await school('owner','launch',{program:id,revision:applied.recruitment.revision},409);
+        await school('owner','participants',{program:id,action:'accept',students:['peer','s001']});
+      }
+      await checkHidden('s001');await checkHidden('peer');
+      await school('owner','participants',{program:id,action:'reject',students:['peer']});
+      await school('owner','participants',{program:id,action:'add',students:['s002']});
+      const current=await details();
+      assert.equal(current.students.filter(s=>s.chosen).length,2);
+      await school('owner','launch',{program:id,revision:applied.recruitment.revision},409);
+      await checkHidden('s002');
+      const request={program:id,revision:current.recruitment.revision};
+      await school('other','launch',request,404);
+      await school('peer','launch',request,403);
+      assert.equal((await school('owner','launch',request)).count,2);
+      await school('owner','launch',request,409);
+      await school('s003','apply',{program:id},409);
+      await school('owner','participants',{program:id,action:'add',students:['s003']},409);
+      await checkHidden('peer');
+      assert.equal((await school('peer','discover')).find(p=>p.id===id).state,'rejected');
+      for (const who of ['s001','s002']) {
+        const w=await get(who);
+        assert.equal(w.activities.filter(r=>r.program===id).length,2);
+        assert.equal(w.planner.rows.filter(r=>r.program===id && r.unread).length,2);
+      }
+    }
+  });
+  await t.test('개설자 휴지통은 연간 기록과 통계, 다운로드까지 차단하고 원본을 복원한다',async()=>{
+    const item={kind:'program',id:pid};
+    const before=await school('admin','usage');
+    const original=await school('home','annual?student=s001');
+    const link=original.reports.find(r=>r.activity===task).attachments[0].id;
+    await school('other','trash',item,404);await school('s001','trash',item,403);
+    await school('owner','trash',{kind:'classwork',id:task},404);
+    await school('owner','trash',item);
+    await school('owner','trash',item,409);
+    await school('owner','program?id='+pid,undefined,404);
+    const hidden=await school('home','annual?student=s001');
+    assert.ok(!hidden.programs.some(r=>r.id===pid));
+    assert.ok(!hidden.reports.some(r=>r.activity===task));
+    assert.deepEqual(hidden.sections,original.sections);
+    const w=await get('s001');
+    assert.ok(!w.planner.rows.some(r=>r.program===pid)&&!w.activities.some(r=>r.id===task)&&!w.records.some(r=>r.activity===task));
+    assert.equal((await school('admin','usage')).totals.activities,before.totals.activities-1);
+    await call('s001','files/'+link,undefined,404);await call('owner','files/'+link,undefined,404);
+    await school('owner','responses.csv?activity='+task,undefined,404);
+    await school('owner','report',{student:'s001',activity:task},404);
+    const trash=(await get('owner')).profile.trash.find(r=>r.id===pid);
+    assert.ok(trash.removed);
+    await school('other','restore',trash,404);
+    await school('owner','restore',{...trash,removed:'stale'},409);
+    await school('owner','restore',trash);
+    assert.deepEqual((await school('admin','usage')).totals,before.totals);
+    assert.deepEqual((await school('home','annual?student=s001')).reports,original.reports);
+    assert.equal(await call('s001','files/'+link),'abc');
+    await call('other','activity',{room,title:'학급 활동 삭제 확인',day,category:area,guide:'학급 안내'});
+    const legacy=(await get('peer')).activities.find(a=>a.title==='학급 활동 삭제 확인');
+    await school('owner','trash',{kind:'classwork',id:legacy.id},404);
+    await school('other','trash',{kind:'classwork',id:legacy.id});
+    assert.ok(!(await get('peer')).activities.some(a=>a.id===legacy.id));
+    await school('other','restore',(await get('other')).profile.trash.find(r=>r.id===legacy.id));
+    assert.ok((await get('peer')).activities.some(a=>a.id===legacy.id));
+  });
+  await t.test('내 교과목은 본인만, 기존 활동·배정은 보존하고 비밀번호 변경 시 모든 세션 종료',async()=>{
+    const old=await get('owner');
+    const update={subjects:['정보','인공지능'],previous:old.subjects,id:'other',rooms:[room]};
+    await school('s001','my-subjects',update,403);
+    await school('owner','my-subjects',update);
+    await school('owner','my-subjects',update,409);
+    assert.deepEqual((await get('owner')).rooms,old.rooms);
+    assert.deepEqual((await get('other')).subjects,[]);
+    const entry=(await school('owner','create',{...activity,subject:'정보',students:[]})).id;
+    await school('owner','my-subjects',{subjects:[],previous:(await get('owner')).subjects});
+    assert.equal((await school('owner','program?id='+entry)).program.subject,'정보');
+    await school('owner','create',{...activity,subject:'정보'},400);
+    const another=await fetch(base+'login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:'peer',password})});
+    const token=another.headers.get('set-cookie').split(';')[0];
+    const change={current:password,password:'새암호테스트123'};
+    await call('peer','change-password',{...change,current:'wrong'},400);
+    await call('peer','change-password',{...change,password:'short'},400);
+    await call('peer','change-password',change);
+    await call('peer','workspace',undefined,401);
+    assert.equal((await fetch(base+'workspace',{headers:{cookie:token}})).status,401);
+    await call('peer','login',{id:'peer',password:change.password});
+    assert.deepEqual(db.pragma('foreign_key_check'),[]);
+  });
   await t.test('학교·개인 키 보호, 외부 전송 확인, 제공사별 모의 응답과 권한 회수',async()=>{
     await school('admin','key',{key:'mock-school-key',provider:'solar'});
     await school('owner','key',{key:'mock-school-key',provider:'solar'},403);
@@ -502,7 +652,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
 });
 
 
-test('기존 6형식 저장 문장을 보존하면서 배정과 이력 테이블만 추가한다',async()=>{
+test('기존 6형식의 저장 문장을 보존하면서 배정·이력·일정 기능을 추가한다',async()=>{
   const prev=process.env.RECORDBOOK_DATA_DIR,dir=mkdtempSync(join(tmpdir(),'section-upgrade-'));
   process.env.RECORDBOOK_DATA_DIR = require('node:path').join(dir,'data');
   process.env.RECORDBOOK_DB_KEY_FILE = require('node:path').join(dir,'vault','database.key');
@@ -510,7 +660,10 @@ test('기존 6형식 저장 문장을 보존하면서 배정과 이력 테이블
   let db;
   try {
     db=openDatabase();
-    db.exec(`DROP TABLE student_area_choices;
+    db.exec(`DROP VIEW active_programs; DROP VIEW active_activities;
+      DROP TABLE trashed_programs; DROP TABLE trashed_classwork;
+      DROP TABLE candidates; DROP TABLE recruitments; DROP TABLE planner_preferences; DROP TABLE notification_reads;
+      DROP TABLE student_area_choices;
       DROP TABLE section_history;
       PRAGMA user_version=6;
       INSERT INTO accounts VALUES('staff','담임','teacher','test-only',0),('child','학생','student','test-only',0);
@@ -519,7 +672,7 @@ test('기존 6형식 저장 문장을 보존하면서 배정과 이력 테이블
       INSERT INTO student_sections VALUES('child','자율활동','기존 문장','staff','2027-03-01T01:00:00Z',4);`);
     const prior=db.prepare('SELECT * FROM student_sections').get();
     db.close();db=openDatabase();
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version,7);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version,8);
     assert.deepEqual(db.prepare('SELECT * FROM student_sections').get(),prior);
     assert.equal(db.prepare('SELECT count(*) n FROM section_history').get().n,0);
     require('./programs').write(db,{role:'teacher',id:'staff'},'section',{student:'child',area:'자율활동',body:'새 문장',version:4});
@@ -531,4 +684,45 @@ test('기존 6형식 저장 문장을 보존하면서 배정과 이력 테이블
     if(prev===undefined)delete process.env.RECORDBOOK_DATA_DIR;else process.env.RECORDBOOK_DATA_DIR=prev;
     rmSync(dir,{recursive:true,force:true});
   }
+});
+
+test('7형식에서 기존 보고서는 유지하고 미시작 모집의 자동 선발은 후보로 이관한다',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'launch-upgrade-'));
+  const previous={...process.env};
+  let db;
+  t.after(()=>{
+    if(db?.open)db.close();
+    for (const key of ['RECORDBOOK_DATA_DIR','RECORDBOOK_DB_KEY_FILE']) {
+      if (previous[key]===undefined) delete process.env[key];
+      else process.env[key]=previous[key];
+    }
+    rmSync(dir,{recursive:true,force:true});
+  });
+  process.env.RECORDBOOK_DATA_DIR=join(dir,'data');
+  process.env.RECORDBOOK_DB_KEY_FILE=join(dir,'vault','database.key');
+  require('./storage').init();
+  db=openDatabase();
+  db.exec(`DROP VIEW active_programs; DROP VIEW active_activities;
+    DROP TABLE trashed_programs; DROP TABLE trashed_classwork; DROP TABLE planner_preferences;
+    DROP TABLE notification_reads; DROP TABLE candidates; DROP TABLE recruitments;
+    PRAGMA user_version=7;
+    INSERT INTO accounts VALUES ('staff','교사','teacher','dummy',0),('pupil','학생','student','dummy',0);
+    INSERT INTO memberships VALUES ('pupil','1학년 1반');`);
+  for (const id of ['running','new']) {
+    db.prepare(`INSERT INTO programs VALUES (?,'staff',?,'자율활동','','2027-04-01','안내',0,'first',30,
+      '2027-03-30T09:00','2027-03-01T01:00:00Z')`).run(id,id);
+    db.prepare(`INSERT INTO activities VALUES (?,'staff','전교',?,'자율활동','2027-04-01','안내','')`).run('step-'+id,id);
+    db.prepare("INSERT INTO program_steps VALUES (?,?,1,'최종 보고','2027-05-01T09:00')").run('step-'+id,id);
+    db.prepare("INSERT INTO participants VALUES (?,'pupil','accepted','2027-03-03T10:00:00Z')").run(id);
+  }
+  db.exec(`INSERT INTO records VALUES('step-running','pupil',1,'draft','보존할 원문','','','',NULL,'2027-04-01T06:00:00Z')`);
+  db.close();db=openDatabase();
+  assert.deepEqual(db.prepare('SELECT program FROM candidates').all(),[{program:'new'}]);
+  assert.equal(db.prepare('SELECT doing FROM records').get().doing,'보존할 원문');
+  const learner={id:'pupil',role:'student'};
+  assert.deepEqual(require('./planner').snapshot(db,learner).rows.map(r=>r.program),['running']);
+  db.close();db=openDatabase();
+  assert.equal(db.pragma('user_version',{simple:true}),8);
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+  assert.deepEqual(require('./programs').listPrograms(db,learner).map(p=>p.id),['running']);
 });
