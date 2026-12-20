@@ -19,12 +19,21 @@ function categoryOf(data,allowed=categories) {
   return categories.filter(a=>chosen.includes(a)).join(separator);
 }
 
-// Ministry of Education, high school handbook 2026 p.208. Recheck against
-// the 2027 handbook before opening the new academic year.
-const recordRules={year:2026,limits:{'자율활동':1500,'진로활동':1500,'행동특성 및 종합의견':900}};
-function sectionBody(value,area) {
+// Register a year only after checking its high school handbook. A later
+// edition must never silently become the rule for an earlier school year.
+const handbooks=[
+  {year:2026,page:208,limits:{'자율활동':1500,'진로활동':1500,'행동특성 및 종합의견':900}}
+];
+function recordRulesFor(schoolYear) {
+  const edition=handbooks.findLast(row=>row.year<=schoolYear)||handbooks[0];
+  return {...edition,schoolYear,provisional:edition.year!==schoolYear};
+}
+function activeRules(db) {
+  return recordRulesFor(db.prepare('SELECT year FROM school_settings').get().year);
+}
+function sectionBody(db,value,area) {
   const text=field(value,6000).replace(/\r\n?/g,'\n');
-  const max=recordRules.limits[area],used=Buffer.byteLength(text,'utf8');
+  const max=activeRules(db).limits[area],used=Buffer.byteLength(text,'utf8');
   if (used>max) reject(400,area+'의 한도는 '+max+'바이트입니다. '+(used-max)+'바이트를 줄여 주세요.');
   return text;
 }
@@ -331,7 +340,7 @@ function annual(db,user,id) {
     WHERE o.student=? AND NOT EXISTS(SELECT 1 FROM closed_entries WHERE kind='observation' AND id=o.id) ORDER BY o.day DESC,o.rowid DESC`).all(id):[];
   const sections=db.prepare(`SELECT s.*,a.name AS editorName FROM student_sections s JOIN accounts a ON a.id=s.editor
     WHERE student=?`).all(id);
-  return {student:row,home,lead,programs,reports,observations,sections,recordRules};
+  return {student:row,home,lead,programs,reports,observations,sections,recordRules:activeRules(db)};
 }
 
 function report(db,user,activity,student) {
@@ -401,7 +410,7 @@ function writeAnnual(db,user,data,observation) {
     const old=db.prepare('SELECT version FROM student_sections WHERE student=? AND area=?').get(student,data.area);
     if ((old?.version||0)!==data.version) reject(409,'학생부가 다른 화면에서 변경됐습니다. 내용을 복사한 뒤 새로고침하세요.');
     // This snapshot and its replacement share the same write transaction.
-    const body=sectionBody(data.body,data.area);
+    const body=sectionBody(db,data.body,data.area);
     if (old) db.prepare(`INSERT INTO section_history(student,area,version,body,editor,updated)
       SELECT student,area,version,body,editor,updated FROM student_sections
       WHERE student=? AND area=? AND version=?`).run(student,data.area,old.version);
@@ -459,5 +468,5 @@ function write(db,user,op,data) {
   reject(404,'경로를 찾을 수 없습니다.');
 }
 
-module.exports={read,write,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};
+module.exports={read,write,recordRulesFor,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};
 

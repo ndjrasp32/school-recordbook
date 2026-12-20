@@ -456,8 +456,15 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .journal-review summary { cursor: pointer; }
 .journal-review dt { margin-top: 14px; font-weight: 700; }
 .journal-review dd { margin: 6px 0 10px; }
-.journal-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
-.journal-tools select { padding: 8px; }
+.journal-tools {display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px;margin-bottom:18px}
+.journal-tools .record-picker {flex:1 1 320px;min-width:0;max-width:min(100%,460px);font-size:14px;font-weight:600}
+.journal-tools .btn {min-height:var(--control-height);max-width:100%}
+.record-selection {display:flex;flex:1 0 100%;min-width:0;align-items:baseline;flex-wrap:wrap;gap:5px 16px;font-size:14px;line-height:1.6;color:#526075;overflow-wrap:anywhere}
+.record-selection :is(strong,b) {color:var(--ink);font-variant-numeric:tabular-nums}
+.record-selection :is(strong,span) {min-width:0;max-width:100%}
+@media(max-width:560px) {
+  .journal-tools .record-picker,.journal-tools .btn {flex:1 1 100%;max-width:100%}
+}
 .journal-panel label > :is(select, input, textarea), .journal-login-fields label > input { display: block; width: 100%; margin-top: 6px; }
 .journal-panel label:has(> textarea, > input, > select) { display: block; }
 @media (max-width: 650px) {
@@ -1076,7 +1083,11 @@ button:disabled { opacity:.62; cursor: default; }
 .ed-choices>b {display:block;margin-top:6px;color:#74304e}
 .ed-rounds>div {padding:0 0 3px 24px}
 .app-shell .ed-rounds>div .inline-check {min-height:30px}
-.ed-limit-note {font-size:12px;color:#5a6979;line-height:1.6;margin:6px 0 0;word-break:keep-all}
+.rule-limits {display:flex;gap:12px 36px;flex-wrap:wrap;margin:16px 0}
+.rule-limits dt {font-size:14px;color:#526075}
+.rule-limits dd {font-size:17px;margin:4px 0 0;font-weight:700;font-variant-numeric:tabular-nums}
+.rule-source {word-break:keep-all}
+.ed-limit-note {font-size:13px;color:#5a6979;line-height:1.6;margin:6px 0 0;word-break:keep-all}
 .ed-over:not(:empty) {color:#af243e;font-size:14px;font-weight:650}
 .ed-editor:has([data-ed-warning]:not(:empty)) textarea#ed-body {border-color:#b42c46}
 .ed-label output {font-weight:600}

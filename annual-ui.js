@@ -260,8 +260,8 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
         <p>${h(b.conflict.body)}</p><p>아래 편집란에 내 문장이 남아 있습니다. 비교한 뒤 기준을 선택하세요.</p>
         <div class="ed-row">${link('keep-mine','내 문장 유지 후 편집')}${link('take-latest','최신 문장 불러오기')}</div></section>`:''}
       <div class="ed-row ed-label"><label for="ed-body">${h(area===workspace.areas[0]?'자율·자치활동':area)}</label><output for="ed-body" data-ed-count>${count(b.text)}</output></div>
-      <textarea id="ed-body" name="body" maxlength="6000" rows="8" required placeholder="${data.home&&keys.length&&grounds(area).n?'직접 작성하거나 위에서 전송 내용을 확인한 뒤 AI 초안을 만들어 보세요.':'근거를 확인하고 이 영역의 학생부 문장을 작성하세요.'}" ${b.saving?'readonly':''}>${h(b.text)}</textarea>
-      <div class="ed-limit-note">${workspace.school.year}학년도 작성 · ${data.recordRules.year===workspace.school.year?'고등학교 기재 기준':data.recordRules.year+'학년도 확인 기준 임시 적용 · 해당 연도 지침 확인 필요'} · 한글 3, 영문·숫자·줄바꿈 1바이트</div>
+      <textarea id="ed-body" aria-describedby="ed-limit-note" name="body" maxlength="6000" rows="8" required placeholder="${data.home&&keys.length&&grounds(area).n?'직접 작성하거나 위에서 전송 내용을 확인한 뒤 AI 초안을 만들어 보세요.':'근거를 확인하고 이 영역의 학생부 문장을 작성하세요.'}" ${b.saving?'readonly':''}>${h(b.text)}</textarea>
+      <div id="ed-limit-note" class="ed-limit-note">${h(handbookLabel(data.recordRules))}<br>한글 3바이트 · 영문·숫자·공백·줄바꿈 1바이트</div>
       <div class="ed-over" role="alert" data-ed-warning>${warning(b.text)}</div>
       <p class="form-message" role="alert">${h(b.error||'')}</p>
       <div class="ed-row ed-foot"><div><span role="status" data-ed-status>${status()}</span>
@@ -398,6 +398,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   }
   function overview() {
     open(data.student.name+' · 학생부 저장본',`<div class="ed-row ed-caption"><span>${workspace.school.year}학년도 · ${h(data.student.room)} · ${h(student)}</span>${sub('csv',icons.download+' 학생부 CSV')}</div>
+    <p class="ed-limit-note">${h(handbookLabel(data.recordRules))}</p>
     ${workspace.areas.map(a=>`<article class="ed-final"><div class="ed-row"><h3>${h(a)}</h3>${button('switch','편집 →','ed-link',`data-id="${h(a)}"`)}</div>
     <p>${h(section(a)?.body||'아직 저장된 문장이 없습니다.')}</p>${section(a)?`<small>${fmt(size(section(a).body))} / ${fmt(data.recordRules.limits[a])} 바이트　·　${h(section(a).editorName)} · ${h(localTime(section(a).updated))}</small>`:''}</article>`).join('')}
     ${dirty()?'<p>저장 전 변경 사항은 이 화면과 CSV에 포함되지 않습니다.</p>':''}`);

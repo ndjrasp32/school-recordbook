@@ -66,8 +66,14 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
   let pid,task,final;
   await t.test('학급 편성 보호, 겸임과 기존 담당 반의 권한 분리',async()=>{
     assert.equal((await get('admin')).school.rooms.length,30);
+    const {recordRulesFor}=require('./programs');
+    assert.equal(recordRulesFor(2026).provisional,false);
+    assert.equal(recordRulesFor(2027).provisional,true);
+    assert.equal(recordRulesFor(2027).year,2026);
+    assert.equal(recordRulesFor(2028).schoolYear,2028);
     await school('owner','structure',config,403);
     await school('admin','structure',config);
+    assert.equal((await get('admin')).recordRules.schoolYear,year);
     await school('admin','structure',{...config,revision:2,counts:[1]},409);
     await school('admin','roles',role('lead',[],[1]));
     await school('admin','roles',role('home',[room],[2]));
@@ -92,6 +98,16 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     assert.deepEqual(scope.map(s=>s.id),['s001','s002']);
     assert.equal((await school('owner','search?q=s&grade=1')).length,2);
     assert.equal((await school('owner','search?q=s'))[0].phone,undefined);
+  });
+  await t.test('학급 확정 자료에는 담당 학생 번호만 포함하고 연락처를 제외',async()=>{
+    db.prepare('INSERT INTO student_profiles(account,number,phone) VALUES(?,?,?)').run('s001',3,'010-0000-0000');
+    try {
+      assert.deepEqual((await get('other')).roster,[{id:'s001',name:'학생s001',room,number:3}]);
+      assert.deepEqual((await get('s001')).roster,[]);
+      assert.deepEqual((await get('owner')).roster,[]);
+    } finally {
+      db.prepare('DELETE FROM student_profiles WHERE account=?').run('s001');
+    }
   });
   await t.test('대상 학년과 선착순 마지막 한 자리, 신청 후 선발, 회차 기한과 원자적 취소',async()=>{
     const opens={...activity,mode:'first',grade:1,capacity:1,closes:year+'-05-01T18:00',students:[]};
@@ -405,13 +421,16 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
   await t.test('학년도별 영역 한도, 줄바꿈과 초과 저장 방지, 근거 없는 영역',async()=>{
     const student='s001';
     const rules=(await school('home','annual',{student})).recordRules;
-    assert.deepEqual(rules,{year:2026,limits:{'자율활동':1500,'진로활동':1500,'행동특성 및 종합의견':900}});
+    assert.deepEqual(rules,{year:2026,page:208,schoolYear:year,provisional:true,limits:{'자율활동':1500,'진로활동':1500,'행동특성 및 종합의견':900}});
+    assert.deepEqual((await get('admin')).recordRules,rules);
+    assert.deepEqual((await school('lead','annual',{student})).recordRules,rules);
+    assert.equal((await get('s001')).recordRules,undefined);
     for (const [area,max] of Object.entries(rules.limits)) {
       const version=area==='자율활동'?2:0;
       const text='가'.repeat(max/3-1)+'\r\nA1';
       const data={student,area,body:text,version};
       await school('lead','section',{...data,body:'한'.repeat(max/3)+'A'},400);
-      await school('home','section',{...data,body:text+'1'},400);
+      await school('home','section',{...data,body:text+'1',recordRules:{limits:{[area]:9999}},year:2025},400);
       const saved=(await school('home','section',data)).section;
       assert.equal(Buffer.byteLength(saved.body),max);
       assert.equal(saved.body,text.replace('\r\n','\n'));

@@ -47,7 +47,7 @@ function createJournal() {
     const common={...base,ai:ai.settings(db,user)};
     if (user.role === 'admin') {
       const accounts=managedAccounts(db);
-      return {...common,accounts,staff:Object.fromEntries(accounts.filter(a=>a.role==='teacher').map(a=>[a.id,roles(db,a.id)]))};
+      return {...common,recordRules:programs.recordRulesFor(school.year),accounts,staff:Object.fromEntries(accounts.filter(a=>a.role==='teacher').map(a=>[a.id,roles(db,a.id)]))};
     }
     const teacher = user.role === 'teacher';
     const activities = db.prepare(`SELECT a.*, t.name AS teacher,step.program,step.deadline,step.label AS stepLabel,step.fileMode
@@ -65,9 +65,10 @@ function createJournal() {
         AND EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=?)
         AND EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=r.student)))
       ORDER BY a.day, a.id, s.name, s.id`).all(studentFilter, studentFilter, user.id, Number(teacher), user.id,user.id,user.id);
-    const roster = teacher ? db.prepare(`SELECT s.id, s.name, m.room FROM accounts s
+    const roster = teacher ? db.prepare(`SELECT s.id, s.name, m.room, profile.number FROM accounts s
       JOIN memberships m ON m.account=s.id JOIN memberships t ON t.room=m.room
-      WHERE s.role='student' AND t.account=? AND (? IS NULL OR s.id=?) ORDER BY m.room, s.name,s.id`).all(user.id, studentFilter, studentFilter) : [];
+      LEFT JOIN student_profiles profile ON profile.account=s.id
+      WHERE s.role='student' AND t.account=? AND (? IS NULL OR s.id=?) ORDER BY m.room,profile.number IS NULL,profile.number,s.name,s.id`).all(user.id, studentFilter, studentFilter) : [];
     if (teacher) {
       const reviewers=db.prepare('SELECT teacher FROM class_reviewers WHERE activity=? ORDER BY teacher');
       const peers=db.prepare(`SELECT a.id,a.name FROM accounts a JOIN memberships m ON m.account=a.id

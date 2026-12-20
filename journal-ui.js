@@ -1,6 +1,6 @@
 'use strict';
 
-const uiVersion='1.7.1';
+const uiVersion='1.7.2';
 let workspace;
 let selected = '';
 let studentFilter = '';
@@ -363,13 +363,32 @@ function newActivity() {
     ${textarea('guide','활동 안내')}<button class="btn btn-primary">활동 등록</button></form>`;
 }
 
+function handbookLabel(rules) {
+  const source=rules.year+'학년도 고등학교 기재요령 '+rules.page+'쪽';
+  return rules.provisional
+    ? rules.schoolYear+'학년도 기준 확인 전 · '+source+' 임시 적용'
+    : source+' 적용';
+}
+
+function rosterLabel(student) {
+  const code=studentCode(student.room,student.number);
+  const room=student.room.replace('학년 ','-').replace('반','');
+  const prefix=code||room;
+  return prefix+' · '+student.name+(student.id===code?'':' ('+student.id+')');
+}
+
 function recordsPage(teacher) {
   const students = workspace.roster;
   const rows = workspace.records.filter(r => !studentFilter || r.student === studentFilter);
-  return `${teacher ? `<div class="journal-tools"><label>학생 <select id="filter"><option value="">담당 학생 전체</option>
-    ${students.map(s => `<option value="${h(s.id)}" ${s.id === studentFilter ? 'selected' : ''}>${h(s.room)} · ${h(s.name)} (${h(s.id)})</option>`).join('')}</select></label>
+  const chosen=teacher && students.find(s=>s.id===studentFilter);
+  const code=chosen && studentCode(chosen.room,chosen.number);
+  return `${teacher ? `<div class="journal-tools"><label class="record-picker">학생 <select id="filter" aria-describedby="record-selection"><option value="">담당 학생 전체</option>
+    ${students.map(s => `<option value="${h(s.id)}" ${s.id === studentFilter ? 'selected' : ''}>${h(rosterLabel(s))}</option>`).join('')}</select></label>
     <button type="button" data-private="export" class="btn btn-outline">${icons.download} 확정 기록 CSV</button>
-    ${studentFilter ? `<button type="button" data-private="evidence" class="btn btn-outline">${icons.download} 세특 AI 근거 자료 (JSON)</button>` : ''}<small>학생을 선택하면 세특용 확정 자료를 받을 수 있습니다.</small></div>` : ''}
+    ${studentFilter ? `<button type="button" data-private="evidence" class="btn btn-outline">${icons.download} 세특 AI 근거 자료 (JSON)</button>` : ''}
+    <div class="record-selection" id="record-selection" role="status">${chosen
+      ? `<strong>${h(chosen.name)}</strong><span>${h(chosen.room)} ${chosen.number?chosen.number+'번':'번호 미등록'}</span>${code?`<span>학번 <b>${h(code)}</b></span>`:''}<span>로그인 아이디 ${h(chosen.id)}</span>`
+      : '학생을 선택하면 세특용 확정 자료를 받을 수 있습니다.'}</div></div>` : ''}
     <div class="record-grid">${rows.map(r => {
       const a = workspace.activities.find(a => a.id === r.activity);
       return `<article class="record-row"><div>${tag(r.status)}<h3>${h(a.title)}</h3><p>${h(r.studentName)} · ${activityArea(a)} · ${h(a.day)}</p></div>
@@ -610,7 +629,7 @@ function render() {
     <nav class="nav-list">${tabs.map(([id,label,icon]) => `<button data-panel="${id}" class="nav-link ${panel === id ? 'active' : ''}"><span class="nav-icon">${icons[icon]}</span>${label}</button>`).join('')}</nav>
     </aside><button type="button" class="nav-dismiss" aria-label="메뉴 닫기"></button><main class="main-area"><header class="topbar"><div class="topbar-left"><button class="mobile-menu" id="menu" aria-label="메뉴 열기">${icons.menu}</button><span class="crumb">${h(recordbookSite.title)} / ${title}</span></div>
     ${admin?'':plannerUI.bell()}<span class="year-pill">${workspace.school.year}학년도</span><button type="button" id="return-home" class="return-home" aria-label="시작 화면으로 돌아가기" title="시작 화면으로 돌아가기">${icons.home}<span>시작 화면</span></button></header><div class="main-content">
-    <div class="page-heading"><div><h1>${heading.title||title}</h1><p>${heading.subtitle||schoolUI.description[panel] || ({accounts:'등록된 학생과 교사를 찾고, 반 배정과 계정 사용 여부와 비밀번호를 관리합니다.',import:'학생 명단으로 학급과 계정을 한 번에 등록합니다.','import-teachers':'교사 계정과 담당 반·교과목을 한 번에 등록합니다.',issue:'교사와 학생에게 학교 계정을 개별로 발급합니다.',activities:teacher?'담당 반의 제출 기록을 읽고 피드백을 남기세요.':'참여한 활동을 골라 내가 한 일과 배운 점을 적으세요.',records:teacher?'확정 기록을 CSV로 받거나 학생을 선택해 과제물이 연결된 세특 근거 자료를 받으세요.':'내가 작성한 기록과 선생님의 피드백을 확인하세요.',new:'학생들이 기록할 활동과 참여 학급을 지정하세요.'})[panel]}</p></div>${pageActions}</div>
+    <div class="page-heading"><div><h1 tabindex="-1">${heading.title||title}</h1><p>${heading.subtitle||schoolUI.description[panel] || ({accounts:'등록된 학생과 교사를 찾고, 반 배정과 계정 사용 여부와 비밀번호를 관리합니다.',import:'학생 명단으로 학급과 계정을 한 번에 등록합니다.','import-teachers':'교사 계정과 담당 반·교과목을 한 번에 등록합니다.',issue:'교사와 학생에게 학교 계정을 개별로 발급합니다.',activities:teacher?'담당 반의 제출 기록을 읽고 피드백을 남기세요.':'참여한 활동을 골라 내가 한 일과 배운 점을 적으세요.',records:teacher?'확정 기록을 CSV로 받거나 학생을 선택해 과제물이 연결된 세특 근거 자료를 받으세요.':'내가 작성한 기록과 선생님의 피드백을 확인하세요.',new:'학생들이 기록할 활동과 참여 학급을 지정하세요.'})[panel]}</p></div>${pageActions}</div>
     ${schoolUI.view(panel) || (panel === 'accounts' ? accountsPage() : ['import','import-teachers'].includes(panel) ? importPage(panel === 'import-teachers') : panel === 'issue' ? issueAccountPage() : panel === 'activities' ? activityPage(teacher) : panel === 'new' ? newActivity() : recordsPage(teacher))}
     </div></main></div>`;
 }
@@ -669,8 +688,7 @@ async function refresh(goHome=false) {
   render();
   if (goHome) {
     window.scrollTo(0,0);
-    const title=root.querySelector('h1');
-    if (title) {title.tabIndex=-1;title.focus({preventScroll:true});}
+    root.querySelector('h1')?.focus({preventScroll:true});
   }
   if (!workspace.passwordChangeRequired&&panel==='usage') await schoolUI.loadUsage();
   if (!workspace.passwordChangeRequired&&['grade','annual'].includes(panel)) await schoolUI.firstRoster();
@@ -817,7 +835,11 @@ root.addEventListener('change',event => {
     form.querySelector('[data-add-room]').hidden = !teacher;
     if (!teacher) [...form.querySelectorAll('.journal-room-input')].slice(1).forEach(row => row.remove());
   }
-  if (event.target.id === 'filter') { studentFilter = event.target.value; render(); }
+  if (event.target.id === 'filter') {
+    studentFilter = event.target.value;
+    render();
+    root.querySelector('#filter')?.focus({preventScroll:true});
+  }
 });
 // Forms outside the editor and submission screen also hold unsaved work.
 function markHomeEdit(event) {

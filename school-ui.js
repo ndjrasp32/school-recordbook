@@ -255,7 +255,11 @@ const schoolUI=(()=>{
       <div class="sch-pair"><label>학년도<input type="number" name="year" value="${year}" required min="2000" max="2198"></label>
       <label>학년 수<select name="grades">${Array.from({length:12},(_,i)=>opt(i+1,(i+1)+'개 학년',values.length)).join('')}</select></label></div>
       <div class="sch-counts">${counts(values)}</div><p>3월부터 이듬해 2월까지 한 학년도를 운영합니다. 활동이나 학생부가 있으면 학년도를 변경할 수 없습니다. 사용 중인 반은 삭제되지 않습니다.</p>
-      ${save('학급 구성 저장')}</form>`);
+      ${save('학급 구성 저장')}</form>`)+box(`<h2>학생부 입력 한도</h2>
+      <p class="rule-source">${h(handbookLabel(workspace.recordRules))}</p>
+      <dl class="rule-limits">${Object.entries(workspace.recordRules.limits).map(([a,n])=>
+        `<div><dt>${h(a==='자율활동'?'자율·자치활동':a)}</dt><dd>${n.toLocaleString('ko-KR')}바이트</dd></div>`).join('')}</dl>
+      <p>AI 초안과 담임·학년부장의 저장에 같은 한도를 적용합니다.${workspace.recordRules.provisional?' 나이스에 입력하기 전에 해당 학년도의 교육부 기재요령을 확인하세요.':''}</p>`);
   }
   function roles() {
     const staff=workspace.accounts.filter(a=>a.role==='teacher'&&!a.paused);
@@ -555,7 +559,11 @@ const schoolUI=(()=>{
     const current=state, seq=state.seq=(state.seq||0)+1;
     const result=await get(op,params);
     if (current!==state||seq!==state.seq) return;
+    // Home can focus the title before the asynchronous roster arrives.
+    // Restore only that focus, never pull it back from another control.
+    const keepTitle=document.activeElement===root.querySelector('.page-heading h1');
     update(result); render();
+    if (keepTitle) root.querySelector('.page-heading h1')?.focus({preventScroll:true});
     root.querySelector('[data-find-student]')?.dispatchEvent(new Event('input',{bubbles:true}));
   }
   const searchText=s=>s.id+' '+s.name+' '+studentCode(s.room,s.number);
