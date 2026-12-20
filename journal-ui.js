@@ -123,7 +123,7 @@ function login() {
       <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required></div>
       <button class="btn btn-primary">로그인</button></form>
       <details class="login-help"><summary>비밀번호를 잊으셨나요?</summary><p>학생과 교사는 학교 관리자에게 이름과 아이디를 알려 주세요. 본인 확인 후 해당 계정의 임시 비밀번호를 받을 수 있습니다.</p></details>
-    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.6.0</span></footer></div></main>`;
+    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.7.0</span></footer></div></main>`;
   const year=root.querySelector('[data-school-year]');
   api('year').then(data=>{if(year.isConnected)year.textContent=data.year+'학년도';}).catch(()=>{});
 }
@@ -553,6 +553,39 @@ function defaultActivityDay() {
   return today<from || today>=until ? from : today;
 }
 
+function usagePdfButton(primary=false) {
+  return `<button type="button" class="btn ${primary?'btn-primary':'btn-outline'} usage-pdf" data-usage-pdf>${icons.download} 교육청 보고용 PDF</button>`;
+}
+
+async function downloadUsagePdf(button) {
+  const epoch=sessionEpoch;
+  const active=()=>button.isConnected&&epoch===sessionEpoch&&workspace?.user.role==='admin';
+  if (!active()||button.disabled) return;
+  const label=button.innerHTML;
+  button.disabled=true;
+  button.textContent='PDF 만드는 중…';
+  try {
+    const res=await fetch('api/school/usage.pdf',{cache:'no-store'});
+    if (!res.ok) {
+      const issue=await res.json().catch(()=>({}));
+      throw Object.assign(Error(issue.error||'PDF를 받지 못했습니다. 잠시 후 다시 시도하세요.'),{status:res.status});
+    }
+    const file=await res.blob();
+    if (!active()) return;
+    if (file.type!=='application/pdf'||await file.slice(0,5).text()!=='%PDF-') throw Error('PDF 파일을 확인할 수 없습니다.');
+    if (!active()) return;
+    const info=(res.headers.get('content-disposition')||'').match(/usage-(\d{4})-(\d{8})(\d{4})\.pdf/);
+    const link=document.createElement('a');
+    link.download=info?`${info[1]}학년도_활동기록장_사용현황_${info[2]}_${info[3]}.pdf`:'활동기록장_사용현황.pdf';
+    link.href=URL.createObjectURL(file);
+    try { link.click(); } finally { setTimeout(()=>URL.revokeObjectURL(link.href),30000); }
+  } catch (error) {
+    if (active()) failed(error instanceof TypeError?Error('연결을 확인한 후 다시 시도하세요.'):error);
+  } finally {
+    if (active()) {button.disabled=false;button.innerHTML=label;}
+  }
+}
+
 function render() {
   if (workspace.passwordChangeRequired) {
     root.innerHTML = firstPasswordPage();
@@ -566,7 +599,7 @@ function render() {
   const heading=schoolUI.heading();
   const refreshButton='<button id="refresh" class="btn btn-outline">새로고침</button>';
   const pageActions=panel==='dashboard'
-    ? `<div class="dash-actions">${refreshButton}<button type="button" data-panel="accounts" class="btn btn-primary">${icons.users} 계정 관리</button></div>`
+    ? `<div class="dash-actions">${refreshButton}${usagePdfButton()}<button type="button" data-panel="accounts" class="btn btn-primary">${icons.users} 계정 관리</button></div>`
     : refreshButton;
   const title = editingAccount && panel === 'accounts' ? '계정 정보 수정' : tabs.find(t => t[0] === panel)[1];
   root.innerHTML = `<div class="app-shell"><aside class="sidebar">${brand}
@@ -585,7 +618,7 @@ let refreshVersion=0;
 async function refresh(goHome=false) {
   const epoch=sessionEpoch,version=++refreshVersion;
   const overview=goHome||!panel||panel==='dashboard';
-  const result=await api(overview?'workspace?view=dashboard':'workspace');
+  const result=await api(overview?'workspace?view=dashboard':panel==='usage'?'workspace?view=usage':'workspace');
   if (epoch!==sessionEpoch||version!==refreshVersion) return;
   if (!goHome&&panel==='discover'&&result.user.role==='student'&&!result.passwordChangeRequired) {
     result.discovery=await api('school/discover');
@@ -789,6 +822,7 @@ root.addEventListener('click',async event => {
   const button = event.target.closest('button');
   if (!button || issuing) return;
   try {
+    if (button.hasAttribute('data-usage-pdf')) return await downloadUsagePdf(button);
     if(button.dataset.adjacent){
       if(schoolUI.canLeave()) await schoolUI.adjacent(button.dataset.adjacent);
       return;

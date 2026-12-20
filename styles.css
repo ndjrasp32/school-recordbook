@@ -1485,7 +1485,7 @@ html.rights-check::before {content:"접근 권한을 확인하고 있습니다."
 #class-reviewers button {display:block;margin:4px 0 10px}
 
 /* Administrator home */
-.dash-actions {display:flex;gap:10px;flex:none}
+.app-shell .page-heading>.dash-actions {display:flex;gap:10px;flex:none}
 .admin-dashboard {display:grid;gap:22px;min-width:0;color:var(--ink);font-variant-numeric:tabular-nums;word-break:keep-all}
 .admin-dashboard :is(h2,p,dl,dd,ul) {margin:0}
 .admin-dashboard h2 {font-size:19px;letter-spacing:-.035em;line-height:1.4}
@@ -1545,7 +1545,7 @@ html.rights-check::before {content:"접근 권한을 확인하고 있습니다."
  .admin-dashboard .dash-links button:nth-child(n+3) {border-top:1px solid var(--line)}
  .dash-summary>div {padding-inline:15px}
 }
-@media(max-width:735px),(min-width:901px) and (max-width:985px) {
+@media(max-width:985px) {
  .admin-dashboard {gap:16px}
  .dash-summary {grid-template-columns:repeat(2,minmax(0,1fr));padding:0}
  .dash-summary>div {padding:16px}
@@ -1557,11 +1557,8 @@ html.rights-check::before {content:"접근 권한을 확인하고 있습니다."
  .dash-columns {grid-template-columns:1fr}
  .dash-columns section {padding:10px 17px 14px}
  .admin-dashboard .dash-links button {min-height:55px;font-size:13px;gap:7px}
- .app-shell .page-heading>.dash-actions {flex:0 0 auto}
 }
 @media(max-width:550px) {
- .app-shell .page-heading:has(.dash-actions) {display:grid;grid-template-columns:1fr;gap:14px;margin-bottom:16px}
- .dash-actions {display:grid;grid-template-columns:1fr 1fr}
  .admin-dashboard .dash-links button {padding:8px 10px}
  .dash-links svg:last-child {display:none}
 }
@@ -1570,6 +1567,35 @@ html.rights-check::before {content:"접근 권한을 확인하고 있습니다."
  .admin-dashboard .dash-links button+button {border-left:0;border-top:1px solid var(--line)}
  .dash-summary>div {padding:12px 10px}
  .dash-check span b {font-size:14px}
+}
+
+/* Aggregate report downloads and matching on-screen definitions. */
+.app-shell .main-area .usage-pdf {white-space:nowrap}
+.usage-scope {margin:0 0 28px}
+.usage-scope dl {margin:0 0 10px;border-block:1px solid var(--line)}
+.usage-scope dl>div {display:grid;grid-template-columns:112px minmax(0,1fr);font-size:14px;line-height:1.7;word-break:keep-all}
+.usage-scope dl>div+div {border-top:1px solid var(--line)}
+.usage-scope dt,.usage-scope dd {padding:10px 14px;margin:0}
+.usage-scope dt {font-weight:650;color:var(--ink);background:#f4f6f8}
+.usage-scope dd {color:#405263}
+.usage-scope dd b {color:var(--green)}
+.usage-scope p {font-size:13px;color:var(--muted)}
+@media(max-width:1040px) {
+ .app-shell .page-heading:has(.usage-pdf) {flex-wrap:wrap}
+}
+@media(max-width:780px) {
+ .app-shell .page-heading:has(.dash-actions) {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-bottom:16px}
+ .app-shell .page-heading>.dash-actions {display:grid;grid-template-columns:1fr 1fr}
+ .dash-actions .usage-pdf {grid-column:1/-1;grid-row:2}
+ .usage-scope dl>div {grid-template-columns:90px minmax(0,1fr);font-size:13px}
+ .usage-scope dt,.usage-scope dd {padding:10px}
+}
+
+@media(max-width:550px) {
+ .u-chart {grid-template-columns:repeat(6,minmax(0,1fr));row-gap:12px;background:none}
+ .u-chart>div>div {background:repeating-linear-gradient(to top,transparent 0,transparent 38px,#e9edf1 38px,#e9edf1 39px)}
+ .u-chart b {font-size:11px}
+ .usage-page .u-summary>div:last-child {grid-column:1/-1;border-top:1px solid var(--line);padding-top:14px}
 }
 
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}

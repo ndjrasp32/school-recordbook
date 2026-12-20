@@ -37,11 +37,12 @@ function createJournal() {
   const digest = value => crypto.createHash('sha256').update(value).digest('hex');
   const roomsOf = id => db.prepare('SELECT room FROM memberships WHERE account=? ORDER BY room').all(id).map(row => row.room);
 
-  function workspace(user, studentFilter = null, overview = false) {
+  function workspace(user, studentFilter = null, view = null) {
     const school=structure(db);
 
     const base={user,school,accessStamp:access.stamp(db,user)};
-    if (overview && user.role==='admin') return {...base,dashboard:require('./usage').dashboard(db,user,school)};
+    if (view==='usage' && user.role==='admin') return base;
+    if (view==='dashboard' && user.role==='admin') return {...base,dashboard:require('./usage').dashboard(db,user,school)};
     const common={...base,ai:ai.settings(db,user)};
     if (user.role === 'admin') {
       const accounts=managedAccounts(db);
@@ -251,7 +252,8 @@ function createJournal() {
         const pdf=await stats.pdf(counts);
         const current=sessionUser();
         if (current?.role!=='admin'||current.id!==user.id||current.must_change_password) reject(401,'다시 로그인해 주세요.');
-        res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="school-usage-'+counts.year+'.pdf"','Cache-Control':'private, no-store','Content-Length':pdf.length});
+        const stamp=counts.asOf.replace(/[^0-9]/g,'');
+        res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="school-usage-'+counts.year+'-'+stamp+'.pdf"','Cache-Control':'private, no-store','Content-Length':pdf.length});
         return res.end(pdf);
       }
       // Keep student identifiers, searches and job IDs out of proxy access logs.
@@ -424,7 +426,7 @@ function createJournal() {
       }
       if (req.method === 'GET' && route === '/api/workspace') {
         const session=db.prepare('SELECT expires FROM sessions WHERE digest=?').get(digest(token));
-        return json(res,200,{...workspace(user,null,url.searchParams.get('view')==='dashboard'),expiresInMs:Math.max(0,session.expires-Date.now())});
+        return json(res,200,{...workspace(user,null,url.searchParams.get('view')),expiresInMs:Math.max(0,session.expires-Date.now())});
       }
       if (req.method === 'GET' && route.startsWith('/api/files/')) {
         const fileId=route.slice('/api/files/'.length);

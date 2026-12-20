@@ -205,7 +205,7 @@ const schoolUI=(()=>{
     if(state.teacherUsage) return teacherUsageView();
     const stats=state.stats;
     if (!stats) return empty('사용 통계를 집계하고 있습니다.');
-    const {year,totals:t,months,grades,areas,asOf}=stats;
+    const {year,totals:t,months,grades,areas,asOf,coverage,modes,rounds}=stats;
     const fmt=n=>n.toLocaleString('ko-KR');
     const pct=(v,total)=>total?(v*100/total).toFixed(1).replace(/\.0$/,'')+'%':'—';
     const metric=(name,n,unit,detail)=>`<div><span>${name}</span><strong>${fmt(n)}<small>${unit}</small></strong><span>${detail}</span></div>`;
@@ -213,7 +213,7 @@ const schoolUI=(()=>{
     const gradeRows=grades.map(g=>`<tr><td>${g.grade?g.grade+'학년':'미배정'}</td><td>${fmt(g.students)}</td><td>${fmt(g.active)}</td><td>${pct(g.active,g.students)}</td><td>${fmt(g.reports)}</td><td>${fmt(g.approved)}</td><td>${fmt(g.sections)}</td><td>${fmt(g.complete)}</td></tr>`).join('');
     return `<section class="usage-page">
       <div class="ed-row u-top"><div><strong>${year}학년도</strong><span>3월 ~ 다음 해 2월　·　${h(asOf)} 기준</span></div>
-        <div class="usage-actions">${button('usage-teachers','교사별 활동')}<a class="btn btn-primary" href="api/school/usage.pdf" download>${icons.download} 보고서 PDF 다운로드</a></div></div>
+        <div class="usage-actions">${button('usage-teachers','교사별 활동')}${usagePdfButton(true)}</div></div>
       <div class="u-summary">
       ${metric('제출 학생',t.active,'명','등록 '+fmt(t.students)+'명 중 '+pct(t.active,t.students))}
       ${metric('활용 교사',t.staff,'명','등록 '+fmt(t.teachers)+'명 중 '+pct(t.staff,t.teachers))}
@@ -227,12 +227,22 @@ const schoolUI=(()=>{
       </div>
       <div><h2>영역별 학생부 작성</h2><p>등록 학생 대비 저장한 학생 비율</p><div class="u-area">${areas.map((n,i)=>`<div><div class="ed-row"><b>${['자율활동','진로활동','행동특성 및 종합의견'][i]}</b><span>${fmt(n)}명　${pct(n,t.students)}</span></div><progress max="${t.students||1}" value="${n}" aria-label="${['자율','진로','행발'][i]} 작성 수"></progress></div>`).join('')}</div></div></div>
       <div class="u-details"><span>검토 대기 <b>${fmt(t.submitted)}건</b></span><span>보완 요청 <b>${fmt(t.returned)}건</b></span><span>담임 관찰 <b>${fmt(t.observations)}건</b></span><span>제출 첨부파일 <b>${fmt(t.files)}개</b></span></div>
+      <div class="usage-scope">
+        <h2>학교 활동 운영 현황</h2>
+        <dl>
+          <div><dt>참여 학생</dt><dd>실인원 <b>${fmt(t.participants)}명</b> · 연인원 <b>${fmt(t.participations)}명</b></dd></div>
+          <div><dt>운영 교사</dt><dd>개설 교사 <b>${fmt(t.organizers)}명</b> · 담임 배정 ${coverage.withHome}/${coverage.rooms}학급 · 학년부장 배정 ${coverage.withLead}/${coverage.grades}개 학년</dd></div>
+          <div><dt>개설 방식</dt><dd>직접 등록 ${fmt(modes.direct)}개 · 선착순 ${fmt(modes.first)}개 · 신청 후 선발 ${fmt(modes.select)}개 · 학급 활동 ${fmt(modes.class)}개</dd></div>
+          <div><dt>보고서 제출</dt><dd>중간 보고 ${fmt(rounds.progress)}건 · 최종 보고 ${fmt(rounds.final)}건 · 학급 활동 ${fmt(rounds.class)}건</dd></div>
+        </dl>
+        <p>PDF는 내려받는 시점에 다시 집계합니다. 학생과 교사의 이름, 학번, 개별 활동 내용은 포함하지 않습니다.</p>
+      </div>
       <h2>학년별 활용 현황</h2>
       ${table(['학년','등록 학생','제출 학생','제출 학생 비율','제출 보고서','확정 보고서','저장 영역','세 영역 완료'],gradeRows)}
       <details><summary>월별 수치와 집계 기준</summary>
       ${table(['활동 월','개설 활동','제출 보고서','그중 확정'],months.map(m=>`<tr><td>${m.month}월</td><td>${fmt(m.activities)}</td><td>${fmt(m.reports)}</td><td>${fmt(m.approved)}</td></tr>`).join(''))}
       <p>제출 학생은 작성 중을 제외한 보고서가 있는 학생입니다. 활용 교사는 활동 개설, 보고서 검토·수정, 관찰, 학생부 최종 저장에 이름이 남은 교사를 중복 없이 셉니다. 로그인 횟수는 포함하지 않습니다.</p>
-      <p>회차가 여러 개인 활동도 개설 1개로 셉니다. 참여 연인원은 활동별 참여 확정 학생의 합이며, 별도의 참여 명단이 없는 학급 활동은 제출자를 셉니다. 같은 회차를 다시 제출한 경우 현재 상태로 1건입니다. 각 학년은 현재 소속 기준입니다. 분모가 없으면 ‘—’로 표시합니다.</p></details>
+      <p>회차가 여러 개인 활동도 개설 1개로 셉니다. 참여 실인원은 참여자 한 명을 한 번만 셉니다. 참여 연인원은 활동별 참여 확정 학생의 합이며, 별도의 참여 명단이 없는 학급 활동은 제출자를 셉니다. 같은 회차를 다시 제출한 경우 현재 상태로 1건입니다. 각 학년은 현재 소속 기준입니다. 분모가 없으면 ‘—’로 표시합니다.</p></details>
       </section>`;
   }
 

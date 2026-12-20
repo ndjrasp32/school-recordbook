@@ -8,8 +8,8 @@ const {reject}=require('./account-store');
 // Keep the home page and PDF on the same roster and activity boundaries.
 const currentStudents=`SELECT a.id,coalesce(min(c.grade),0) grade FROM accounts a
     LEFT JOIN memberships m ON a.id=m.account LEFT JOIN school_rooms c ON c.room=m.room WHERE a.role='student' AND a.id NOT IN (SELECT student FROM graduates) GROUP BY a.id`;
-const currentActivities=`SELECT owner,day FROM active_programs WHERE day>=? AND day<?
-    UNION ALL SELECT owner,day FROM active_activities a WHERE day>=? AND day<?
+const currentActivities=`SELECT owner,day,mode FROM active_programs WHERE day>=? AND day<?
+    UNION ALL SELECT owner,day,'class' mode FROM active_activities a WHERE day>=? AND day<?
     AND NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=a.id)`;
 const asOfKst=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,16).replace('T',' ');
 
@@ -17,13 +17,13 @@ const asOfKst=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,16).repla
 // individual reports, attachment metadata or AI settings into the workspace.
 function dashboard(db,user,school) {
   requireRole(user,'admin');
-  const {from,until,counts,rooms}=school;
+  const {from,until,counts}=school;
   const grades=Array.from({length:counts.length+1},(_,grade)=>({grade,students:0,active:0}));
   const totals=db.prepare(`SELECT count(*) activities,count(DISTINCT owner) organizers
     FROM (${currentActivities})`).get(from,until,from,until);
   totals.teachers=db.prepare("SELECT count(*) n FROM accounts WHERE role='teacher'").get().n;
   Object.assign(totals,{students:0,active:0,reports:0,submitted:0});
-  const missing={home:[],lead:[],students:0};
+  const missing={...unassigned(db,school),students:0};
   const grouped=db.prepare(`WITH roster AS (${currentStudents}), work AS (
       SELECT r.student,count(*) reports,sum(r.status='submitted') pending
       FROM records r JOIN active_activities a ON r.activity=a.id
@@ -39,19 +39,31 @@ function dashboard(db,user,school) {
     for (const key of ['students','active','reports','submitted']) totals[key]+=row[key];
     missing.students+=row.incomplete;
   }
+  return {asOf:asOfKst(),totals,grades:grades.filter(g=>g.grade||g.students),missing};
+}
+
+// Count each scope once, including shared duties. The report gets only counts.
+function unassigned(db,{rooms,counts}) {
+  const missing={home:[],lead:[]};
   const assigned={home:new Set(),lead:new Set()};
   for (const {kind,scope} of db.prepare(`SELECT DISTINCT kind,scope FROM staff_roles
     WHERE teacher NOT IN (SELECT account FROM account_holds)`).iterate()) assigned[kind].add(scope);
   for (const r of rooms) if (!assigned.home.has(r.room)) missing.home.push(r.grade+'-'+r.num);
-  for (const {grade} of grades) if (grade&&!assigned.lead.has(String(grade))) missing.lead.push(grade);
-  return {asOf:asOfKst(),totals,grades:grades.filter(g=>g.grade||g.students),missing};
+  for (let g=1;g<=counts.length;g++) if (!assigned.lead.has(String(g))) missing.lead.push(g);
+  return missing;
 }
 
 // Snapshot counts. Do not select answers, filenames, names, contacts or keys.
 // Activity dates are stable when another teacher updates a report later.
 function usage(db,user) {
   requireRole(user,'admin');
-  const {year,from,until,counts}=structure(db);
+  const school=structure(db);
+  const {year,from,until,counts,rooms}=school;
+  const missing=unassigned(db,school);
+  const coverage={grades:counts.length,rooms:rooms.length,
+    withHome:rooms.length-missing.home.length,withLead:counts.length-missing.lead.length};
+  const modes={direct:0,first:0,select:0,class:0};
+  const rounds={progress:0,final:0,class:0};
   const months=Array.from({length:12},(_,i)=>({month:(i+2)%12+1,activities:0,reports:0,approved:0}));
   const byMonth=day=>months[(Number(day.slice(5,7))+9)%12];
   const grades=Array.from({length:counts.length+1},(_,grade)=>({grade,students:0,active:0,reports:0,approved:0,sections:0,complete:0}));
@@ -65,22 +77,29 @@ function usage(db,user) {
   }
   totals.teachers=db.prepare("SELECT count(*) n FROM accounts WHERE role='teacher'").get().n;
   for (const r of db.prepare(currentActivities).iterate(from,until,from,until)) {
-    totals.activities++;byMonth(r.day).activities++;operators.add(r.owner);
+    totals.activities++;modes[r.mode]++;byMonth(r.day).activities++;operators.add(r.owner);
   }
   // Count each student/program pair once, including direct enrollment.
   // A traditional classroom task has no sign-up list, so use submitted work.
-  totals.participations=db.prepare(`SELECT count(*) n FROM participants m JOIN active_programs p ON m.program=p.id
-    WHERE state='accepted' AND p.day>=? AND p.day<?`).get(from,until).n;
-  for (const r of db.prepare(`SELECT r.student,r.status,r.reviewer,a.day,s.program,
+  totals.organizers=operators.size;
+  const participants=new Set();
+  for (const r of db.prepare(`SELECT m.student,count(*) n FROM participants m JOIN active_programs p ON m.program=p.id
+    WHERE m.state='accepted' AND p.day>=? AND p.day<? GROUP BY m.student`).iterate(from,until)) {
+    if (!students.has(r.student)) continue;
+    participants.add(r.student);
+    totals.participations+=r.n;
+  }
+  for (const r of db.prepare(`SELECT r.student,r.status,r.reviewer,a.day,s.program,s.fileMode,
     (SELECT count(*) FROM assignment_files f WHERE f.activity=r.activity AND f.student=r.student AND f.linked=1) files
-    FROM records r JOIN active_activities a ON r.activity=a.id LEFT JOIN program_steps s ON s.activity=a.id
+    FROM records r JOIN active_activities a ON r.activity=a.id LEFT JOIN submission_steps s ON s.activity=a.id
     WHERE r.status!='draft' AND a.day>=? AND a.day<?`).iterate(from,until)) {
     const student=students.get(r.student),m=byMonth(r.day);
     if (!student) continue;
     if (!student.active) {student.active=true;student.grade.active++;totals.active++;}
+    rounds[!r.program?'class':r.fileMode==='progress'?'progress':'final']++;
     student.grade.reports++;m.reports++;totals.reports++;totals[r.status]++;totals.files+=r.files;
     if (r.status==='approved') {student.grade.approved++;m.approved++;}
-    if (!r.program) totals.participations++;
+    if (!r.program) {totals.participations++;participants.add(r.student);}
     if (r.reviewer) operators.add(r.reviewer);
   }
   for (const r of db.prepare('SELECT author FROM observations WHERE day>=? AND day<?').iterate(from,until)) {
@@ -96,8 +115,9 @@ function usage(db,user) {
     if (s.saved===3) {s.grade.complete++;totals.complete++;}
   }
   totals.staff=operators.size;
+  totals.participants=participants.size;
   return {year,asOf:asOfKst(),
-    totals,months,grades:grades.filter(r=>r.grade||r.students),areas};
+    totals,months,grades:grades.filter(r=>r.grade||r.students),areas,coverage,modes,rounds};
 }
 
 // Produce a vector PDF from aggregates only, in memory. Bound simultaneous
@@ -114,7 +134,9 @@ async function pdf(snapshot) {
           else resolve(stdout);
         });
       child.stdin.on('error',fail);
-      child.stdin.end(JSON.stringify({...snapshot,siteTitle:require('./identity').title}));
+      const {version}=require('./package.json');
+      const identity=require('./identity');
+      child.stdin.end(JSON.stringify({...snapshot,version,school:identity.school,title:identity.title}));
     });
   } finally {busy=false;}
 }

@@ -275,16 +275,35 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     assert.ok(!w.accounts&&!w.staff&&!w.ai);
     assert.doesNotMatch(JSON.stringify(w.dashboard),/s001|학생|010-9000|관찰함|설계|자료.pdf|owner|mock-school|추가근거/);
     const sum=await school('admin','usage');
-    for (const k of ['students','teachers','activities','reports','active','submitted'])
+    for (const k of ['students','teachers','activities','organizers','reports','active','submitted'])
       assert.equal(w.dashboard.totals[k],sum.totals[k],k);
     assert.deepEqual(w.dashboard.grades,sum.grades.map(({grade,students,active})=>({grade,students,active})));
     assert.equal((await get('admin')).accounts.length,7);
     db.prepare('INSERT INTO account_holds VALUES (?,?)').run('home',new Date().toISOString());
     try {
       const {missing}= (await overview('admin')).dashboard;
+      const {coverage}=await school('admin','usage');
+      assert.equal(coverage.withHome,coverage.rooms-missing.home.length);
+      assert.equal(coverage.withLead,coverage.grades-missing.lead.length);
       assert.ok(missing.home.includes('1-1')&&missing.lead.includes(2));
       assert.ok(!missing.lead.includes(1));
     } finally {db.prepare('DELETE FROM account_holds WHERE account=?').run('home');}
+  });
+  await t.test('교육청 보고 자료는 참여자와 연인원, 개설 방식과 제출 회차를 구분한다',async()=>{
+    const w=await call('admin','workspace?view=usage');
+    assert.ok(!w.accounts&&!w.staff&&!w.ai&&!w.dashboard);
+    const {totals,coverage,modes,rounds}=await school('admin','usage');
+    const n=sql=>db.prepare(sql).get().n;
+    assert.deepEqual(coverage,{grades:3,rooms:6,withHome:1,withLead:2});
+    assert.equal(totals.participants,n("SELECT count(DISTINCT student) n FROM participants WHERE state='accepted'"));
+    assert.equal(totals.participations,n("SELECT count(*) n FROM participants WHERE state='accepted'"));
+    assert.equal(totals.organizers,n("SELECT count(DISTINCT owner) n FROM programs"));
+    for(const mode of ['first','direct','select']) assert.equal(modes[mode],db.prepare('SELECT count(*) n FROM programs WHERE mode=?').get(mode).n);
+    assert.equal(modes.class,0);
+    assert.equal(rounds.progress,n("SELECT count(*) n FROM records r JOIN submission_steps s ON r.activity=s.activity WHERE s.fileMode='progress' AND r.status!='draft'"));
+    assert.equal(rounds.class,0);
+    assert.equal(rounds.final+rounds.progress,totals.reports);
+    assert.equal(totals.submitted+totals.returned+totals.approved,totals.reports);
   });
   await t.test('관리자 통계와 PDF는 개인 식별 정보 없이 실제 활동·회차를 구분한다',async()=>{
     for (const id of ['s001','owner','home','lead']) {
@@ -309,7 +328,11 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     assert.equal(pdf.status,200);
     assert.equal(pdf.headers.get('content-type'),'application/pdf');
     assert.match(pdf.headers.get('cache-control'),/no-store/);
-    assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),'%PDF-');
+    assert.match(pdf.headers.get('content-disposition'),/usage-\d{4}-\d{12}\.pdf/);
+    const bytes=Buffer.from(await pdf.arrayBuffer());
+    assert.equal(bytes.subarray(0,5).toString(),'%PDF-');
+    assert.match(bytes.toString('latin1'),/CreationDate \(D:\d{14}\+09'00'/);
+    assert.equal((bytes.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,2);
   });
   await t.test('교사별 개설 활동은 관리자 전용이고 집계 및 회차가 일치한다',async()=>{
     for (const id of ['s001','owner','home','lead','other']) await school(id,'teacher-usage',undefined,403);
@@ -596,6 +619,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       await school('owner','participants',{program:id,action:'reject',students:['peer']});
       await school('owner','participants',{program:id,action:'add',students:['s002']});
       const current=await details();
+      const waiting=(await school('admin','usage')).totals.participations;
       assert.equal(current.students.filter(s=>s.chosen).length,2);
       await school('owner','launch',{program:id,revision:applied.recruitment.revision},409);
       await checkHidden('s002');
@@ -603,6 +627,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       await school('other','launch',request,404);
       await school('peer','launch',request,403);
       assert.equal((await school('owner','launch',request)).count,2);
+      assert.equal((await school('admin','usage')).totals.participations,waiting+2);
       await school('owner','launch',request,409);
       await school('s003','apply',{program:id},409);
       await school('owner','participants',{program:id,action:'add',students:['s003']},409);
@@ -898,7 +923,10 @@ sys.stdout.buffer.write(buf.getvalue())`]);
     assert.equal(s.profile.number,13);
     assert.deepEqual(s.records,[]);
     assert.equal((await school('owner','search',{q:'20213'}))[0].id,'s001');
-    assert.equal((await school('admin','usage')).totals.students,7);
+    const initial=await school('admin','usage');
+    assert.equal(initial.totals.students,7);
+    assert.equal(initial.totals.participants+initial.totals.participations+initial.totals.organizers,0);
+    assert.deepEqual(initial.rounds,{class:0,progress:0,final:0});
     const {totals:current}=(await overview('admin')).dashboard;
     assert.equal(current.students,7);
     assert.equal(current.reports,0);
