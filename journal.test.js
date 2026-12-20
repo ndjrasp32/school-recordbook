@@ -63,6 +63,15 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     for (const resource of ['', 'entry.js','ui-common.js','styles.css','campus.svg']) {
       assert.equal((await request(resource)).status,200);
     }
+    const page=await request('');
+    assert.match(page.headers.get('cache-control'),/no-store/);
+    const assets=Array.from((await page.text()).matchAll(/(?:src|href)="([^"]+)"/g),m=>m[1]);
+    const release=require('./package.json').version;
+    for(const file of ['school-ui.js','entry.js','styles.css','ui-common.js']) assert.ok(assets.includes(file+'?v='+release));
+    for(const asset of assets) {
+      assert.ok(asset.endsWith('?v='+release));
+      assert.equal((await request(asset)).status,200);
+    }
     assert.equal((await request('api/workspace')).status,401);
     const t = await signin('teacher'), s = await signin('first'), peer = await signin('second');
     const otherT = await signin('otherTeacher'), other = await signin('other');

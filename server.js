@@ -4,6 +4,7 @@ const path = require('node:path');
 const identity = require('./identity');
 
 const root = __dirname;
+const {version:uiVersion}=require('./package.json');
 const base = '/recordbook';
 const port = Number(process.env.PORT || 4275);
 const shared = require('./journal.js').createJournal();
@@ -82,7 +83,12 @@ const server = http.createServer((req, res) => {
   const filename = path.join(root, file);
   fs.readFile(filename, (err, data) => {
     if (err) { res.writeHead(404); return res.end('Not Found'); }
-    res.writeHead(200, { 'Content-Type': mime[path.extname(filename)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    // A tab must load one release of the menu, navigation code and styles.
+    if (file==='index.html') {
+      data=data.toString('utf8').replace(/((?:src|href)="[\w-]+\.(?:js|css))"/g,'$1?v='+uiVersion+'"');
+    }
+    const cache=file==='index.html'?'no-store':'no-cache';
+    res.writeHead(200, { 'Content-Type': mime[path.extname(filename)] || 'application/octet-stream', 'Cache-Control': cache });
     if (req.method === 'HEAD') return res.end();
     res.end(data);
   });

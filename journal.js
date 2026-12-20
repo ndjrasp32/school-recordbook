@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const {version:uiVersion}=require('./package.json');
 const fs = require('node:fs');
 const path = require('node:path');
 const access=require('./access-control');
@@ -426,7 +427,7 @@ function createJournal() {
       }
       if (req.method === 'GET' && route === '/api/workspace') {
         const session=db.prepare('SELECT expires FROM sessions WHERE digest=?').get(digest(token));
-        return json(res,200,{...workspace(user,null,url.searchParams.get('view')),expiresInMs:Math.max(0,session.expires-Date.now())});
+        return json(res,200,{...workspace(user,null,url.searchParams.get('view')),uiVersion,expiresInMs:Math.max(0,session.expires-Date.now())});
       }
       if (req.method === 'GET' && route.startsWith('/api/files/')) {
         const fileId=route.slice('/api/files/'.length);

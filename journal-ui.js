@@ -1,5 +1,6 @@
 'use strict';
 
+const uiVersion='1.7.1';
 let workspace;
 let selected = '';
 let studentFilter = '';
@@ -123,7 +124,7 @@ function login() {
       <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required></div>
       <button class="btn btn-primary">로그인</button></form>
       <details class="login-help"><summary>비밀번호를 잊으셨나요?</summary><p>학생과 교사는 학교 관리자에게 이름과 아이디를 알려 주세요. 본인 확인 후 해당 계정의 임시 비밀번호를 받을 수 있습니다.</p></details>
-    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.7.0</span></footer></div></main>`;
+    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v${uiVersion}</span></footer></div></main>`;
   const year=root.querySelector('[data-school-year]');
   api('year').then(data=>{if(year.isConnected)year.textContent=data.year+'학년도';}).catch(()=>{});
 }
@@ -595,7 +596,7 @@ function render() {
   const teacher = workspace.user.role === 'teacher';
   if (!admin) plannerUI.start();
   const tabs=schoolUI.tabs();
-  if (!tabs.some(t => t[0] === panel)) panel = tabs[0][0];
+  if (!tabs.some(t => t[0] === panel)) panel = admin?'dashboard':tabs[0][0];
   const heading=schoolUI.heading();
   const refreshButton='<button id="refresh" class="btn btn-outline">새로고침</button>';
   const pageActions=panel==='dashboard'
@@ -604,7 +605,7 @@ function render() {
   const title = editingAccount && panel === 'accounts' ? '계정 정보 수정' : tabs.find(t => t[0] === panel)[1];
   root.innerHTML = `<div class="app-shell"><aside class="sidebar">${brand}
     <div class="signed-in-card"><div class="signed-in-person"><span class="avatar">${h(workspace.user.name[0])}</span>
-    <span><b>${h(workspace.user.name)}</b><small>${admin ? '관리자' : teacher ? schoolUI.roleName() : '학생'}</small></span></div>
+    <span><b>${h(workspace.user.name)}</b><small>${admin ? '관리자 · v'+uiVersion : teacher ? schoolUI.roleName() : '학생'}</small></span></div>
     <button id="logout" class="btn btn-outline signout-button">로그아웃</button></div>
     <nav class="nav-list">${tabs.map(([id,label,icon]) => `<button data-panel="${id}" class="nav-link ${panel === id ? 'active' : ''}"><span class="nav-icon">${icons[icon]}</span>${label}</button>`).join('')}</nav>
     </aside><button type="button" class="nav-dismiss" aria-label="메뉴 닫기"></button><main class="main-area"><header class="topbar"><div class="topbar-left"><button class="mobile-menu" id="menu" aria-label="메뉴 열기">${icons.menu}</button><span class="crumb">${h(recordbookSite.title)} / ${title}</span></div>
@@ -620,6 +621,16 @@ async function refresh(goHome=false) {
   const overview=goHome||!panel||panel==='dashboard';
   const result=await api(overview?'workspace?view=dashboard':panel==='usage'?'workspace?view=usage':'workspace');
   if (epoch!==sessionEpoch||version!==refreshVersion) return;
+  // A data refresh alone leaves a pre-deployment tab executing its old menu.
+  // Only navigate on entry or explicit Home, after the normal unsaved-work checks.
+  if ((!panel||goHome)&&result.uiVersion!==uiVersion&&/^\d+\.\d+\.\d+$/.test(result.uiVersion)) {
+    const target=new URL('./',location.href);
+    target.searchParams.set('v',result.uiVersion);
+    if (target.href!==location.href) {
+      location.replace(target.href);
+      return;
+    }
+  }
   if (!goHome&&panel==='discover'&&result.user.role==='student'&&!result.passwordChangeRequired) {
     result.discovery=await api('school/discover');
     if (epoch!==sessionEpoch||panel!=='discover') return;
@@ -649,6 +660,7 @@ async function refresh(goHome=false) {
     panel=''; selected=''; studentFilter=''; editingAccount=''; resetTarget=''; issuedCredentials=[];
     accountQuery=''; accountOrder='class'; accountRole=''; accountPage=0;
   }
+  if (overview && workspace.user.role==='admin' && !workspace.passwordChangeRequired) panel='dashboard';
   clearTimeout(sessionTimer);
   if(Number.isFinite(workspace.expiresInMs)){
     sessionDeadline=Date.now()+workspace.expiresInMs;

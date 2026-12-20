@@ -272,6 +272,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       assert.equal(w.user.id,id);
     }
     const w=await overview('admin');
+    assert.equal(w.uiVersion,require('./package.json').version);
     assert.ok(!w.accounts&&!w.staff&&!w.ai);
     assert.doesNotMatch(JSON.stringify(w.dashboard),/s001|학생|010-9000|관찰함|설계|자료.pdf|owner|mock-school|추가근거/);
     const sum=await school('admin','usage');
