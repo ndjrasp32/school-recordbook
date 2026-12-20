@@ -55,7 +55,7 @@ const schoolUI=(()=>{
   }
   const roleName=()=>['활동교사',workspace.roles.home.length?'담임':'',workspace.roles.lead.length?'학년부장':''].filter(Boolean).join(' · ');
   function tabs() {
-    if (workspace.user.role==='admin') return [['accounts','계정 관리','users'],['placement','입학·진급','book'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
+    if (workspace.user.role==='admin') return [['dashboard','대시보드','dashboard'],['accounts','계정 관리','users'],['placement','입학·진급','book'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
       ['import','학생 일괄 등록','note'],['import-teachers','교사 일괄 등록','users'],['issue','개별 계정 발급','plus'],['ai','학교 AI 설정','spark'],['audit','감사 기록','shield'],['profile','내 계정','person']];
     const calendar=['calendar','제출 캘린더','calendar'],notices=['notices','알림','bell'],profile=['profile','내 계정','person'];
     if (workspace.user.role==='student') return [calendar,['activities','활동 기록 쓰기','note'],['discover','활동 신청','plus'],['records','내 기록 모아보기','book'],notices,profile];
@@ -69,6 +69,7 @@ const schoolUI=(()=>{
     return tabs;
   }
   function heading() {
+    if (panel==='dashboard'&&workspace.dashboard) return {subtitle:h(workspace.dashboard.asOf)+' 기준 · 학교 전체 현황'};
     if (state.report) return {title:'보고서 검토',subtitle:'학생이 제출한 기록과 추가 답변을 확인하세요.'};
     if (state.annual) {
       const {student:s,home}=state.annual;
@@ -88,6 +89,7 @@ const schoolUI=(()=>{
         <p>${simple?'현재 담당 반 전체가 기한 없이 한 번 작성합니다. 학급 제출 검토에서 공동 검토자를 지정할 수 있습니다.':'명단이나 신청 방식, 중간·최종 기한과 질문을 설정합니다. 내 운영 활동에서 수합하세요.'}</p></div>`+
         (simple?newActivity():`<div class="school-ui">${create()}</div>`);
     }
+    if (id==='dashboard' && workspace.user.role==='admin') return workspace.dashboard?dashboard():empty('학교 현황을 불러오지 못했습니다. 새로고침해 주세요.');
     if (id==='placement' && workspace.user.role==='admin') return placementUI.view();
     if(id==='audit'&&workspace.user.role==='admin') {
       const rows=workspace.audit;
@@ -146,6 +148,58 @@ const schoolUI=(()=>{
       <div class="teacher-tools"><label>교사 또는 활동 검색<input id="teacher-search" type="search" placeholder="교사명, 아이디 또는 활동명" maxlength="160"></label>
       <label>정렬<select id="teacher-sort"><option value="name">교사 이름순</option><option value="count">개설 활동 많은 순</option></select></label></div>
       <div data-teacher-list>${teacherUsageRows()}</div></section>`;
+  }
+  function dashboard() {
+    const {totals:t,grades,missing}=workspace.dashboard;
+    const {rooms,counts}=workspace.school;
+    const fmt=n=>n.toLocaleString('ko-KR');
+    const pct=(a,n)=>n?(100*a/n).toFixed(1).replace(/\.0$/,'')+'%':'—';
+    const metric=(label,n,unit,note)=>`<div><dt>${label}</dt><dd>${fmt(n)}<span>${unit}</span></dd><dd>${note}</dd></div>`;
+    const check=(title,n,unit,detail,target)=>`<button type="button" data-panel="${target}" ${target==='accounts'?(n?'data-filter="incomplete"':'data-filter="student"'):''} class="dash-check ${n?'needs-assignment':''}">
+      <span><b>${title}</b>${detail?`<small>${h(detail)}</small>`:''}</span>
+      <strong>${n?fmt(n)+unit:icons.check+' 완료'}</strong>${icons.next}</button>`;
+    const list=(values,unit)=>values.slice(0,4).join(', ')+(values.length>4?` 외 ${values.length-4}${unit}`:'');
+    const setup=!t.students||!t.teachers;
+    const shortcuts=setup
+      ? [['structure','학년·학급 설정'],['import-teachers','교사 등록'],['roles','교사 권한 배정'],['placement','신입생 등록']]
+      : [['placement','입학·진급','book'],['import','학생 일괄 등록','note'],['import-teachers','교사 일괄 등록','users'],['audit','감사 기록','shield']];
+    return `<div class="admin-dashboard">
+      <dl class="dash-summary" aria-label="학교 전체 현황">
+        ${metric('등록 학생',t.students,'명',counts.length+'개 학년 · '+rooms.length+'개 학급')}
+        ${metric('등록 교사',t.teachers,'명','활동 개설 교사 '+fmt(t.organizers)+'명')}
+        ${metric('개설 활동',t.activities,'개','제출 학생 '+fmt(t.active)+'명')}
+        ${metric('제출 보고서',t.reports,'건','검토 대기 '+fmt(t.submitted)+'건')}
+      </dl>
+      <div class="dash-columns">
+        <section aria-labelledby="dash-grades">
+          <div class="dash-title"><h2 id="dash-grades">학년별 제출 현황</h2>
+            <button type="button" data-panel="usage">사용 통계 ${icons.next}</button></div>
+          ${t.students?`<p>보고서를 한 번 이상 제출한 학생을 집계합니다.</p>
+            <ul class="dash-grades">${grades.map(g=>{
+              const label=g.grade?g.grade+'학년':'미배정';
+              return `<li><b>${label}</b><span>${fmt(g.active)} / ${fmt(g.students)}명</span>
+                <strong>${pct(g.active,g.students)}</strong>
+                <progress aria-label="${label} 제출 학생 비율" value="${g.active}" max="${g.students||1}"></progress></li>`;
+            }).join('')}</ul>`:`<div class="dash-empty">${icons.book}<b>아직 등록된 학생이 없습니다</b>
+              <p>명단을 등록하면 학년별 제출률을 볼 수 있습니다.</p>
+              <button type="button" data-panel="import" class="btn btn-outline">학생 일괄 등록</button></div>`}
+        </section>
+        <section aria-labelledby="dash-checks">
+          <div class="dash-title"><h2 id="dash-checks">배정 점검</h2></div>
+          <p>${!t.teachers?'교사 명단을 등록한 뒤 담임과 학년부장을 지정하세요.':'항목을 선택해 교사 권한이나 학생 명단을 확인하세요.'}</p>
+          <div class="dash-checks">
+            ${check(missing.home.length?'담임 미배정':'담임 배정',missing.home.length,'학급',list(missing.home,'학급'),t.teachers?'roles':'import-teachers')}
+            ${check(missing.lead.length?'학년부장 미배정':'학년부장 배정',missing.lead.length,'개 학년',list(missing.lead.map(n=>n+'학년'),'개 학년'),t.teachers?'roles':'import-teachers')}
+            ${t.students?check(missing.students?'학생 학급·번호 누락':'학생 학급·번호 배정',missing.students,'명','','accounts')
+              :`<button type="button" class="dash-check needs-assignment" data-panel="placement"><span><b>학생 명단</b></span><strong>등록 전</strong>${icons.next}</button>`}
+          </div>
+        </section>
+      </div>
+      <nav class="dash-links" aria-label="${setup?'새 학년도 준비':'바로가기'}">
+        <h2>${setup?'새 학년도 준비':'바로가기'}</h2>
+        <div>${shortcuts.map(([id,label,icon],i)=>`<button type="button" data-panel="${id}">${setup?`<span>${i+1}</span>`:icons[icon]}${label}${icons.next}</button>`).join('')}</div>
+      </nav>
+    </div>`;
   }
   function usage() {
     if(state.teacherUsage) return teacherUsageView();

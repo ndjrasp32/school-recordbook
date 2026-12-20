@@ -123,7 +123,7 @@ function login() {
       <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required></div>
       <button class="btn btn-primary">로그인</button></form>
       <details class="login-help"><summary>비밀번호를 잊으셨나요?</summary><p>학생과 교사는 학교 관리자에게 이름과 아이디를 알려 주세요. 본인 확인 후 해당 계정의 임시 비밀번호를 받을 수 있습니다.</p></details>
-    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.5.0</span></footer></div></main>`;
+    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v1.6.0</span></footer></div></main>`;
   const year=root.querySelector('[data-school-year]');
   api('year').then(data=>{if(year.isConnected)year.textContent=data.year+'학년도';}).catch(()=>{});
 }
@@ -438,7 +438,10 @@ function studentCode(room,number) {
 
 function accountRows() {
   const q = accountQuery.trim().normalize().toLowerCase();
-  const all = workspace.accounts.filter(a => (!accountRole || a.role === accountRole) &&
+  const matchesRole=a=>accountRole==='incomplete'
+    ? a.role==='student'&&(!a.number||!workspace.school.rooms.some(r=>a.rooms.includes(r.room)))
+    : !accountRole||a.role===accountRole;
+  const all = workspace.accounts.filter(a => matchesRole(a) &&
     [a.name,a.id,studentCode(a.rooms[0],a.number)].some(text => text.normalize().toLowerCase().includes(q)));
   all.sort((a,b) => {
     if (accountOrder === 'class') {
@@ -526,7 +529,7 @@ function accountsPage() {
   const start=!workspace.accounts.length?`<section class="next-work"><div><strong>새 학년도 준비</strong><small>학급 구성 → 교사 등록과 권한 지정 → 신입생 명단 등록</small></div>
     <button class="btn btn-outline" data-panel="structure">학년·학급 설정</button><button class="btn btn-outline" data-panel="placement">입학·진급</button></section>`:'';
   return start+`<section class="panel journal-panel roster-panel"><div class="directory-filters"><label>이름 · 학번 · 아이디 검색<input id="account-search" type="search" value="${h(accountQuery)}" placeholder="이름, 학번 또는 아이디"></label>
-    <label>계정 유형<select id="role-filter">${[['','전체'],['student','학생'],['teacher','교사']].map(([v,t])=>`<option value="${v}" ${v===accountRole?'selected':''}>${t}</option>`).join('')}</select></label>
+    <label>계정 유형<select id="role-filter">${[['','전체'],['student','학생'],['teacher','교사'],['incomplete','학급·번호 미배정']].map(([v,t])=>`<option value="${v}" ${v===accountRole?'selected':''}>${t}</option>`).join('')}</select></label>
     <label>정렬<select id="account-order">${[['class','학년 · 반 · 번호순'],['name','이름순'],['id','학번 · 아이디순']].map(([v,t])=>`<option value="${v}" ${v===accountOrder?'selected':''}>${t}</option>`).join('')}</select></label></div>
     <div id="account-results">${accountRows()}</div></section>`;
 }
@@ -561,6 +564,10 @@ function render() {
   const tabs=schoolUI.tabs();
   if (!tabs.some(t => t[0] === panel)) panel = tabs[0][0];
   const heading=schoolUI.heading();
+  const refreshButton='<button id="refresh" class="btn btn-outline">새로고침</button>';
+  const pageActions=panel==='dashboard'
+    ? `<div class="dash-actions">${refreshButton}<button type="button" data-panel="accounts" class="btn btn-primary">${icons.users} 계정 관리</button></div>`
+    : refreshButton;
   const title = editingAccount && panel === 'accounts' ? '계정 정보 수정' : tabs.find(t => t[0] === panel)[1];
   root.innerHTML = `<div class="app-shell"><aside class="sidebar">${brand}
     <div class="signed-in-card"><div class="signed-in-person"><span class="avatar">${h(workspace.user.name[0])}</span>
@@ -569,15 +576,17 @@ function render() {
     <nav class="nav-list">${tabs.map(([id,label,icon]) => `<button data-panel="${id}" class="nav-link ${panel === id ? 'active' : ''}"><span class="nav-icon">${icons[icon]}</span>${label}</button>`).join('')}</nav>
     </aside><button type="button" class="nav-dismiss" aria-label="메뉴 닫기"></button><main class="main-area"><header class="topbar"><div class="topbar-left"><button class="mobile-menu" id="menu" aria-label="메뉴 열기">${icons.menu}</button><span class="crumb">${h(recordbookSite.title)} / ${title}</span></div>
     ${admin?'':plannerUI.bell()}<span class="year-pill">${workspace.school.year}학년도</span><button type="button" id="return-home" class="return-home" aria-label="시작 화면으로 돌아가기" title="시작 화면으로 돌아가기">${icons.home}<span>시작 화면</span></button></header><div class="main-content">
-    <div class="page-heading"><div><h1>${heading.title||title}</h1><p>${heading.subtitle||schoolUI.description[panel] || ({accounts:'등록된 학생과 교사를 찾고, 반 배정과 계정 사용 여부와 비밀번호를 관리합니다.',import:'학생 명단으로 학급과 계정을 한 번에 등록합니다.','import-teachers':'교사 계정과 담당 반·교과목을 한 번에 등록합니다.',issue:'교사와 학생에게 학교 계정을 개별로 발급합니다.',activities:teacher?'담당 반의 제출 기록을 읽고 피드백을 남기세요.':'참여한 활동을 골라 내가 한 일과 배운 점을 적으세요.',records:teacher?'확정 기록을 CSV로 받거나 학생을 선택해 과제물이 연결된 세특 근거 자료를 받으세요.':'내가 작성한 기록과 선생님의 피드백을 확인하세요.',new:'학생들이 기록할 활동과 참여 학급을 지정하세요.'})[panel]}</p></div><button id="refresh" class="btn btn-outline">새로고침</button></div>
+    <div class="page-heading"><div><h1>${heading.title||title}</h1><p>${heading.subtitle||schoolUI.description[panel] || ({accounts:'등록된 학생과 교사를 찾고, 반 배정과 계정 사용 여부와 비밀번호를 관리합니다.',import:'학생 명단으로 학급과 계정을 한 번에 등록합니다.','import-teachers':'교사 계정과 담당 반·교과목을 한 번에 등록합니다.',issue:'교사와 학생에게 학교 계정을 개별로 발급합니다.',activities:teacher?'담당 반의 제출 기록을 읽고 피드백을 남기세요.':'참여한 활동을 골라 내가 한 일과 배운 점을 적으세요.',records:teacher?'확정 기록을 CSV로 받거나 학생을 선택해 과제물이 연결된 세특 근거 자료를 받으세요.':'내가 작성한 기록과 선생님의 피드백을 확인하세요.',new:'학생들이 기록할 활동과 참여 학급을 지정하세요.'})[panel]}</p></div>${pageActions}</div>
     ${schoolUI.view(panel) || (panel === 'accounts' ? accountsPage() : ['import','import-teachers'].includes(panel) ? importPage(panel === 'import-teachers') : panel === 'issue' ? issueAccountPage() : panel === 'activities' ? activityPage(teacher) : panel === 'new' ? newActivity() : recordsPage(teacher))}
     </div></main></div>`;
 }
 
+let refreshVersion=0;
 async function refresh(goHome=false) {
-  const epoch=sessionEpoch;
-  const result=await api('workspace');
-  if (epoch!==sessionEpoch) return;
+  const epoch=sessionEpoch,version=++refreshVersion;
+  const overview=goHome||!panel||panel==='dashboard';
+  const result=await api(overview?'workspace?view=dashboard':'workspace');
+  if (epoch!==sessionEpoch||version!==refreshVersion) return;
   if (!goHome&&panel==='discover'&&result.user.role==='student'&&!result.passwordChangeRequired) {
     result.discovery=await api('school/discover');
     if (epoch!==sessionEpoch||panel!=='discover') return;
@@ -596,7 +605,9 @@ async function refresh(goHome=false) {
     if (epoch!==sessionEpoch || panel!=='placement') return;
     result.placement=summary;
   }
+  if (version!==refreshVersion) return;
   if(workspace?.accessStamp&&workspace.accessStamp!==result.accessStamp) {
+    if (!overview&&result.user.role==='admin') return refresh(true);
     schoolUI.reset();selected='';studentFilter='';panel='';editingAccount='';issuedCredentials=[];resetTarget='';
   }
   workspace=result;accountSummary=null;
@@ -843,6 +854,9 @@ root.addEventListener('click',async event => {
     else if (button.dataset.panel) {
       if (issuedCredentials.length && !confirm('임시 비밀번호를 다시 볼 수 없습니다. 전달을 마치고 이동할까요?')) return;
       schoolUI.reset(); selected=''; issuedCredentials = []; resetTarget = ''; editingAccount = '';
+      if (panel==='dashboard'&&button.dataset.panel==='accounts') {
+        accountQuery=''; accountRole=button.dataset.filter||''; accountPage=0;
+      }
       panel = button.dataset.panel; studentFilter = ''; await refresh(); window.scrollTo(0,0);
     }
     else if (button.dataset.activity) { selected = button.dataset.activity; studentFilter = ''; render(); }

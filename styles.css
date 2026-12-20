@@ -1484,6 +1484,94 @@ html.rights-check::before {content:"접근 권한을 확인하고 있습니다."
 #class-reviewers .sch-chip input:checked+span:before {content:'✓';margin-right:6px}
 #class-reviewers button {display:block;margin:4px 0 10px}
 
+/* Administrator home */
+.dash-actions {display:flex;gap:10px;flex:none}
+.admin-dashboard {display:grid;gap:22px;min-width:0;color:var(--ink);font-variant-numeric:tabular-nums;word-break:keep-all}
+.admin-dashboard :is(h2,p,dl,dd,ul) {margin:0}
+.admin-dashboard h2 {font-size:19px;letter-spacing:-.035em;line-height:1.4}
+.admin-dashboard p,.dash-check small {font-size:13px;line-height:1.6;color:var(--muted)}
+.admin-dashboard :where(button:not(.btn)) {display:flex;align-items:center;gap:7px;text-align:left;border:0;background:none;color:inherit;padding:0;min-height:44px;font-size:14px}
+.admin-dashboard button:not(.btn):hover {color:var(--green);background:#faf5f7}
+.admin-dashboard svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.dash-summary {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:24px 0;border-radius:12px;background:linear-gradient(110deg,#542438,#77324f 68%,#6c2c46);color:#fff}
+.dash-summary>div {padding:0 clamp(18px,2.25vw,34px)}
+.dash-summary>div+div {border-left:1px solid #ffffff38}
+.dash-summary dt {font-weight:600;font-size:15px}
+.dash-summary dd:first-of-type {font-size:clamp(29px,2.5vw,38px);line-height:1.35;font-weight:700;letter-spacing:-.03em;margin:4px 0}
+.dash-summary dd span {font-size:15px;font-weight:500;margin-left:5px}
+.dash-summary dd:last-child {font-size:13px;line-height:1.5;color:#f3dfe8}
+.dash-columns {display:grid;grid-template-columns:1.15fr 1fr;gap:20px}
+.dash-columns section {min-width:0;padding:15px 25px 18px;border:1px solid var(--line);border-radius:12px;background:white}
+.dash-title {display:flex;align-items:center;justify-content:space-between;min-height:44px;gap:8px}
+.admin-dashboard .dash-title button {color:var(--green);font-weight:650;gap:2px}
+.dash-title button svg {width:15px}
+.admin-dashboard .dash-grades {display:grid;gap:19px;list-style:none;padding:23px 0 10px}
+.dash-grades li {display:grid;grid-template-columns:1fr auto 65px;gap:9px;align-items:baseline;font-size:15px}
+.dash-grades li span {font-size:14px;color:var(--muted)}
+.dash-grades li strong {text-align:right;color:#216655}
+.dash-grades progress {grid-column:1/-1;display:block;width:100%;height:9px;appearance:none;border:0;background:#edf1f2;color:#368574;border-radius:6px;overflow:hidden}
+.dash-grades progress::-webkit-progress-bar {background:#edf1f2}
+.dash-grades progress::-webkit-progress-value {background:#368574;border-radius:6px}
+.dash-grades progress::-moz-progress-bar {background:#368574;border-radius:6px}
+.dash-empty {display:grid;justify-items:center;text-align:center;gap:6px;padding:19px 0 5px}
+.dash-empty>svg {color:var(--green);width:28px;height:28px}
+.dash-empty .btn {margin-top:6px}
+.dash-checks {margin-top:10px}
+.admin-dashboard .dash-check {width:100%;min-height:57px;padding:9px 0;justify-content:space-between}
+.admin-dashboard .dash-check+.dash-check {border-top:1px solid #e8ebef}
+.dash-check span {display:grid;gap:3px}
+.dash-check span b {font-weight:600;font-size:15px}
+.dash-check strong {margin-left:auto;display:flex;align-items:center;gap:3px;flex:none;color:#226754;font-size:14px}
+.dash-check.needs-assignment strong {color:#954813}
+.dash-check>svg {color:#7e8a96;width:16px}
+.dash-links {padding-top:3px}
+.dash-links>div {margin-top:12px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;background:white;overflow:hidden}
+.admin-dashboard .dash-links button {min-height:60px;padding:8px clamp(12px,1.4vw,22px);font-weight:600;gap:10px;border-radius:0}
+.admin-dashboard .dash-links button+button {border-left:1px solid var(--line)}
+.dash-links svg:first-child {color:var(--green)}
+.dash-links svg:last-child {margin-left:auto;width:15px;color:#7e8a96}
+.dash-links span {display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;background:var(--green-soft);color:var(--green);font-size:13px}
+.admin-dashboard button:focus-visible {outline-offset:-3px;outline-color:#6c3862}
+@media (min-width:901px) and (max-height:870px) {
+ .app-shell .sidebar:has([data-panel="dashboard"]) {gap:16px;padding-block:18px}
+ .sidebar:has([data-panel="dashboard"]) .nav-list {gap:2px}
+ .sidebar:has([data-panel="dashboard"]) .nav-link {min-height:40px}
+}
+@media(max-width:1100px) {
+ .dash-columns {gap:14px;grid-template-columns:1fr 1fr}
+ .dash-columns section {padding-inline:18px}
+ .dash-links>div {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .admin-dashboard .dash-links button:nth-child(3) {border-left:none}
+ .admin-dashboard .dash-links button:nth-child(n+3) {border-top:1px solid var(--line)}
+ .dash-summary>div {padding-inline:15px}
+}
+@media(max-width:735px),(min-width:901px) and (max-width:985px) {
+ .admin-dashboard {gap:16px}
+ .dash-summary {grid-template-columns:repeat(2,minmax(0,1fr));padding:0}
+ .dash-summary>div {padding:16px}
+ .dash-summary>div:nth-child(3) {border-left:none}
+ .dash-summary>div:nth-child(n+3) {border-top:1px solid #ffffff38}
+ .dash-summary dt {font-size:14px}
+ .dash-summary dd:first-of-type {margin:1px 0;font-size:27px}
+ .dash-summary dd:last-child {font-size:12px}
+ .dash-columns {grid-template-columns:1fr}
+ .dash-columns section {padding:10px 17px 14px}
+ .admin-dashboard .dash-links button {min-height:55px;font-size:13px;gap:7px}
+ .app-shell .page-heading>.dash-actions {flex:0 0 auto}
+}
+@media(max-width:550px) {
+ .app-shell .page-heading:has(.dash-actions) {display:grid;grid-template-columns:1fr;gap:14px;margin-bottom:16px}
+ .dash-actions {display:grid;grid-template-columns:1fr 1fr}
+ .admin-dashboard .dash-links button {padding:8px 10px}
+ .dash-links svg:last-child {display:none}
+}
+@media(max-width:365px) {
+ .dash-links>div {grid-template-columns:1fr}
+ .admin-dashboard .dash-links button+button {border-left:0;border-top:1px solid var(--line)}
+ .dash-summary>div {padding:12px 10px}
+ .dash-check span b {font-size:14px}
+}
+
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}
 .app-shell .login-brand b,.journal-login .login-brand b {white-space:normal;overflow-wrap:anywhere;line-height:1.3}

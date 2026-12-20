@@ -37,10 +37,12 @@ function createJournal() {
   const digest = value => crypto.createHash('sha256').update(value).digest('hex');
   const roomsOf = id => db.prepare('SELECT room FROM memberships WHERE account=? ORDER BY room').all(id).map(row => row.room);
 
-  function workspace(user, studentFilter = null) {
+  function workspace(user, studentFilter = null, overview = false) {
     const school=structure(db);
 
-    const common={user,school,accessStamp:access.stamp(db,user),ai:ai.settings(db,user)};
+    const base={user,school,accessStamp:access.stamp(db,user)};
+    if (overview && user.role==='admin') return {...base,dashboard:require('./usage').dashboard(db,user,school)};
+    const common={...base,ai:ai.settings(db,user)};
     if (user.role === 'admin') {
       const accounts=managedAccounts(db);
       return {...common,accounts,staff:Object.fromEntries(accounts.filter(a=>a.role==='teacher').map(a=>[a.id,roles(db,a.id)]))};
@@ -422,7 +424,7 @@ function createJournal() {
       }
       if (req.method === 'GET' && route === '/api/workspace') {
         const session=db.prepare('SELECT expires FROM sessions WHERE digest=?').get(digest(token));
-        return json(res,200,{...workspace(user),expiresInMs:Math.max(0,session.expires-Date.now())});
+        return json(res,200,{...workspace(user,null,url.searchParams.get('view')==='dashboard'),expiresInMs:Math.max(0,session.expires-Date.now())});
       }
       if (req.method === 'GET' && route.startsWith('/api/files/')) {
         const fileId=route.slice('/api/files/'.length);

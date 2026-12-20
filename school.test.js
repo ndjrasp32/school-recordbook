@@ -55,6 +55,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
   }
   const school=(id,op,...p)=>call(id,'school/'+op,...p);
   const get=id=>call(id,'workspace');
+  const overview=id=>call(id,'workspace?view=dashboard');
   const empty={home:[],lead:[]},room='1학년 1반',area='자율활동';
   const role=(teacher,home,lead,previous=empty)=>({teacher,home,lead,previous});
   const year=Math.max(2027,new Date().getFullYear()+1);
@@ -74,6 +75,10 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     const add=role('other',[room],[]);
     await school('admin','roles',add,409);
     await school('admin','roles',{...add,overlap:{[room]:{mode:'share',previous:['home']}}});
+    const {missing}= (await overview('admin')).dashboard;
+    assert.deepEqual(missing.home,['1-2','1-3','2-1','2-2','3-1']);
+    assert.deepEqual(missing.lead,[3]);
+    assert.equal(missing.students,3);
     await school('admin','roles',role('other',[],[],{home:[room],lead:[]}));
     await school('admin','roles',{...add,overlap:{[room]:{mode:'replace',previous:['home']}}});
     await school('home','annual?student=s001',undefined,403);
@@ -259,6 +264,27 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     const params={student:'s001',area,source:'shared'};
     assert.doesNotMatch((await school('home','preview',params)).prompt,/추가근거/);
     assert.match((await school('home','preview',{...params,includeExtra:true})).prompt,/추가근거/);
+  });
+  await t.test('관리자 첫 화면은 명단과 개인 자료를 제외하고 통계와 같은 기준으로 집계한다',async()=>{
+    for (const id of ['s001','owner','home','lead']) {
+      const w=await overview(id);
+      assert.ok(!w.dashboard&&!w.accounts&&!w.staff);
+      assert.equal(w.user.id,id);
+    }
+    const w=await overview('admin');
+    assert.ok(!w.accounts&&!w.staff&&!w.ai);
+    assert.doesNotMatch(JSON.stringify(w.dashboard),/s001|학생|010-9000|관찰함|설계|자료.pdf|owner|mock-school|추가근거/);
+    const sum=await school('admin','usage');
+    for (const k of ['students','teachers','activities','reports','active','submitted'])
+      assert.equal(w.dashboard.totals[k],sum.totals[k],k);
+    assert.deepEqual(w.dashboard.grades,sum.grades.map(({grade,students,active})=>({grade,students,active})));
+    assert.equal((await get('admin')).accounts.length,7);
+    db.prepare('INSERT INTO account_holds VALUES (?,?)').run('home',new Date().toISOString());
+    try {
+      const {missing}= (await overview('admin')).dashboard;
+      assert.ok(missing.home.includes('1-1')&&missing.lead.includes(2));
+      assert.ok(!missing.lead.includes(1));
+    } finally {db.prepare('DELETE FROM account_holds WHERE account=?').run('home');}
   });
   await t.test('관리자 통계와 PDF는 개인 식별 정보 없이 실제 활동·회차를 구분한다',async()=>{
     for (const id of ['s001','owner','home','lead']) {
@@ -606,6 +632,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     const w=await get('s001');
     assert.ok(!w.planner.rows.some(r=>r.program===pid)&&!w.activities.some(r=>r.id===task)&&!w.records.some(r=>r.activity===task));
     assert.equal((await school('admin','usage')).totals.activities,before.totals.activities-1);
+    assert.equal((await overview('admin')).dashboard.totals.activities,before.totals.activities-1);
     await call('s001','files/'+link,undefined,404);await call('owner','files/'+link,undefined,404);
     await school('owner','responses.csv?activity='+task,undefined,404);
     await school('owner','report',{student:'s001',activity:task},404);
@@ -872,6 +899,9 @@ sys.stdout.buffer.write(buf.getvalue())`]);
     assert.deepEqual(s.records,[]);
     assert.equal((await school('owner','search',{q:'20213'}))[0].id,'s001');
     assert.equal((await school('admin','usage')).totals.students,7);
+    const {totals:current}=(await overview('admin')).dashboard;
+    assert.equal(current.students,7);
+    assert.equal(current.reports,0);
     await school('admin','roles',role('home',['2학년 2반'],[]));
     const annual=await school('home','annual',{student:'s001'});
     for (const k of ['reports','programs','observations','sections']) assert.deepEqual(annual[k],[]);
