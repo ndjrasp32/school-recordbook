@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const access=require('./access-control');
 const assignments = require('./assignments');
 const forms = require('./report-forms');
 const programs = require('./programs');
@@ -39,35 +40,48 @@ function createJournal() {
   function workspace(user, studentFilter = null) {
     const school=structure(db);
 
-    const common={user,school,ai:ai.settings(db,user)};
+    const common={user,school,accessStamp:access.stamp(db,user),ai:ai.settings(db,user)};
     if (user.role === 'admin') {
       const accounts=managedAccounts(db);
       return {...common,accounts,staff:Object.fromEntries(accounts.filter(a=>a.role==='teacher').map(a=>[a.id,roles(db,a.id)]))};
     }
     const teacher = user.role === 'teacher';
-    const activities = db.prepare(`SELECT a.*, t.name AS teacher,step.program,step.deadline,step.label AS stepLabel
-      FROM active_activities a JOIN accounts t ON t.id=a.owner LEFT JOIN program_steps step ON step.activity=a.id
-      WHERE (step.program IS NULL AND (EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=?)
+    const activities = db.prepare(`SELECT a.*, t.name AS teacher,step.program,step.deadline,step.label AS stepLabel,step.fileMode
+      FROM active_activities a JOIN accounts t ON t.id=a.owner LEFT JOIN submission_steps step ON step.activity=a.id
+      WHERE (step.program IS NULL AND (?=0 OR a.owner=? OR EXISTS(SELECT 1 FROM class_reviewers WHERE activity=a.id AND teacher=?)) AND (EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=?)
         OR (? AND EXISTS(SELECT 1 FROM records WHERE activity=a.id AND student=?))))
         OR EXISTS(SELECT 1 FROM participants WHERE program=step.program AND student=? AND state='accepted')
-      ORDER BY a.day DESC,step.deadline,a.title,a.id`).all(user.id, Number(!teacher), user.id,user.id);
+      ORDER BY a.day DESC,step.deadline,a.title,a.id`).all(Number(teacher),user.id,user.id,user.id, Number(!teacher), user.id,user.id);
     const records = db.prepare(`SELECT r.*, s.name AS studentName, t.name AS teacherName FROM records r
       JOIN active_activities a ON a.id=r.activity
       JOIN accounts s ON s.id=r.student LEFT JOIN accounts t ON t.id=r.reviewer
       WHERE (? IS NULL OR r.student=?) AND (r.student=? OR (? AND r.status!='draft'
+        AND (a.owner=? OR EXISTS(SELECT 1 FROM class_reviewers WHERE activity=a.id AND teacher=?))
         AND NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=r.activity)
         AND EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=?)
         AND EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=r.student)))
-      ORDER BY a.day, a.id, s.name, s.id`).all(studentFilter, studentFilter, user.id, Number(teacher), user.id);
+      ORDER BY a.day, a.id, s.name, s.id`).all(studentFilter, studentFilter, user.id, Number(teacher), user.id,user.id,user.id);
     const roster = teacher ? db.prepare(`SELECT s.id, s.name, m.room FROM accounts s
       JOIN memberships m ON m.account=s.id JOIN memberships t ON t.room=m.room
       WHERE s.role='student' AND t.account=? AND (? IS NULL OR s.id=?) ORDER BY m.room, s.name,s.id`).all(user.id, studentFilter, studentFilter) : [];
+    if (teacher) {
+      const reviewers=db.prepare('SELECT teacher FROM class_reviewers WHERE activity=? ORDER BY teacher');
+      const peers=db.prepare(`SELECT a.id,a.name FROM accounts a JOIN memberships m ON m.account=a.id
+        WHERE m.room=? AND a.role='teacher' AND a.id!=? AND a.id NOT IN (SELECT account FROM account_holds) ORDER BY a.name`);
+      for(const a of activities) if(!a.program && a.owner===user.id) {
+        a.reviewers=reviewers.all(a.id).map(r=>r.teacher);
+        a.peers=peers.all(a.room,user.id);
+      }
+    }
     assignments.populate(db, records);
     if (!teacher) {
-      for (const a of activities) if (a.program) a.questions=forms.questions(db,a.id);
+      for (const a of activities) if (a.program) {
+        a.questions=forms.questions(db,a.id);
+        a.questionVersion=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(a.id)?.question_version||0;
+      }
       forms.populate(db,records);
     }
-    return { ...common, planner:planner.snapshot(db,user), profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, programs:programs.listPrograms(db,user),
+    return { ...common, pending:teacher?0:db.prepare("SELECT count(*) n FROM participants m JOIN active_programs p ON p.id=m.program WHERE student=? AND state='pending'").get(user.id).n, planner:planner.snapshot(db,user), profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, programs:programs.listPrograms(db,user),
       areas:programs.areas,programCategories:programs.categories,serverNow:kstMinute(),fileLimits: assignments.limits, rooms: roomsOf(user.id), subjects: teacher ? subjectsOf(db, user.id) : [], categories, activities, records, roster };
   }
 
@@ -92,6 +106,10 @@ function createJournal() {
     const activity=permission.task;
     if (!studentEdit && !permission.manage) reject(404,'담당 활동을 확인하세요.');
     const previous = db.prepare('SELECT * FROM records WHERE activity=? AND student=?').get(activity.id, student);
+    if(studentEdit && activity.program) {
+      const version=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(activity.id)?.question_version||0;
+      if((data.questionVersion??0)!==version) reject(409,'질문이 바뀌었습니다. 작성한 내용을 복사한 뒤 새로고침하세요.');
+    }
     const answers=studentEdit?forms.normalizeAnswers(forms.questions(db,activity.id),data.answers,data.status==='submitted'):null;
     if (data.version !== (previous?.version || 0)) {
       // An interrupted response may be retried after a successful commit. Only acknowledge
@@ -111,7 +129,9 @@ function createJournal() {
       if (['approved','submitted'].includes(previous?.status)) reject(409, '제출한 기록은 교사가 보완 요청한 뒤 수정할 수 있습니다.');
       if (!['draft','submitted'].includes(data.status)) reject(400, '기록 상태를 확인해 주세요.');
       checkDeadline(activity,previous);
-      const count = assignments.setRecordFiles(db, activity.id, student, data.attachments);
+      const count = assignments.setRecordFiles(db, activity.id, student, data.attachments, activity.fileMode);
+      if (data.status==='submitted' && activity.fileMode==='required' && !count)
+        reject(400,'최종 보고서에 파일을 한 개 이상 첨부하세요.');
       const required = data.status === 'submitted' && count === 0;
       // Keep the feedback visible while the student revises a returned record.
       db.prepare(`INSERT INTO records(activity,student,version,status,doing,learning,next,feedback,updated)
@@ -143,7 +163,7 @@ function createJournal() {
         const data = await readBody(req, 3000);
         const id = field(data.id, 64);
         if (typeof data.password !== 'string' || data.password.length > 256) reject(400, '로그인 정보를 확인해 주세요.');
-        const row = db.prepare('SELECT id,hash FROM accounts WHERE id=? AND id NOT IN (SELECT student FROM graduates)').get(id);
+        const row = db.prepare('SELECT id,hash FROM accounts WHERE id=? AND id NOT IN (SELECT student FROM graduates) AND id NOT IN (SELECT account FROM account_holds)').get(id);
         const now = Date.now();
         for (const [key, entry] of failures) if (entry.until <= now) failures.delete(key);
         const keys = ['ip:' + req.socket.remoteAddress, 'account:' + id];
@@ -160,7 +180,7 @@ function createJournal() {
         if (failures.has(keys[0])) failures.get(keys[0]).count--;
         db.prepare('DELETE FROM sessions WHERE expires<=? OR digest=?').run(now, digest(token));
         const fresh = crypto.randomBytes(32).toString('hex');
-        const issued = db.prepare('INSERT INTO sessions(digest,account,expires) SELECT ?,id,? FROM accounts WHERE id=? AND hash=? AND id NOT IN (SELECT student FROM graduates)')
+        const issued = db.prepare('INSERT INTO sessions(digest,account,expires) SELECT ?,id,? FROM accounts WHERE id=? AND hash=? AND id NOT IN (SELECT student FROM graduates) AND id NOT IN (SELECT account FROM account_holds)')
           .run(digest(fresh), now + lifetime, id, stored);
         if (!issued.changes) reject(401, '다시 로그인해 주세요.');
         res.setHeader('Set-Cookie', cookie(fresh, lifetime / 1000));
@@ -172,9 +192,18 @@ function createJournal() {
         return json(res, 200, { ok: true });
       }
       const sessionUser = () => db.prepare(`SELECT a.id,a.name,a.role,a.must_change_password FROM sessions s JOIN accounts a ON a.id=s.account
-        WHERE s.digest=? AND s.expires>?`).get(digest(token),Date.now());
+        WHERE s.digest=? AND s.expires>? AND a.id NOT IN (SELECT account FROM account_holds)`).get(digest(token),Date.now());
       const user = sessionUser();
       if (!user) reject(401, '로그인이 필요합니다.');
+      let log;
+      const track=(action,target='',amount=1)=>{log={action,target,amount};};
+      const record=()=>{
+        if(!log) return;
+        try {access.audit(db,user.id,log.action,log.target,log.amount,res.writableFinished?res.statusCode:499);}
+        catch {console.error('감사 기록을 저장하지 못했습니다.');}
+        log=null;
+      };
+      res.once('finish',record);res.once('close',record);
       if (user.must_change_password) {
         if (req.method === 'GET' && route === '/api/workspace') return json(res, 200, { user, passwordChangeRequired: true });
         if (req.method === 'POST' && route === '/api/first-password') {
@@ -189,18 +218,19 @@ function createJournal() {
         const data=await readBody(req,3000);
         const active=sessionUser();
         if (!active||active.id!==user.id||active.must_change_password) reject(401,'다시 로그인해 주세요.');
-        if (!['teacher','student'].includes(active.role)) reject(403,'학생 또는 교사 계정이 필요합니다.');
         const key='password:'+user.id, now=Date.now();
         const prior=failures.get(key);
         const attempt=prior?.until>now?prior:{count:0,until:now+600000};
         if (attempt.count>=8) reject(429,'잠시 후 다시 시도해 주세요.');
         attempt.count++;
         failures.set(key,attempt);
+        track('본인 비밀번호 변경');
         await choosePassword(db,active,digest(token),data.password,data.current);
         failures.delete(key);
         res.setHeader('Set-Cookie',cookie('',0));
         return json(res,200,{ok:true});
       }
+      if(req.method==='GET'&&route==='/api/access-state') return json(res,200,{stamp:access.stamp(db,user)});
       if (req.method==='GET' && route==='/api/school/planner')
         return json(res,200,{account:user.id,...planner.snapshot(db,user)});
       if (req.method==='GET' && route==='/api/school/grade-usage') {
@@ -213,6 +243,7 @@ function createJournal() {
       }
       if (req.method==='GET' && (route==='/api/school/usage'||route==='/api/school/usage.pdf')) {
         const stats=require('./usage');
+        if(route.endsWith('.pdf')) track('사용 통계 PDF');
         const counts=stats.usage(db,user);
         if (route.endsWith('/usage')) return json(res,200,counts);
         const pdf=await stats.pdf(counts);
@@ -239,17 +270,21 @@ function createJournal() {
           if (op==='history'&&!privateRead) reject(405,'앱 화면에서 다시 시도해 주세요.');
           if (op==='job') return json(res,200,jobs.get(user,q.get('id')));
           if (op==='responses.csv') {
+            track('회차 응답 CSV','',0);
             const rows=forms.collect(db,user,q.get('activity'));
+            track('회차 응답 CSV',q.get('activity'),Math.max(0,rows.length-1));
             res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="activity-responses.csv"','Cache-Control':'no-store'});
             return res.end('\uFEFF'+rows.map(row=>row.map(csvValue).join(',')).join('\r\n'));
           }
           if (op==='download') {
+            track('학생 자료 다운로드','',0);
             programs.requireRole(user,'teacher');
             const room=field(q.get('room'),80);
             const people=programs.annualRoster(db,user,room).filter(s=>!q.get('student')||s.id===q.get('student'));
             if (q.get('student')&&!people.length) reject(404,'담당 학생을 확인하세요.');
             const year=structure(db).year;
             const reports=q.get('kind')==='reports';
+            track(reports?'활동 보고서 CSV':'학생부 CSV',q.get('student')||room,people.length);
             const rows=[['학년도','학급','번호','학생 아이디','이름',...(reports?
               ['활동일','활동·회차','기록 영역','상태','한 일','배운 점','계획','검토 의견','추가 질문과 답변']:programs.areas)]];
             const sections=db.prepare('SELECT area,body FROM student_sections WHERE student=?');
@@ -276,16 +311,29 @@ function createJournal() {
         const data=await readBody(req,96*1024);
         const active=sessionUser();
         if (!active || active.must_change_password) reject(401,'다시 로그인해 주세요.');
+        if (op==='report-text') {
+          const current=()=>{
+            const now=sessionUser();
+            if (!now || now.id!==active.id || now.must_change_password) reject(401,'다시 로그인해 주세요.');
+          };
+          return json(res,200,await require('./report-text').read(db,active,data,ai.redactEvidence,current));
+        }
         if (op==='preview-batch') return json(res,200,ai.previewBatch(db,active,data));
-        if (op==='generate-batch') return json(res,202,jobs.beginBatch(active,data));
+        if (op==='generate-batch'||op==='generate') {
+          const started=op==='generate'?jobs.begin(active,data):jobs.beginBatch(active,data);
+          track('AI 초안 요청',data.student);
+          return json(res,202,started);
+        }
         if (op==='preview') return json(res,200,ai.preview(db,active,data).public);
-        if (op==='generate') return json(res,202,jobs.begin(active,data));
         let result;
         db.exec('BEGIN IMMEDIATE');
         try {
-          if (['read-notices','hide-done','my-subjects','trash','restore'].includes(op))
+          if(op==='reviewers') access.manageReviewers(db,active,data);
+          else if (['read-notices','hide-done','my-subjects','trash','restore'].includes(op))
             result=planner.update(db,active,op,data);
           else result=op==='key'?ai.setKey(db,active,data):programs.write(db,active,op,data);
+          if(op==='roles') access.audit(db,user.id,'교사 권한 변경',data.teacher+' · 담임 '+(data.home.join(',')||'없음')+' · 학년부장 '+(data.lead.join(',')||'없음'));
+          if(['schedule','change-questions','trash','restore'].includes(op)) access.audit(db,user.id,{schedule:'제출 기한 변경','change-questions':'보고 질문 변경',trash:'활동 삭제',restore:'활동 복원'}[op],op==='schedule'||op==='change-questions'?data.program:'');
           db.exec('COMMIT');
         } catch(error) {
           db.exec('ROLLBACK');
@@ -308,31 +356,63 @@ function createJournal() {
           });
           return res.end(bytes);
         }
-        if (req.method !== 'POST' || !['/api/admin/placement','/api/admin/accounts','/api/admin/rooms','/api/admin/import-students','/api/admin/import-teachers','/api/admin/reset-student'].includes(route)) reject(404, '경로를 찾을 수 없습니다.');
+        if (req.method !== 'POST' || !['/api/admin/placement','/api/admin/accounts','/api/admin/rooms','/api/admin/import-students','/api/admin/import-teachers','/api/admin/reset-student','/api/admin/reset-teacher','/api/admin/detail','/api/admin/summary','/api/admin/lifecycle','/api/admin/audit'].includes(route)) reject(404, '경로를 찾을 수 없습니다.');
         const data = await readBody(req, 96 * 1024);
         const checkAdmin=()=>{
           const active=sessionUser();
           if (active?.id!==user.id || active.role!=='admin' || active.must_change_password) reject(401,'다시 로그인해 주세요.');
         };
         checkAdmin();
+        if(['/api/admin/reset-student','/api/admin/reset-teacher','/api/admin/lifecycle','/api/admin/rooms'].includes(route)) {
+          res.once('finish',()=>{
+            if(res.statusCode>=400) {
+              try {access.audit(db,user.id,'계정 변경 거부','',0,res.statusCode);} catch {console.error('감사 기록을 저장하지 못했습니다.');}
+            }
+          });
+        }
         if (route === '/api/admin/placement') {
           const result=await require('./placements').processPlacement(db,user,data,checkAdmin);
           if (data.op==='close') {
             jobs.clear();
+            require('./report-text').clear(db);
             res.setHeader('Set-Cookie',cookie('',0));
           }
           return json(res,200,result);
         }
-        if (route === '/api/admin/import-students') return json(res, 201, {issued: await importStudents(db, data.csv, checkAdmin)});
-        if (route === '/api/admin/import-teachers') return json(res, 201, {issued: await importTeachers(db, data.csv, checkAdmin)});
-        if (route === '/api/admin/reset-student') return json(res, 200, {issued: [await resetStudentPassword(db, data.id, checkAdmin)]});
+        if(route.startsWith('/api/admin/import-')) {
+          const teacher=route.endsWith('teachers');
+          const issued=await (teacher?importTeachers:importStudents)(db,data.csv,checkAdmin);
+          track(teacher?'교사 명단 등록':'학생 명단 등록','',issued.length);
+          return json(res,201,{issued});
+        }
+        if(route==='/api/admin/detail') {
+          const a=access.account(db,data.id);
+          if(a.role!=='student') reject(404,'학생을 선택하세요.');
+          const profile=db.prepare('SELECT number,phone FROM student_profiles WHERE account=?').get(a.id);
+          track('학생 연락처 조회',a.id);
+          return json(res,200,profile||{number:null,phone:''});
+        }
+        if(route==='/api/admin/summary') return json(res,200,access.summary(db,data.id));
+        if(route==='/api/admin/audit') {
+          const before=Number.isSafeInteger(data.before)&&data.before>0?data.before:Number.MAX_SAFE_INTEGER;
+          return json(res,200,{rows:db.prepare('SELECT * FROM access_log WHERE seq<? ORDER BY seq DESC LIMIT 51').all(before)});
+        }
+        if (route.startsWith('/api/admin/reset-')) return json(res,200,{issued:[await resetStudentPassword(db,data.id,checkAdmin,route.endsWith('teacher')?'teacher':'student',user.id)]});
         if (route === '/api/admin/accounts') {
           await addAccount(db, data.id, data.name, data.role, data.rooms, data.password, true, data.profile, data.subjects, checkAdmin);
+          track('개별 계정 등록',data.id);
           return json(res, 201, { ok: true });
         }
         db.exec('BEGIN IMMEDIATE');
         try {
-          changeRooms(db, data);
+          if(route==='/api/admin/lifecycle') {
+            access.lifecycle(db,user.id,data);
+            if(data.action==='pause') jobs.clearOwner(data.id);
+          }
+          else {
+            changeRooms(db, data);
+            access.audit(db,user.id,'계정 정보 수정',data.id);
+          }
           db.exec('COMMIT');
         } catch (error) {
           db.exec('ROLLBACK');
@@ -345,10 +425,13 @@ function createJournal() {
         return json(res,200,{...workspace(user),expiresInMs:Math.max(0,session.expires-Date.now())});
       }
       if (req.method === 'GET' && route.startsWith('/api/files/')) {
+        const fileId=route.slice('/api/files/'.length);
+        track('과제물 다운로드',/^[a-f0-9-]{36}$/.test(fileId)?fileId:'');
         return await assignments.download(db, user, route.slice('/api/files/'.length), res);
       }
       if ((req.method === 'GET'||privateRead) && route === '/api/ai-evidence') {
         if (user.role !== 'teacher') reject(403, '담당 교사만 확정 자료를 내려받을 수 있습니다.');
+        track('확정 근거 JSON','',0);
         const student = field(url.searchParams.get('student'), 64);
         const access=staffAccess(db,user.id,student);
         const scoped=access.home||access.lead;
@@ -367,6 +450,7 @@ function createJournal() {
             attachments: r.attachments.map(f => ({...f, downloadPath:'/recordbook/api/files/' + f.id}))
           };
         });
+        track('확정 근거 JSON',student,records.length);
         res.setHeader('Content-Disposition', 'attachment; filename="recordbook-evidence.json"');
         return json(res, 200, {schemaVersion:1, academicYear:structure(db).year, student:{id:target.id,name:target.name}, records});
       }
@@ -381,6 +465,7 @@ function createJournal() {
           const academicYear = Number(a.day.slice(0,4)) - Number(a.day.slice(5,7) < '03');
           rows.push([academicYear,r.student,r.studentName,a.room,a.day,a.category,a.title,r.doing,r.learning,r.next,r.feedback,r.teacherName,r.updated,a.subject]);
         }
+        track('학급 확정 CSV',data.roster.some(s=>s.id===student)?student:'담당 활동',rows.length-1);
         res.writeHead(200, {'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="recordbook-records.csv"','Cache-Control':'no-store'});
         return res.end('\uFEFF' + rows.map(row => row.map(csvValue).join(',')).join('\r\n'));
       }

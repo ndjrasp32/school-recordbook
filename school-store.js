@@ -82,9 +82,17 @@ function structure(db) {
 
 function checkRoom(db, name, reject) {
   const room = name.replace(/^(\d+)\s*학년\s*(\d+)\s*반$/,'$1-$2').replace(/^(\d+)\s*-\s*(\d+)$/,(_,g,n)=>Number(g)+'학년 '+Number(n)+'반');
-  if (/^\d+학년 \d+반$/.test(room) && !db.prepare('SELECT 1 FROM school_rooms WHERE room=?').get(room))
+  if (!db.prepare('SELECT 1 FROM school_rooms WHERE room=?').get(room))
     reject(400,'학년·학급 설정에 없는 반입니다. 학급 구성을 먼저 확인하세요.');
   return room;
+}
+
+function checkSeat(db,id,room,number,reject,prefix='') {
+  if(!number) return;
+  const other=db.prepare(`SELECT a.id,a.name FROM memberships m JOIN accounts a ON a.id=m.account
+    JOIN student_profiles p ON p.account=m.account
+    WHERE m.room=? AND p.number=? AND m.account!=? AND a.role='student' AND m.account NOT IN (SELECT student FROM graduates)`).get(room,number,id);
+  if(other) reject(409,prefix+room+' '+number+'번은 '+other.name+' ('+other.id+') 학생이 사용 중입니다.');
 }
 
 function roles(db,id) {
@@ -99,5 +107,5 @@ function yearSpan(db) {
   return [year+'-03-01',(year+1)+'-03-01'];
 }
 
-module.exports = {migrateSchool,writeRooms,structure,checkRoom,roles,yearSpan};
+module.exports = {migrateSchool,writeRooms,structure,checkRoom,checkSeat,roles,yearSpan};
 

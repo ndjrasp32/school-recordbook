@@ -11,5 +11,8 @@ db.close();
 require('node:child_process').execFileSync('/usr/bin/python3',['-I','-B','-c',
   "import reportlab; from pathlib import Path; assert all(Path('/usr/share/fonts/truetype/nanum/NanumGothic'+s+'.ttf').is_file() for s in ['','Bold'])"]);
 console.log('PDF 생성 환경 확인 완료   /   ReportLab · 나눔고딕');
+const fs=require('node:fs');
+for (const bin of ['pdftotext','pdftoppm']) fs.accessSync('/usr/bin/'+bin,fs.constants.X_OK);
+if (!fs.existsSync('/usr/bin/tesseract')) console.warn('스캔 PDF 문자 인식은 Tesseract와 한국어·영어 데이터가 필요합니다.');
 console.log('실행에 필요한 항목이 준비되었습니다.');
 

@@ -22,6 +22,7 @@ function writable(db, user, activity) {
   const {task} = reportAccess(db,user,activity,user.id);
   const row = db.prepare('SELECT status,reviewer FROM records WHERE activity=? AND student=?').get(activity,user.id) || {};
   checkDeadline(task,row);
+  if (task.fileMode==='progress' || task.fileMode==='none') reject(403,'이 회차는 파일을 받지 않습니다. 글로 작성해 주세요.');
   if (row.status === 'approved' || row.status === 'submitted') reject(409,'제출한 과제물은 보완 요청 후 변경할 수 있습니다.');
 }
 
@@ -29,11 +30,26 @@ function expire(db) {
   db.prepare('DELETE FROM assignment_files WHERE linked=0 AND touched<?').run(Date.now()-stagingLifetime);
 }
 
+const unsafeExtension=/\.(?:exe|com|scr|cpl|msi|msp|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|url|reg|pif|dll|sys|sh|bash|desktop|app|jar|apk|dmg|iso|html?|svg|docm|xlsm|pptm)(?:\.|$)/i;
+function checkHeader(name,bytes) {
+  const ext=name.toLowerCase().split('.').pop();
+  const hex=bytes.subarray(0,16).toString('hex');
+  const text=bytes.subarray(0,512).toString('latin1');
+  const office=/^504b0304/.test(hex);
+  const signatures={pdf:text.startsWith('%PDF-'),png:hex.startsWith('89504e470d0a1a0a'),jpg:hex.startsWith('ffd8ff'),
+    jpeg:hex.startsWith('ffd8ff'),gif:/^GIF8[79]a/.test(text),webp:text.startsWith('RIFF')&&text.slice(8,12)==='WEBP',
+    hwp:hex.startsWith('d0cf11e0a1b11ae1')||text.startsWith('HWP Document File'),hwpx:office,docx:office,xlsx:office,pptx:office,
+    heic:text.slice(4,8)==='ftyp',heif:text.slice(4,8)==='ftyp'};
+  if(/^(4d5a|7f454c46|feedface|feedfacf|cffaedfe|2321)/.test(hex)||/^\s*(?:<html|<!doctype html|<script|<svg)/i.test(text))
+    reject(400,'실행 가능한 파일은 제출할 수 없습니다.');
+  if(signatures[ext]===false) reject(400,'파일 형식이 확장자와 다릅니다. 원본을 다시 저장해 주세요.');
+}
 function start(db, user, data) {
   const activity = field(data.activity,80);
   writable(db,user,activity);
   const name = data.name;
   if (typeof name !== 'string' || !name.trim() || name.length > 255 || !name.isWellFormed() || /[/\\\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(name) || name.trim() === '.' || name.trim() === '..') reject(400,'파일 이름을 확인해 주세요.');
+  if(unsafeExtension.test(name.trim())||/[.: ]$|:/.test(name)) reject(400,'실행 파일, 스크립트 또는 위험한 형식은 제출할 수 없습니다.');
   if (!Number.isSafeInteger(data.size) || data.size < 1 || data.size > limits.maxBytes) reject(400,'파일은 1바이트 이상 25MB 이하로 선택해 주세요.');
   if (typeof data.id !== 'string' || !uuid.test(data.id)) reject(400,'파일 전송 번호를 확인해 주세요.');
   expire(db);
@@ -106,6 +122,7 @@ function append(db, user, data, binary = false) {
     if (!bytes.equals(saved)) reject(409, '같은 위치에 다른 파일 내용이 전송되었습니다.');
     return {offset:file.received, sha256:file.sha256};
   }
+  if(offset===0) checkHeader(file.name,bytes);
   storeBytes(db, file, offset, bytes);
   let sha256 = null;
   if (received === file.size) {
@@ -118,11 +135,14 @@ function append(db, user, data, binary = false) {
 }
 
 // Called inside the same transaction as the student's version-checked record save.
-function setRecordFiles(db, activity, student, ids) {
+function setRecordFiles(db, activity, student, ids, fileMode) {
   const saved = db.prepare('SELECT id FROM assignment_files WHERE activity=? AND student=? AND linked=1').all(activity,student);
   if (ids === undefined) return saved.length;
   if (!Array.isArray(ids) || ids.length>limits.maxFiles || ids.some(id=>typeof id!=='string' || !uuid.test(id)) || new Set(ids).size!==ids.length)
     reject(400,'과제물은 활동 한 건에 최대 5개까지 첨부할 수 있습니다.');
+  // Keep pre-upgrade attachments on revisions, but reject newly linked files.
+  if ((fileMode==='progress' || fileMode==='none') && ids.some(id=>!saved.some(f=>f.id===id)))
+    reject(403,'이 회차에는 새 파일을 첨부할 수 없습니다.');
   const link = db.prepare(`UPDATE assignment_files SET linked=1 WHERE id=? AND activity=? AND student=? AND received=size
     AND sha256 IS NOT NULL AND (linked=1 OR touched>=?)`);
   for (const id of ids) if (!link.run(id,activity,student,Date.now()-stagingLifetime).changes) reject(409,'완료되지 않았거나 사용할 수 없는 첨부 파일입니다. 다시 저장해 주세요.');

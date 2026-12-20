@@ -8,7 +8,89 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   const buffers=new Map(),picked=new Map(),targets=new Set();
   let filter='',routing=false,generating=false,historyRows=[];
   const areas=workspace.areas;
-  const canPick=r=>r.status==='approved'&&!!(r.doing||r.learning||r.feedback||r.next||hasAnswers(r));
+  const canPick=r=>r.status==='approved'&&!!(r.doing||r.learning||r.feedback||r.next||hasAnswers(r)||included(r).length);
+  // File text is opt-in, independent of "select all" for ordinary report fields.
+  const documents=new Map();
+  let reading=null;
+  const available=r=>r.status==='approved' && !['progress','none'].includes(r.fileMode)
+    ? (r.attachments||[]).filter(f=>['application/pdf','application/hwp+zip'].includes(f.mediaType)):[];
+  const included=r=>available(r).filter(f=>documents.has(f.id)).map(f=>documents.get(f.id));
+  const forget=r=>{for(const f of r.attachments||[]) documents.delete(f.id);};
+  function fileActions(r) {
+    if (!data.home || !available(r).length) return '';
+    if (!areas.includes(r.destination)) return '<p class="ed-guidance">학생부 영역을 배정하면 최종 보고서 본문을 선택할 수 있습니다.</p>';
+    return `<div class="ed-files"><strong>AI 작성용 첨부 본문</strong>
+      ${available(r).map(f=>`<div><span>${h(f.name)}</span>${button('document',documents.has(f.id)?'선택한 본문 확인':'본문 확인','btn btn-outline',`data-id="${h(f.id)}" ${generating||routing?'disabled':''}`)}</div>`).join('')}
+      <small>파일 원본은 학교 서버에 남습니다. 직접 확인해 선택한 부분만 AI 작성에 사용합니다.</small></div>`;
+  }
+  async function inspectDocument(id) {
+    if (generating||routing||!data.home) return;
+    const r=data.reports.find(row=>available(row).some(f=>f.id===id));
+    if (!r||!areas.includes(r.destination)) return;
+    const file=available(r).find(f=>f.id===id),prior=documents.get(id);
+    const d=open('최종 보고서 본문 확인','<p role="status" data-reading>학교 서버에서 본문을 읽고 있습니다. 스캔 문서는 조금 더 걸릴 수 있습니다.</p>');
+    const marker=d.querySelector('[data-reading]');
+    reading=null;
+    let result;
+    try {result=await post('report-text',{student,id});}
+    catch(err) {
+      if (active()&&marker.isConnected&&d.open) marker.textContent=err.message;
+      if (err.status===401) failed(err);
+      return;
+    }
+    if (!active()||!marker.isConnected||!d.open) return;
+    const middle=data.reports.filter(t=>idOf(t)===idOf(r)&&t.fileMode==='progress'&&eligible({destination:r.destination,reports:[t]}).length);
+    const lengths=result.chunks.map(c=>c.text.length);
+    reading={id,r,proof:result.proof,middle,lengths};
+    const count=result.chunks.length;
+    const checked=prior?.proof===result.proof?prior.parts:
+      (prior||lengths.reduce((n,m)=>n+m,0)>48000?[]:null);
+    const ocr=result.chunks.some(c=>c.label.includes('문자 인식'));
+    marker.outerHTML=`<p class="doc-name">${h(file.name)} · ${count}개 구간</p>
+      <p class="ed-guidance">${ocr?'문자 인식 결과에 오류가 있을 수 있습니다. ':''}원문과 대조하고 개인정보나 다른 학생의 내용이 있는 구간은 제외하세요.</p>
+      ${result.skipped.length?`<p class="ed-warning">본문을 읽지 못한 페이지 · ${h(result.skipped.join(', '))}</p>`:''}
+      <div class="ed-row doc-tools"><small data-doc-size aria-live="polite"></small>${link('parts-all','모두 선택')}${link('parts-none','모두 해제')}</div>
+      <div class="doc-sections">${result.chunks.map((c,i)=>`<section>
+        <label class="inline-check"><input name="docPart" type="checkbox" value="${i}" ${(!checked||checked.includes(i))?'checked':''}>${i+1}. ${h(c.label)}</label>
+        <p>${h(c.text)}</p></section>`).join('')}</div>
+      ${middle.length?`<label class="inline-check"><input type="checkbox" name="withMiddle" ${!prior||middle.every(m=>picked.has(m.activity))?'checked':''}>같은 활동의 확정 중간 보고 ${middle.length}건도 근거에 추가</label>`:''}
+      <p class="ed-warning">선택한 구간과 최종 보고를 ${h(r.destination)} 근거에 넣습니다. 전송 전 전체 내용을 한 번 더 확인합니다.</p>
+      <p class="form-message" role="alert"></p>
+      <div class="ed-actions">${prior?sub('doc-remove','첨부 근거 제외'):sub('close','취소')}${button('doc-add','선택한 본문 반영','btn btn-primary')}</div>`;
+    updateDocumentSize();
+  }
+  function updateDocumentSize() {
+    const d=modal(),counter=d?.querySelector('[data-doc-size]');
+    if (!reading||!counter) return;
+    const parts=[...d.querySelectorAll('[name=docPart]:checked')];
+    const size=parts.reduce((total,el)=>total+reading.lengths[Number(el.value)],0);
+    counter.textContent=parts.length+'개 구간 · '+size.toLocaleString('ko-KR')+'자 선택';
+    d.querySelector('.form-message').textContent=size>48000?'한 영역에 사용할 수 있는 전체 근거는 48,000자까지입니다. 필요한 구간만 선택하세요.':'';
+    d.querySelector('[data-do=ed-doc-add]').disabled=!size||size>48000;
+  }
+  function applyDocument(op) {
+    const d=modal();
+    if (!d?.open || !reading || generating || routing) return;
+    const {id,r,proof,middle}=reading;
+    if (op==='parts-all'||op==='parts-none') {
+      for (const el of d.querySelectorAll('[name=docPart]')) el.checked=op==='parts-all';
+      updateDocumentSize();
+      return;
+    }
+    if (op==='doc-remove') {
+      documents.delete(id);
+      if (!eligible({destination:r.destination,reports:[r]}).length) pick([r.activity],r.destination,false);
+    } else {
+      const parts=[...d.querySelectorAll('[name=docPart]:checked')].map(el=>Number(el.value));
+      if (!parts.length) {d.querySelector('.form-message').textContent='본문 구간을 하나 이상 선택하세요.';return;}
+      documents.set(id,{id,proof,parts});
+      pick([r.activity],r.destination,true);
+      if (d.querySelector('[name=withMiddle]')?.checked) pick(middle.map(t=>t.activity),r.destination,true);
+    }
+    reading=null;
+    d.close();
+    refreshPicks();
+  }
   const hasAnswers=r=>r.questions?.some(q=>r.answers?.[q.id]?.length);
   const idOf=r=>r.program||r.activity;
   const label=a=>a===areas[2]?'행발':a===areas[0]?'자율':a===areas[1]?'진로':a;
@@ -28,10 +110,14 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   const changed=a=>buffer(a).text!==(section(a)?.body||'');
   const dirty=()=>routing||generating||[...buffers.keys()].some(a=>changed(a)||buffer(a).drafts.length||buffer(a).saving);
   function update(next) {
-    if (!next.home) {picked.clear();targets.clear();for(const b of buffers.values()) b.drafts=[];}
+    if (!next.home) {documents.clear();picked.clear();targets.clear();for(const b of buffers.values()) b.drafts=[];}
     for (const a of buffers.keys()) {
       const b=buffer(a);
       if (!changed(a)&&!b.drafts.length&&!b.running&&!b.saving) Object.assign(b,{text:next.sections.find(s=>s.area===a)?.body||'',version:next.sections.find(s=>s.area===a)?.version||0});
+    }
+    for (const old of data.reports) {
+      const fresh=next.reports.find(r=>r.activity===old.activity);
+      if (!fresh||fresh.status!=='approved'||old.destination!==fresh.destination||old.version!==fresh.version) forget(old);
     }
     const stillValid=new Map([...next.reports.filter(canPick).map(r=>[r.activity,r.destination]),...next.observations.map(n=>[n.id,n.area])]);
     for (const [id,a] of picked) if (stillValid.get(id)!==a) picked.delete(id);
@@ -45,7 +131,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   function reportBody(r) {
     return `<div class="ed-report"><div class="ed-row"><strong>${h(r.stepLabel||'활동 보고서')}</strong>${tag(r.status)}</div>
     ${[['한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['검토 의견',r.feedback]].filter(x=>x[1]).map(([k,v])=>`<div><b>${k}</b><p>${h(v)}</p></div>`).join('')}
-    ${reportQuestions.review(r)}${r.attachments.length?attachmentList(r.attachments):''}
+    ${reportQuestions.review(r)}${r.attachments.length?attachmentList(r.attachments):''}${fileActions(r)}
     <button class="ed-link" type="button" data-do="report" data-id="${h(r.activity)}" data-who="${h(student)}">보고서 열기 →</button></div>`;
   }
   function entries() {
@@ -55,13 +141,14 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       if (!groups.has(id)) groups.set(id,{...r,id,reports:[]});
       groups.get(id).reports.push(r);
     }
+    for (const g of groups.values()) g.reports.sort((a,b)=>(a.position||0)-(b.position||0));
     return [...groups.values(),...data.observations.map(o=>({...o,categories:[o.area],destination:o.area,note:true}))]
       .sort((a,b)=>b.day.localeCompare(a.day));
   }
   function eligible(e) {
     if (!areas.includes(e.destination)) return [];
     if (e.note) return [e.id];
-    return e.reports.filter(r=>canPick(r)&&(r.doing||r.learning||r.feedback||r.next||buffer(e.destination).extra)).map(r=>r.activity);
+    return e.reports.filter(r=>canPick(r)&&(r.doing||r.learning||r.feedback||r.next||included(r).length||buffer(e.destination).extra)).map(r=>r.activity);
   }
   function grounds(a) {
     const reports=data.reports.filter(r=>r.destination===a&&picked.get(r.activity)===a&&canPick(r));
@@ -70,7 +157,14 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   }
   function chosenAreas() {return areas.filter(a=>targets.has(a)&&grounds(a).n);}
   function pick(ids,a,on) {
-    for (const id of ids) {if (on) picked.set(id,a);else picked.delete(id);}
+    for (const id of ids) {
+      if (on) picked.set(id,a);
+      else {
+        picked.delete(id);
+        const r=data.reports.find(row=>row.activity===id);
+        if (r) forget(r);
+      }
+    }
     if (on) targets.add(a);
     else if (!grounds(a).n) targets.delete(a);
   }
@@ -98,7 +192,9 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       ${data.home?`<div class="proof-tools"><span>확정 보고서와 관찰만 선택</span>${link('all','목록 전체 선택')}${link('none','해제')}</div>`:''}
       <div class="ed-stream" tabindex="0" aria-label="최근 활동부터 보기">${show.map(e=>{
         const rows=e.reports||[],ids=eligible(e),some=ids.some(id=>picked.get(id)===e.destination);
-        const multi=e.categories.length>1&&rows.some(canPick);
+        const multi=e.categories.length>1&&rows.some(r=>canPick(r)||available(r).length);
+        const fileCount=rows.flatMap(included).length;
+        const fileHint=data.home&&rows.some(r=>available(r).length)?`<small class="doc-hint">${fileCount?'첨부 본문 '+fileCount+'개 선택됨':'첨부 본문 확인 가능'}</small>`:'';
         const state=rows.length===1?tag(rows[0].status):rows.length?`<span class="tag tag-blue">확정 ${rows.filter(r=>r.status==='approved').length}/${rows.length}</span>`:'<span class="tag tag-gray">미제출</span>';
         const name=e.note?'담임 관찰 기록':e.title;
         const action=data.home?`<div class="pick-side">${ids.length?`<input type="checkbox" name="entry" aria-label="${h(name)} 근거 선택" value="${h(e.id)}" ${ids.every(id=>picked.get(id)===e.destination)?'checked':some?'data-partial':''} ${routing||generating?'disabled':''}>`:''}</div>`:'';
@@ -108,7 +204,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
         return `<div class="entry-wrap ${some?'has-picked':''}" data-key="${h(e.id)}">${action}<div>
           <details class="ed-entry"><summary><time datetime="${h(e.day)}" title="${h(e.day)}">${date(e.day)}</time>
           <span class="ed-event"><strong>${h(name)}</strong>
-          <span>${e.categories.map(badge).join('')}<span>${h(e.note?e.authorName:e.teacher)} 교사</span></span></span>
+          <span>${e.categories.map(badge).join('')}<span>${h(e.note?e.authorName:e.teacher)} 교사</span></span>${fileHint}${rows.some(r=>r.amended)?'<small class="sch-late">확정 후 수정 · 학생부 근거 확인</small>':''}</span>
           ${e.note?'<span class="tag tag-gray">관찰</span>':state}<i aria-hidden="true"></i></summary>
           ${e.note?`<div class="ed-report"><p>${h(e.body)}</p></div>`:rows.length?rows.map(r=>`${data.home&&rows.length>1&&ids.includes(r.activity)?`<label class="inline-check round-pick"><input type="checkbox" name="roundPick" value="${h(r.activity)}" ${picked.has(r.activity)?'checked':''} ${routing||generating?'disabled':''}>${h(r.stepLabel)} 근거로 사용</label>`:''}${reportBody(r)}`).join(''):'<div class="ed-report">참여 중이며 제출한 보고서가 없습니다.</div>'}</details>${destination}</div></div>`;
       }).join('')||'<p class="sch-empty">이 영역에 활동 기록이 없습니다.</p>'}</div>`;
@@ -146,7 +242,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
     for (const r of data.reports) if (item.reportIds.includes(r.activity)) {
       names.set(idOf(r),data.programs.find(p=>p.id===r.program)?.title||r.title);
     }
-    return [...names.values(),...(item.observationIds.length?['담임 관찰 '+item.observationIds.length+'건']:[])].join(' · ');
+    return [...names.values(),...(item.documents?.length?['첨부 본문 '+item.documents.length+'개']:[]),...(item.observationIds.length?['담임 관찰 '+item.observationIds.length+'건']:[])].join(' · ');
   }
   function editor() {
     const b=buffer(area),draft=b.drafts[b.index||0];
@@ -160,9 +256,12 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
         ${draftValid(draft,area)?'':'<p class="ed-over">근거의 배정이 바뀌었습니다. 확인 후 이 영역의 초안을 다시 작성하세요.</p>'}
         <div class="ed-row">${link('discard','초안 버리기')}${draftValid(draft,area)?(b.text?sub('append','기존 문장에 덧붙이기'):'')+sub('apply',b.text?'새 초안으로 바꾸기':'편집란에 적용'):''}</div></section>`:''}
       ${b.fullDraft?`<details class="ed-long"><summary>한도에 맞춰 끝 문장을 덜어냈습니다. AI 원문 보기</summary><p>${h(b.fullDraft)}</p>${link('full','원문을 편집란에 넣기')}</details>`:''}
+      ${b.conflict?`<section class="ed-proposal" role="alert"><b>다른 교사가 저장한 최신 문장 · ${h(b.conflict.editorName)}</b>
+        <p>${h(b.conflict.body)}</p><p>아래 편집란에 내 문장이 남아 있습니다. 비교한 뒤 기준을 선택하세요.</p>
+        <div class="ed-row">${link('keep-mine','내 문장 유지 후 편집')}${link('take-latest','최신 문장 불러오기')}</div></section>`:''}
       <div class="ed-row ed-label"><label for="ed-body">${h(area===workspace.areas[0]?'자율·자치활동':area)}</label><output for="ed-body" data-ed-count>${count(b.text)}</output></div>
       <textarea id="ed-body" name="body" maxlength="6000" rows="8" required placeholder="${data.home&&keys.length&&grounds(area).n?'직접 작성하거나 위에서 전송 내용을 확인한 뒤 AI 초안을 만들어 보세요.':'근거를 확인하고 이 영역의 학생부 문장을 작성하세요.'}" ${b.saving?'readonly':''}>${h(b.text)}</textarea>
-      <div class="ed-limit-note">${data.recordRules.year}학년도 고등학교 기준 · 한글 3, 영문·숫자·줄바꿈 1바이트</div>
+      <div class="ed-limit-note">${workspace.school.year}학년도 작성 · ${data.recordRules.year===workspace.school.year?'고등학교 기재 기준':data.recordRules.year+'학년도 확인 기준 임시 적용 · 해당 연도 지침 확인 필요'} · 한글 3, 영문·숫자·줄바꿈 1바이트</div>
       <div class="ed-over" role="alert" data-ed-warning>${warning(b.text)}</div>
       <p class="form-message" role="alert">${h(b.error||'')}</p>
       <div class="ed-row ed-foot"><div><span role="status" data-ed-status>${status()}</span>
@@ -240,7 +339,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       await post('destination',{student,entry,area:next,previous});
       if(!active()) return;
       for (const p of data.programs) if (p.id===entry) p.destination=next;
-      for (const r of data.reports) if (idOf(r)===entry) {r.destination=next;picked.delete(r.activity);}
+      for (const r of data.reports) if (idOf(r)===entry) {r.destination=next;forget(r);picked.delete(r.activity);}
       if (previous&&!grounds(previous).n) targets.delete(previous);
       if (next) {
         if (filter&&filter!==next) {filter=next;area=next;}
@@ -252,6 +351,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
     finally {routing=false;redraw();refreshPicks();}
   }
   function change(el) {
+    if (el.name==='docPart') {updateDocumentSize();return;}
     if (el.hasAttribute('data-ed-filter')) {filter=el.value;refreshList(true);return;}
     if (el.name==='confirm') {modal().querySelector('[data-do=ed-generate]').disabled=!el.checked;return;}
     if (el.name==='draftIndex') {buffer(area).index=Number(el.value);redraw();return;}
@@ -264,7 +364,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       } else targets.delete(el.value);
     } else if (el.name==='includeExtra') {
       buffer(area).extra=el.checked;
-      if (!el.checked) for(const r of data.reports) if(r.destination===area&&!(r.doing||r.learning||r.next||r.feedback)) picked.delete(r.activity);
+      if (!el.checked) for(const r of data.reports) if(r.destination===area&&!(r.doing||r.learning||r.next||r.feedback||included(r).length)) picked.delete(r.activity);
     } else if (['entry','roundPick'].includes(el.name)) {
       const e=entries().find(r=>r.id===el.closest('[data-key]').dataset.key);
       pick(el.name==='entry'?eligible(e):[el.value],e.destination,el.checked);
@@ -324,6 +424,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       } finally {f.elements.body.readOnly=false;}
       return;
     }
+    if (b.conflict) {notify('두 문장을 비교한 뒤 기준을 선택하세요.');return;}
     if (b.saving||!changed(a)||exceeds(b.text)) return;
     b.saving=true;b.error='';
     f.elements.body.readOnly=true;
@@ -335,6 +436,12 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       delete b.before;delete b.original;delete b.fullDraft;
       notify(short(a)+' 저장 완료');
     } catch(err) {
+      if(err.status===409 && active()) {
+        const latest=await get('annual',{student});
+        if(!active()) return;
+        b.conflict=latest.sections.find(s=>s.area===a);
+        if(b.conflict) {b.error='저장본을 비교하세요. 내 문장은 아직 저장되지 않았습니다.';return;}
+      }
       b.error=err.message;
       throw err;
     } finally {
@@ -347,7 +454,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   function payload(which) {
     return {student,source,items:which.map(a=>{
       const {reports,notes}=grounds(a);
-      return {area:a,includeExtra:buffer(a).extra,reportIds:reports.map(r=>r.activity),observationIds:notes.map(r=>r.id)};
+      return {area:a,includeExtra:buffer(a).extra,reportIds:reports.map(r=>r.activity),observationIds:notes.map(r=>r.id),documents:reports.flatMap(included)};
     })};
   }
   async function preview(only=false) {
@@ -362,10 +469,10 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
     pending={...params,items:params.items.map((r,i)=>({...r,hash:proof.items[i].hash}))};
     const p=proof.items[0];
     open('AI 전송 내용 확인 · '+which.length+'개 영역',`<div class="ed-row ed-caption"><strong>${h(providers[p.provider])} · ${h(p.model)}</strong><span>영역별 1회씩 총 ${which.length}회 요청</span></div>
-      ${proof.items.map((r,i)=>`<section class="batch-preview"><h3>${h(r.area)}</h3><small>활동 ${r.activities}개 · 보고서 ${r.reports}건 · 관찰 ${r.notes}건</small>
+      ${proof.items.map((r,i)=>`<section class="batch-preview"><h3>${h(r.area)}</h3><small>활동 ${r.activities}개 · 보고서 ${r.reports}건 · 첨부 본문 ${r.documents}개 · 관찰 ${r.notes}건 · 전송할 글 ${r.prompt.length.toLocaleString('ko-KR')}자</small>
         <div class="draft-sources">선택 근거　${h(sourceTitles(params.items[i]))}</div>
         <pre tabindex="0">${h(r.prompt)}</pre></section>`).join('')}
-      <p class="ed-warning">위 본문만 외부 AI에 보냅니다. 기존 학생부 문장과 첨부파일은 전송하지 않습니다. 이름, 연락처 등 개인정보가 있으면 해당 근거를 제외하세요.</p>
+      <p class="ed-warning">위에 표시된 글과 직접 선택한 첨부 본문만 외부 AI에 보냅니다. 첨부 원본과 기존 학생부 문장은 보내지 않습니다. 이름·연락처 등이 남아 있으면 취소한 뒤 해당 구간을 제외하세요.</p>
       <label class="inline-check"><input type="checkbox" name="confirm">모든 영역의 전송 내용과 개인정보를 확인했습니다.</label>
       <p class="form-message" role="alert"></p>
       <div class="ed-actions">${sub('close','취소')}${button('generate',icons.spark+' '+which.length+'개 영역 초안 생성','btn btn-primary','disabled')}</div>`);
@@ -431,7 +538,16 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   }
   async function action(el) {
     const op=el.dataset.do.slice(3),b=buffer(area);
+    if(['keep-mine','take-latest'].includes(op)&&b.conflict) {
+      const latest=b.conflict;
+      data.sections=data.sections.filter(s=>s.area!==area).concat(latest);
+      if(op==='take-latest'){b.before=b.text;b.text=latest.body;b.ai=false;}
+      b.version=latest.version;b.error='';delete b.conflict;
+      redraw();return;
+    }
     if (op==='close'&&canClose()) modal().close();
+    if (op==='document') return inspectDocument(el.dataset.id);
+    if (['doc-add','doc-remove','parts-all','parts-none'].includes(op)) return applyDocument(op);
     if (op==='summary') overview();
     if (op==='note') note();
     if (op==='jump') root.querySelector('.ed-editor').scrollIntoView({block:'start'});
@@ -444,7 +560,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       root.querySelector('.ed-tab[aria-pressed=true]').focus({preventScroll:true});
     }
     if (['all','none','clear'].includes(op)&&!generating&&!routing) {
-      if (op==='clear') {picked.clear();targets.clear();}
+      if (op==='clear') {documents.clear();picked.clear();targets.clear();}
       else for (const entry of entries()) {
         if (!inView(entry)) continue;
         const ids=eligible(entry);

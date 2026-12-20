@@ -32,7 +32,7 @@ function openDatabase() {
   db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
   try {
     const { user_version: version } = db.prepare('PRAGMA user_version').get();
-    if (version > 9) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
+    if (version > 11) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
     if (version === 0) {
       db.exec(`CREATE TABLE accounts_next (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
@@ -149,6 +149,18 @@ function openDatabase() {
         (SELECT program FROM recruitments WHERE started!='');
       PRAGMA user_version=8;`);
     if (version < 9) require('./placement-schema')(db);
+    if (version < 10) db.exec(`
+      CREATE TABLE IF NOT EXISTS final_file_rules (
+        activity TEXT PRIMARY KEY REFERENCES program_steps(activity),
+        mode TEXT NOT NULL CHECK(mode IN ('none','required'))
+      );
+      CREATE VIEW IF NOT EXISTS submission_steps AS
+        SELECT s.*, CASE WHEN EXISTS (
+          SELECT 1 FROM program_steps next WHERE next.program=s.program AND next.position>s.position
+        ) THEN 'progress' ELSE coalesce(f.mode,'optional') END AS fileMode
+        FROM program_steps s LEFT JOIN final_file_rules f ON f.activity=s.activity;
+      PRAGMA user_version=10;`);
+    if (version < 11) require('./access-control').migrate(db);
     db.exec('COMMIT; PRAGMA foreign_keys=ON');
     return db;
   } catch (error) {
@@ -228,7 +240,10 @@ async function addAccount(db, id, name, role, rooms, password, temporary = false
     db.prepare('INSERT INTO accounts(id,name,role,hash,must_change_password) VALUES (?,?,?,?,?)').run(id, name, role, hash, Number(temporary));
     writeRooms(db, id, rooms);
     if (role === 'teacher' && subjects.length) writeSubjects(db, id, subjects);
-    if (role === 'student' && profile) writeProfile(db, id, profile);
+    if (role === 'student' && profile) {
+      writeProfile(db, id, profile);
+      require('./school-store').checkSeat(db,id,checkRoom(db,rooms[0],reject),Number(profile.number),reject);
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -260,13 +275,14 @@ async function initializeAdmin(db) {
 
 function managedAccounts(db) {
   const accounts = new Map();
-  const rows = db.prepare(`SELECT a.id,a.name,a.role,m.room,p.number,p.phone FROM accounts a LEFT JOIN memberships m ON m.account=a.id
+  const rows = db.prepare(`SELECT a.id,a.name,a.role,m.room,p.number,EXISTS(SELECT 1 FROM account_holds WHERE account=a.id) AS paused FROM accounts a LEFT JOIN memberships m ON m.account=a.id
     LEFT JOIN student_profiles p ON p.account=a.id
     WHERE a.role IN ('student','teacher') AND a.id NOT IN (SELECT student FROM graduates) ORDER BY a.name,a.id,m.room`).all();
-  for (const {id,name,role,room,number,phone} of rows) {
+  for (const {id,name,role,room,number,paused} of rows) {
     if (!accounts.has(id)) accounts.set(id, { id, name, role, rooms: [] });
     if (room != null) accounts.get(id).rooms.push(room);
-    if (role === 'student') Object.assign(accounts.get(id), {number, phone: phone || ''});
+    if (paused) accounts.get(id).paused=true;
+    if (role === 'student') accounts.get(id).number=number;
   }
   for (const account of accounts.values()) if (account.role === 'teacher') account.subjects = [];
   for (const row of db.prepare('SELECT account,subject FROM teacher_subjects ORDER BY account,subject').all())
@@ -300,7 +316,24 @@ function changeRooms(db, data) {
       reject(409, '학생 정보가 변경되었습니다. 새로고침한 뒤 다시 확인해 주세요.');
     writeProfile(db, id, data.profile);
   }
+  if (target.role==='student') {
+    const seat=db.prepare('SELECT number FROM student_profiles WHERE account=?').get(id)?.number;
+    require('./school-store').checkSeat(db,id,checkRoom(db,rooms[0],reject),seat,reject);
+  }
+  if (data.name!==undefined) {
+    const name=field(data.name,80);
+    if (!db.prepare('UPDATE accounts SET name=? WHERE id=? AND name=?').run(name,id,data.previousName).changes) reject(409,'이름이 변경되었습니다. 다시 확인하세요.');
+    if(name!==data.previousName) require('./access-control').invalidate(db,id);
+  }
   writeRooms(db, id, rooms);
+  if(target.role==='teacher') db.prepare('DELETE FROM class_reviewers WHERE teacher=? AND activity IN (SELECT id FROM activities WHERE room NOT IN (SELECT room FROM memberships WHERE account=?))').run(id,id);
+  else if(JSON.stringify(current)!==JSON.stringify(rooms)) {
+    const access=require('./access-control');
+    const readers=db.prepare(`SELECT teacher AS id FROM staff_roles WHERE (kind='home' AND scope=?) OR
+      (kind='lead' AND scope=(SELECT CAST(grade AS TEXT) FROM school_rooms WHERE room=?))
+      UNION SELECT account FROM memberships JOIN accounts ON id=account WHERE room=? AND role='teacher'`);
+    for(const room of current) for(const r of readers.all(room,room,room)) access.invalidate(db,r.id);
+  }
 }
 
 async function choosePassword(db, user, tokenDigest, password, currentPassword = null) {

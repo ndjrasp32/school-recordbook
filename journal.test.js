@@ -50,7 +50,7 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
   }
   try {
     const db = openDatabase();
-    for (const [id,role,room] of [['teacher','teacher','A'],['otherTeacher','teacher','B'],['first','student','A'],['second','student','A'],['other','student','B']])
+    for (const [id,role,room] of [['teacher','teacher','1학년 1반'],['otherTeacher','teacher','1학년 2반'],['first','student','1학년 1반'],['second','student','1학년 1반'],['other','student','1학년 2반']])
       await addAccount(db,id,id,role,[room],pw);
     await initializeAdmin(db);
     await assert.rejects(initializeAdmin(db), /이미 등록/);
@@ -67,7 +67,7 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     const t = await signin('teacher'), s = await signin('first'), peer = await signin('second');
     const otherT = await signin('otherTeacher'), other = await signin('other');
     const pending = await signin('admin',initial);
-    const create = {id:'web-teacher',name:'교사',role:'teacher',rooms:['A','B'],password:'testpass'};
+    const create = {id:'web-teacher',name:'교사',role:'teacher',rooms:['1학년 1반','1학년 2반'],password:'testpass'};
     assert.equal((await (await request('api/workspace',pending)).json()).passwordChangeRequired,true);
     assert.equal((await request('api/admin/accounts',pending,create)).status,403);
     assert.equal((await request('api/first-password',pending,{password:initial})).status,400);
@@ -81,7 +81,7 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     assert.equal((await request('api/admin/accounts','',create)).status,401);
     for (const cookie of [t,s]) {
       assert.equal((await request('api/admin/accounts',cookie,create)).status,403);
-      assert.equal((await request('api/admin/rooms',cookie,{id:'first',rooms:['B'],previousRooms:['A']})).status,403);
+      assert.equal((await request('api/admin/rooms',cookie,{id:'first',rooms:['1학년 2반'],previousRooms:['1학년 1반']})).status,403);
     }
     assert.equal((await request('api/admin/accounts',admin,{...create,role:'admin'})).status,400);
     assert.equal((await request('api/admin/accounts',admin,{...create,password:'1234567'})).status,400);
@@ -89,15 +89,15 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     assert.equal((await request('api/admin/accounts',admin,create)).status,409);
     const issued = {...create,id:'web-student',role:'student'};
     assert.equal((await request('api/admin/accounts',admin,issued)).status,400);
-    assert.equal((await request('api/admin/accounts',admin,{...issued,rooms:['B']})).status,201);
+    assert.equal((await request('api/admin/accounts',admin,{...issued,rooms:['1학년 2반']})).status,201);
     const webStudent = await signin('web-student',create.password);
     assert.equal((await request('api/record',webStudent,{})).status,403);
     assert.equal((await request('api/first-password',webStudent,{password:'new-student-test-password'})).status,200);
     const newStudent = await signin('web-student','new-student-test-password');
-    assert.deepEqual((await (await request('api/workspace',newStudent)).json()).rooms,['B']);
+    assert.deepEqual((await (await request('api/workspace',newStudent)).json()).rooms,['1학년 2반']);
     const accountList = await (await request('api/workspace',admin)).json();
     assert.equal(accountList.records,undefined);
-    assert.deepEqual(accountList.accounts.find(a=>a.id==='web-teacher'),{id:'web-teacher',name:'교사',role:'teacher',rooms:['A','B'],subjects:[]});
+    assert.deepEqual(accountList.accounts.find(a=>a.id==='web-teacher'),{id:'web-teacher',name:'교사',role:'teacher',rooms:['1학년 1반','1학년 2반'],subjects:[]});
     assert.equal((await request('api/export.csv',admin)).status,403);
     const template = await request('api/student-template.csv');
     assert.match(template.headers.get('content-disposition'),/attachment/);
@@ -121,7 +121,7 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     assert.notEqual(one.password,two.password);
     assert.equal((await bulk(admin,body)).status,409);
     const directory = (await (await request('api/workspace',admin)).json()).accounts;
-    assert.deepEqual(directory.find(a=>a.id===one.id),{id:'00102',name:'테스트, 가',role:'student',rooms:['1학년 2반'],number:2,phone:'010-0000-0000'});
+    assert.deepEqual(directory.find(a=>a.id===one.id),{id:'00102',name:'테스트, 가',role:'student',rooms:['1학년 2반'],number:2});
     const held = await signin(one.id,one.password);
     assert.equal((await bulk(held,body)).status,403);
     assert.equal((await request('api/first-password',held,{password:'student1'})).status,200);
@@ -141,10 +141,41 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     assert.equal((await request('api/activity',renewed,{})).status,403);
     assert.equal((await request('api/first-password',renewed,{password:'student2'})).status,200);
     assert.doesNotMatch(await (await request('api/workspace',await signin(one.id,'student2'))).text(),/010-0000-0000/);
+    await context.test('계정 중지·재개·안전 삭제와 재인증, 정보 최소화 및 반 번호 검증',async()=>{
+      const post=(path,data,c=admin)=>request('api/admin/'+path,c,data);
+      const summary=async id=>(await post('summary',{id})).json();
+      const act=async(id,action)=>post('lifecycle',{id,action,confirm:id,expected:await summary(id)});
+      assert.equal((await post('detail',{id:one.id},t)).status,403);
+      assert.equal((await (await post('detail',{id:one.id})).json()).phone,'010-0000-0000');
+      assert.equal((await post('summary',{id:'admin'})).status,404);
+      assert.equal((await post('accounts',{...issued,id:'badclass',rooms:['2반']})).status,400);
+      assert.equal((await post('accounts',{...issued,id:'newseat',rooms:['1-2'],profile:{number:'02'}})).status,409);
+      assert.equal((await bulk(admin,header+'xx01,가,1,3,5,\nxx02,나,1,3,05,')).status,409);
+      assert.equal((await post('rooms',{id:one.id,rooms:['1-2'],previousRooms:['1학년 2반'],profile:{number:10},previousProfile:{number:2,phone:'010-0000-0000'}})).status,409);
+      assert.equal((await act('web-student','delete')).status,409);
+      assert.equal((await act('web-student','pause')).status,200);
+      assert.equal((await request('api/workspace',newStudent)).status,401);
+      assert.equal((await request('api/login','',{id:'web-student',password:'new-student-test-password'})).status,401);
+      assert.equal((await act('web-student','resume')).status,200);
+      const resumed=await signin('web-student','new-student-test-password');
+      assert.equal((await act('web-student','pause')).status,200);
+      assert.equal((await act('web-student','delete')).status,200);
+      assert.equal((await request('api/workspace',resumed)).status,401);
+      assert.equal((await post('summary',{id:'web-student'})).status,404);
+      const result=await post('reset-teacher',{id:'web-teacher'});
+      assert.equal(result.status,200);
+      const fresh=(await result.json()).issued[0];
+      const pending=await signin(fresh.id,fresh.password);
+      assert.equal((await (await request('api/workspace',pending)).json()).passwordChangeRequired,true);
+      assert.equal((await request('api/first-password',pending,{password:'teacher-test2'})).status,200);
+      const audit=await (await post('audit',{})).text();
+      assert.ok(audit.includes('계정 영구 삭제')&&!audit.includes(fresh.password)&&!audit.includes('010-0000'));
+      assert.equal((await post('audit',{},t)).status,403);
+    });
     const transfer = {id:one.id,rooms:['2학년 1반'],previousRooms:['1학년 2반'],previousProfile:{number:2,phone:'010-0000-0000'},profile:{number:4,phone:''}};
     assert.equal((await request('api/admin/rooms',admin,transfer)).status,200);
     assert.equal((await request('api/admin/rooms',admin,transfer)).status,409);
-    const activity = {room:'A',title:'환경 관찰',guide:'배운 점을 적어 보세요',category:'자율활동',day:'2027-05-03'};
+    const activity = {room:'1학년 1반',title:'환경 관찰',guide:'배운 점을 적어 보세요',category:'자율활동',day:'2027-05-03'};
     assert.equal((await request('api/activity',t,{...activity,day:'2027-02-28'})).status,400);
     assert.equal((await request('api/activity',t,{...activity,day:'2028-03-01'})).status,400);
     assert.equal((await request('api/activity',t,activity)).status,200);
@@ -177,19 +208,31 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     await stop();
     await start();
     assert.equal((await get(t)).records[0].status,'approved');
+    await context.test('학급 자료는 개설자와 지정된 공동 검토자만 조회 및 반출',async()=>{
+      const peer=await signin('web-teacher','teacher-test2');
+      assert.equal((await get(peer)).activities.length,0);
+      const set=(teachers,previous,c=t)=>request('api/school/reviewers',c,{activity:id,teachers,previous});
+      assert.equal((await set(['web-teacher'],[],peer)).status,403);
+      assert.equal((await set(['web-teacher'],[])).status,200);
+      assert.equal((await get(peer)).records[0].status,'approved');
+      assert.equal((await set([],['web-teacher'])).status,200);
+      assert.deepEqual((await get(peer)).records,[]);
+      assert.doesNotMatch(await (await request('api/export.csv',peer)).text(),/환경 관찰/);
+      assert.ok((await (await request('api/admin/summary',admin,{id:'first'})).json()).links>0);
+    });
     const move = (id,previousRooms,rooms) => request('api/admin/rooms',admin,{id,previousRooms,rooms});
-    assert.equal((await move('teacher',['A'],['B'])).status,200);
-    assert.equal((await move('teacher',['A'],['C'])).status,409);
+    assert.equal((await move('teacher',['1학년 1반'],['1학년 2반'])).status,200);
+    assert.equal((await move('teacher',['1학년 1반'],['1학년 3반'])).status,409);
     assert.deepEqual((await get(t)).records,[]);
-    assert.equal((await move('teacher',['B'],['A','B'])).status,200);
-    assert.equal((await move('first',['A'],['B'])).status,200);
+    assert.equal((await move('teacher',['1학년 2반'],['1학년 1반','1학년 2반'])).status,200);
+    assert.equal((await move('first',['1학년 1반'],['1학년 2반'])).status,200);
     assert.deepEqual((await get(t)).records,[]);
     assert.deepEqual((await get(otherT)).records,[]);
     assert.equal((await get(s)).records[0].status,'approved');
     assert.equal((await get(s)).activities[0].id,id);
     assert.equal((await request('api/record',s,{...record,version:5})).status,404);
     assert.equal((await request('api/review',t,{...review,version:5})).status,404);
-    assert.equal((await move('admin',[],['A'])).status,404);
+    assert.equal((await move('admin',[],['1학년 1반'])).status,404);
     assert.equal((await request('api/logout',s,{})).status,200);
     assert.equal((await request('api/workspace',s)).status,401);
     await context.test('교사 명단의 원자적 발급, 담당 반·교과목과 확정 기록 보존', async () => {
@@ -201,17 +244,17 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       const heading = bytes.toString('utf8');
       assert.equal(heading, '\uFEFF교사아이디,이름,담당반,교과목\r\n');
       const teachers = (cookie,csv) => request('api/admin/import-teachers', cookie, {csv, role:'admin'});
-      const rows = 'dept-01,"예시, 교사",A | B | A,국어 | 독서 | 국어\r\ndept-02,다른 예시 교사,C,\r\n';
+      const rows = 'dept-01,"예시, 교사",1-1 | 1-2 | 1-1,국어 | 독서 | 국어\r\ndept-02,다른 예시 교사,1-3,\r\n';
       for (const [cookie,code] of [['',401],[t,403],[peer,403],[otherStudent,403]]) {
         assert.equal((await teachers(cookie,heading+rows)).status,code);
       }
       assert.equal((await teachers(admin,header+rows)).status,400);
       assert.equal((await bulk(admin,heading+rows)).status,400);
       for (const [bad,code] of [
-        ['dept-01,첫째,A,국어\r\ndept-01,둘째,B,영어',400],
-        ['dept-01,첫째,A,국어\r\nfirst,기존 학생,B,',409],
-        ['dept-01,첫째,A,국어\r\ndept-02,둘째,A||B,영어',400],
-        ['dept-01,첫째,A,국어\r\ndept-02,둘째,B,독서||영어',400],
+        ['dept-01,첫째,1-1,국어\r\ndept-01,둘째,1-2,영어',400],
+        ['dept-01,첫째,1-1,국어\r\nfirst,기존 학생,1-2,',409],
+        ['dept-01,첫째,1-1,국어\r\ndept-02,둘째,1-1||1-2,영어',400],
+        ['dept-01,첫째,1-1,국어\r\ndept-02,둘째,1-2,독서||영어',400],
       ]) {
         const invalid = await teachers(admin,heading+bad);
         assert.equal(invalid.status,code);
@@ -224,7 +267,7 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       assert.equal(firstTeacher.password.length,8);
       assert.notEqual(firstTeacher.password,secondTeacher.password);
       const dir = (await get(admin)).accounts;
-      assert.deepEqual(dir.find(a=>a.id===firstTeacher.id),{id:'dept-01',name:'예시, 교사',role:'teacher',rooms:['A','B'],subjects:['국어','독서']});
+      assert.deepEqual(dir.find(a=>a.id===firstTeacher.id),{id:'dept-01',name:'예시, 교사',role:'teacher',rooms:['1학년 1반','1학년 2반'],subjects:['국어','독서']});
       assert.deepEqual(dir.find(a=>a.id===secondTeacher.id).subjects,[]);
       const firstSession = await signin(firstTeacher.id,firstTeacher.password);
       assert.equal((await get(firstSession)).passwordChangeRequired,true);
@@ -233,17 +276,17 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       const instructor = await signin(firstTeacher.id,'teach-pw');
       assert.deepEqual((await get(instructor)).subjects,['국어','독서']);
       const lesson = {...activity,title:'독서 수업',subject:'독서'};
-      assert.equal((await request('api/activity',instructor,{...lesson,room:'C'})).status,403);
+      assert.equal((await request('api/activity',instructor,{...lesson,room:'1학년 3반'})).status,403);
       assert.equal((await request('api/activity',instructor,{...lesson,subject:'과학'})).status,400);
       assert.equal((await request('api/activity',instructor,lesson)).status,200);
       const saved = (await get(peer)).activities.find(a=>a.title===lesson.title);
       assert.equal(saved.subject,'독서');
       assert.equal((await request('api/record',peer,{...record,activity:saved.id,version:0})).status,200);
       assert.equal((await request('api/review',instructor,{...review,activity:saved.id,student:'second',version:1})).status,200);
-      const reassignment = {id:firstTeacher.id, rooms:['A'], previousRooms:['A','B'], subjects:['국어','화법'], previousSubjects:['국어','독서']};
+      const reassignment = {id:firstTeacher.id, rooms:['1학년 1반'], previousRooms:['1학년 1반','1학년 2반'], subjects:['국어','화법'], previousSubjects:['국어','독서']};
       assert.equal((await request('api/admin/rooms',admin,reassignment)).status,200);
-      assert.equal((await request('api/admin/rooms',admin,{...reassignment,rooms:['C'],previousRooms:['A']})).status,409);
-      assert.deepEqual((await get(instructor)).rooms,['A']);
+      assert.equal((await request('api/admin/rooms',admin,{...reassignment,rooms:['1학년 3반'],previousRooms:['1학년 1반']})).status,409);
+      assert.deepEqual((await get(instructor)).rooms,['1학년 1반']);
       assert.deepEqual((await get(instructor)).subjects,['국어','화법']);
       const csv = await (await request('api/export.csv?student=second',instructor)).text();
       assert.match(csv,/"교과목"\r\n/);
@@ -256,7 +299,7 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       const title = '과제물 검증 활동';
       assert.equal((await request('api/activity',t,{...activity,title,category:'교과세특'})).status,200);
       const task = (await get(peer)).activities.find(a => a.title===title).id;
-      assert.equal((await request('api/admin/accounts',admin,{...create,id:'classmate',role:'student',rooms:['A']})).status,201);
+      assert.equal((await request('api/admin/accounts',admin,{...create,id:'classmate',role:'student',rooms:['1학년 1반']})).status,201);
       const temp = await signin('classmate',create.password);
       assert.equal((await request('api/first-password',temp,{password:'changed-pw'})).status,200);
       const classmate = await signin('classmate','changed-pw');
@@ -266,14 +309,15 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       const evidence = (cookie,student='second') => request('api/ai-evidence?student='+student,cookie);
       const approvedTask = async () => (await (await evidence(t)).json()).records.find(r => r.activity.id===task);
       const chunkSize = (await get(peer)).fileLimits.chunkBytes;
-      const bytes = randomBytes(2*chunkSize+17);
+      const bytes = randomBytes(2*chunkSize+17);bytes.writeUInt32BE(0x504b0304);
       const file = {id:randomUUID(),activity:task,name:'모둠 활동.hwpx',size:bytes.length};
       const init = (meta=file,cookie=peer) => request('api/files/start',cookie,meta);
       const send = (id,offset,data,cookie=peer) => request('api/files/chunk',cookie,{id,offset,content:data.toString('base64')});
       const download = (cookie, id=file.id) => request('api/files/'+id,cookie);
       for (const [cookie,code] of [['',401],[admin,403],[t,403],[other,404]]) assert.equal((await init(file,cookie)).status,code);
-      for (const meta of [{size:0},{size:26*1024*1024},{name:'a/b.pdf'}]) assert.equal((await init({...file,...meta})).status,400);
+      for (const meta of [{name:'자료.exe'},{name:'실행.cmd.pdf'},{size:0},{size:26*1024*1024},{name:'a/b.pdf'}]) assert.equal((await init({...file,...meta})).status,400);
       assert.equal((await init()).status,200);
+      assert.equal((await send(file.id,0,Buffer.alloc(chunkSize))).status,400);
       assert.equal((await send(file.id,chunkSize,bytes.subarray(chunkSize,2*chunkSize))).status,409);
       assert.equal((await send(file.id,0,bytes.subarray(0,20))).status,400);
       assert.equal((await send(file.id,0,bytes.subarray(0,chunkSize),other)).status,404);
@@ -324,7 +368,7 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       const persisted = await request(r.attachments[0].downloadPath.slice('/recordbook/'.length),t);
       assert.equal(await persisted.text(),'xyz');
       assert.equal((await save(5,'draft',[])).status,409);
-      assert.equal((await move('second',['A'],['B'])).status,200);
+      assert.equal((await move('second',['1학년 1반'],['1학년 2반'])).status,200);
       assert.equal((await download(peer,second.id)).status,200);
       for (const cookie of [t,otherT]) assert.equal((await download(cookie,second.id)).status,404);
       assert.equal(await approvedTask(),undefined);
@@ -337,7 +381,7 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       const task = (await get(pupil)).activities.find(a => a.title === title).id;
       const limit = (await get(pupil)).fileLimits.partBytes;
       assert.equal(limit,2*1024*1024);
-      const bytes = randomBytes(2*limit+111);
+      const bytes = randomBytes(2*limit+111);bytes.writeUInt32BE(0x504b0304);
       const id = randomUUID();
       const meta = {activity:task,id,name:'원본.hwpx',binary:true,size:bytes.length};
       const startFile = () => request('api/files/start',pupil,meta);
@@ -372,6 +416,23 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       const downloaded = await request('api/files/'+id,t);
       assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),bytes);
     });
+    await context.test('보존 대상은 삭제 차단, 중지된 교사 활동 인계와 다운로드 감사',async()=>{
+      const manage=async(id,action,to)=>{
+        const expected=await (await request('api/admin/summary',admin,{id})).json();
+        return request('api/admin/lifecycle',admin,{id,confirm:id,expected,action,to});
+      };
+      const audit=await (await request('api/admin/audit',admin,{})).json();
+      assert.ok(audit.rows.some(r=>r.action==='과제물 다운로드'&&r.result===200&&r.actor==='teacher'));
+      assert.ok(audit.rows.some(r=>r.action==='과제물 다운로드'&&r.result>=400));
+      assert.equal((await manage('first','pause')).status,200);
+      assert.equal((await manage('first','delete')).status,409);
+      assert.equal((await manage('teacher','pause')).status,200);
+      assert.equal((await request('api/workspace',t)).status,401);
+      assert.equal((await manage('teacher','handover','otherTeacher')).status,409);
+      assert.equal((await manage('teacher','handover','web-teacher')).status,200);
+      assert.ok((await get(await signin('web-teacher','teacher-test2'))).activities.some(a=>a.id===id));
+      assert.equal((await manage('teacher','delete')).status,409);
+    });
     await stop();
     await start();
     assert.equal((await request('api/demo/session')).status,401);
@@ -394,9 +455,9 @@ test('기존 계정·수업·기록·세션의 참조를 유지하며 DB를 한 
       CREATE TABLE activities (id TEXT PRIMARY KEY,owner TEXT REFERENCES accounts,room TEXT,title TEXT,category TEXT,day TEXT,guide TEXT);
       CREATE TABLE records (activity TEXT REFERENCES activities,student TEXT REFERENCES accounts,version INTEGER,status TEXT,doing TEXT,learning TEXT,next TEXT,feedback TEXT,reviewer TEXT REFERENCES accounts,updated TEXT,PRIMARY KEY(activity,student));
       INSERT INTO accounts VALUES ('t','교사','teacher','keep-teacher-hash'),('s','학생','student','keep-student-hash');
-      INSERT INTO memberships VALUES ('t','A'),('s','A');
+      INSERT INTO memberships VALUES ('t','1학년 1반'),('s','1학년 1반');
       INSERT INTO sessions VALUES ('old-session','s',1234);
-      INSERT INTO activities VALUES ('task','t','A','활동','자율활동','2027-03-05','안내');
+      INSERT INTO activities VALUES ('task','t','1학년 1반','활동','자율활동','2027-03-05','안내');
       INSERT INTO records VALUES ('task','s',3,'approved','작성','학습','','확인','t','기존 일시');`);
     const tables = ['memberships','sessions','activities','records'];
     const snapshot = db => tables.map(table => {
@@ -408,7 +469,7 @@ test('기존 계정·수업·기록·세션의 참조를 유지하며 DB를 한 
     require('./storage').migrate();
     for (let i=0;i<2;i++) {
       const db = openDatabase();
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version,9);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version,11);
       assert.equal(db.prepare("SELECT subject FROM activities WHERE id='task'").get().subject,'');
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
       assert.deepEqual(snapshot(db),before);

@@ -1401,6 +1401,89 @@ button:disabled { opacity:.62; cursor: default; }
  .placement-table td:nth-child(4)::before {content:"다음 학년도";display:block;font-size:12px;color:#752b47}
 }
 
+/* Final report text selection */
+.ed-files {border-top:1px solid #d3dde7;padding-top:12px;margin-top:12px;display:grid;gap:8px}
+.ed-files>div {display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.ed-files>div>span,.doc-name {overflow-wrap:anywhere;min-width:0}
+.ed-files .btn {min-height:40px;font-size:13px;padding:8px 11px;flex-shrink:0}
+.ed-files small,.annual-modal .doc-name {color:#526579;line-height:1.6;font-size:13px}
+.ed-event .doc-hint {display:block;margin-top:4px;font-weight:600;color:#782944;font-size:13px}
+.doc-tools {justify-content:flex-end;gap:8px 14px;margin:12px 0;flex-wrap:wrap}
+.doc-tools [data-doc-size] {margin-right:auto;color:#415771;font-size:13px}
+.doc-sections {max-height:39dvh;overflow:auto;border:1px solid #dbe2e9;border-radius:8px;margin:10px 0 16px;overscroll-behavior:contain}
+.doc-sections section {padding:12px 16px}
+.doc-sections section+section {border-top:1px solid #dbe2e9}
+.doc-sections section:has(:checked) {background:#f5f7fa}
+.doc-sections p {font-size:14px;line-height:1.75;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;margin:6px 0 0}
+.annual-modal .inline-check:has([name=withMiddle]) {line-height:1.6;word-break:keep-all}
+@media(max-width:640px) {
+  .doc-sections section {padding:10px}
+  .doc-sections {max-height:36dvh}
+  .annual-modal .ed-actions .btn {font-size:13px;padding:9px 12px}
+}
+
+/* Account actions and student work keep the same rhythm as the record editor. */
+html.rights-check :is(#app,#modal-root,#toast) {visibility:hidden!important}
+html.rights-check::before {content:"접근 권한을 확인하고 있습니다.";display:block;position:fixed;top:37%;width:100%;text-align:center;color:#52665d}
+#rights-retry {position:fixed;left:50%;top:46%;transform:translateX(-50%);z-index:1000}
+.app-shell .next-work,.app-shell .creation-path {margin:0 0 18px;padding:16px 20px;background:#fff;border:1px solid var(--line);border-radius:14px}
+.next-work,.student-pager {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.next-work>div {flex:1 1 210px;min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
+.next-work small,.creation-path p,.student-pager>span {font-size:13px;color:#5c7065}
+.creation-path p {margin:10px 0 0;line-height:1.65}
+.student-pager {justify-content:space-between;margin:0 0 12px}
+.app-shell .journal-room-input select {min-width:0;flex:1}
+.app-shell #account-state label,.app-shell #assign-rooms>label {display:grid;gap:6px;margin:14px 0}
+.app-shell #account-state hr {border:0;border-top:1px solid var(--line);margin:18px 0}
+.app-shell #account-state button[value=delete] {color:#a13037;border-color:#dcaab2}
+.app-shell .main-area :is(#account-state,#assign-rooms,.journal-room-input,.sch-pair) :is(input:not([type=checkbox],[type=radio]),select) {min-width:0;max-width:100%;height:44px;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;background:white;padding:0 12px;font:inherit;color:var(--ink)}
+.app-shell .main-area [data-conflict] {display:block;max-width:100%;margin-top:8px}
+.app-shell [data-school=change-questions] .q-settings>label:first-child {display:none}
+.app-shell .program-guide details {border-top:1px solid var(--line);padding:12px 0}
+.app-shell .program-guide summary {cursor:pointer}
+.app-shell .round-matrix tr>:first-child {position:sticky;left:0;background:white;z-index:1}
+.app-shell .round-matrix th.current-round {background:#edf4ef}
+.app-shell .round-matrix .sch-report {min-height:44px}
+.app-shell .roster-panel .account-table td:last-child {text-align:right}
+.app-shell [data-grade-hits][hidden],.app-shell [data-grade-classes][hidden],.app-shell tr[hidden] {display:none!important}
+@media(max-width:760px) {
+  .app-shell .roster-panel .table-scroll {overflow:visible}
+  .app-shell .roster-panel .account-table {min-width:0;width:100%;display:block}
+  .app-shell .roster-panel .account-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .app-shell .roster-panel .account-table tbody {display:block}
+  .app-shell .roster-panel .account-table tr {display:grid;grid-template-columns:1fr 1fr;gap:5px 8px;padding:14px 0;border-bottom:1px solid var(--line)}
+  .app-shell .roster-panel .account-table tr>:is(th,td) {min-width:0;padding:0;border:0;text-align:left;white-space:normal}
+  .app-shell .roster-panel .account-table tr>:nth-child(2) {text-align:right}
+  .app-shell .roster-panel .account-table tr>:nth-child(n+3) {grid-column:1/-1}
+  .app-shell .roster-panel .account-table tr>td:last-child {display:flex;gap:6px;flex-wrap:wrap;padding-top:6px}
+  .app-shell .roster-panel .account-table td .btn {margin:0;padding:0 8px;font-size:12px;flex:1 1 auto;min-height:44px}
+  .app-shell .round-matrix [data-round-col]:not(.current-round) {display:none}
+  .app-shell .round-matrix table {min-width:0;width:100%;table-layout:fixed}
+  .app-shell .round-matrix tr>:is(td,th) {min-width:0;padding:10px 3px;white-space:normal;overflow-wrap:anywhere;font-size:12px}
+  .app-shell .round-matrix tr>:last-child {width:54px}
+  .app-shell .round-matrix .btn {padding:0 8px}
+  .app-shell .round-matrix tr>:first-child {position:static}
+  .app-shell .round-matrix .sch-report {padding:0;max-width:100%}
+  .app-shell .annual-sheet [data-grade-hits] tr>:last-child {display:table-cell}
+  .app-shell .next-work,.app-shell .creation-path {padding:13px}
+  .app-shell .next-work>div {flex-basis:100%}
+  .app-shell .next-work button,.app-shell .creation-path button,.app-shell .student-pager button {flex:1 1 auto;padding:0 10px;font-size:13px}
+  .app-shell .main-area .student-pager button {height:auto;min-height:44px;white-space:normal;overflow-wrap:anywhere}
+  .app-shell .student-pager {gap:5px}
+}
+
+@media(max-width:760px) {
+  .app-shell .roster-panel .account-table tbody tr>th {background:transparent;font-size:15px;line-height:1.4}
+  .app-shell .roster-panel .account-table tbody tr>td,.app-shell .roster-panel .account-table tbody tr>th small {font-size:13px}
+  .app-shell .roster-panel .account-table tbody tr>th small {display:inline-block;margin-left:6px;color:#5f6f68}
+  .app-shell .page-heading h1 {word-break:keep-all;overflow-wrap:anywhere}
+}
+
+#class-reviewers .sch-chip {position:relative;display:inline-block;max-width:100%;margin:0 6px 10px 0;cursor:pointer;overflow-wrap:anywhere}
+#class-reviewers .sch-chip span {min-height:44px;display:flex;align-items:center}
+#class-reviewers .sch-chip input:checked+span:before {content:'✓';margin-right:6px}
+#class-reviewers button {display:block;margin:4px 0 10px}
+
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}
 .app-shell .login-brand b,.journal-login .login-brand b {white-space:normal;overflow-wrap:anywhere;line-height:1.3}

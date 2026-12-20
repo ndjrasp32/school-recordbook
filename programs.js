@@ -81,6 +81,16 @@ function assign(db, data) {
   if (!Array.isArray(data.home) || !Array.isArray(data.lead) ||
     data.home.some(s=>!school.rooms.some(r=>r.room===s)) || data.lead.some(g=>!Number.isInteger(g)||g<1||g>school.counts.length))
     reject(400,'지정할 학년과 학급을 확인하세요.');
+  if (db.prepare('SELECT 1 FROM account_holds WHERE account=?').get(id)) reject(409,'사용 중인 교사만 배정할 수 있습니다.');
+  for (const room of new Set(data.home)) {
+    if (current.home.includes(room)) continue;
+    const previous=db.prepare("SELECT teacher FROM staff_roles WHERE kind='home' AND scope=? ORDER BY teacher").all(room).map(r=>r.teacher);
+    const choice=data.overlap?.[room];
+    if(!previous.length && !choice) continue;
+    if(!['share','replace'].includes(choice?.mode)||JSON.stringify(previous)!==JSON.stringify(choice.previous))
+      reject(409,'현재 담임과 교체 또는 공동 배정 여부를 확인하세요.');
+    if(choice.mode==='replace') db.prepare("DELETE FROM staff_roles WHERE kind='home' AND scope=?").run(room);
+  }
   db.prepare('DELETE FROM staff_roles WHERE teacher=?').run(id);
   const put=db.prepare('INSERT INTO staff_roles VALUES (?,?,?)');
   for (const kind of ['home','lead']) for (const scope of new Set(data[kind])) put.run(id,kind,String(scope));
@@ -99,6 +109,8 @@ function create(db, user, data) {
   const closes=mode==='direct'?'':deadline(data.closes);
   if (closes && (closes<kstMinute()||closes.slice(0,10)>=school.until)) reject(400,'신청 마감을 현재 이후로 지정하세요.');
   if (!Array.isArray(steps)||steps.length<1||steps.length>21) reject(400,'중간 보고는 0~20회, 최종 보고는 1회입니다.');
+  const fileMode=data.fileMode===undefined?'optional':data.fileMode;
+  if (!['none','optional','required'].includes(fileMode)) reject(400,'최종 보고서 첨부 방식을 확인하세요.');
   const questions=forms.normalize(data.questions,steps.length);
   const id=randomUUID();
   db.prepare('INSERT INTO programs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(id,user.id,title,category,subject,day,guide,grade,mode,capacity,closes,new Date().toISOString());
@@ -115,6 +127,8 @@ function create(db, user, data) {
     const uuid=randomUUID();
     add.run(uuid,user.id,grade?grade+'학년':'전교',title+' · '+label,category,day,guide,subject);
     step.run(uuid,id,i+1,label,due);
+    if (i===steps.length-1 && fileMode!=='optional')
+      db.prepare('INSERT INTO final_file_rules VALUES (?,?)').run(uuid,fileMode);
     forms.install(db,uuid,questions,i+1,steps.length);
   });
   if (data.students?.length) {
@@ -231,11 +245,50 @@ function detail(db,user,id) {
     EXISTS(SELECT 1 FROM candidates WHERE program=p.program AND student=p.student) AS chosen FROM participants p
     JOIN accounts s ON s.id=p.student JOIN memberships m ON m.account=s.id
     LEFT JOIN student_profiles sp ON sp.account=s.id WHERE p.program=? ORDER BY p.rowid`).all(id);
-  const steps=db.prepare('SELECT * FROM program_steps WHERE program=? ORDER BY position').all(id);
-  const reports=db.prepare(`SELECT r.student,r.activity,r.status,r.version FROM records r
+  const steps=db.prepare('SELECT * FROM submission_steps WHERE program=? ORDER BY position').all(id);
+  const reports=db.prepare(`SELECT r.student,r.activity,r.status,r.version,
+    EXISTS (SELECT 1 FROM report_edits e WHERE e.activity=r.activity AND e.student=r.student AND e.version=r.version-1 AND r.status='approved') AS amended FROM records r
     JOIN program_steps step ON step.activity=r.activity WHERE step.program=? AND r.status!='draft'`).all(id);
-  for (const step of steps) step.questions=forms.questions(db,step.activity);
+  for(const step of steps) {
+    step.questions=forms.questions(db,step.activity);
+    step.questionVersion=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(step.activity)?.question_version||0;
+    step.locked=!!db.prepare('SELECT 1 FROM records WHERE activity=? LIMIT 1').get(step.activity);
+  }
   return {program,steps,students,reports,recruitment};
+}
+
+function editProgram(db,user,op,data) {
+  const p=ownProgram(db,user,field(data.program,80));
+  const steps=db.prepare('SELECT * FROM program_steps WHERE program=? ORDER BY position').all(p.id);
+  if(op==='change-questions') {
+    const step=steps.find(s=>s.activity===data.activity);
+    if(!step) reject(404,'활동 회차를 확인하세요.');
+    if(db.prepare('SELECT 1 FROM records WHERE activity=? LIMIT 1').get(step.activity))
+      reject(409,'이미 작성 중이거나 제출된 답변이 있어 질문을 수정할 수 없습니다.');
+    const version=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(step.activity)?.question_version||0;
+    if(version!==data.version) reject(409,'질문이 변경되었습니다. 새로고침하세요.');
+    const questions=forms.normalize(data.questions,1).map(q=>({...q,scope:'all'}));
+    db.prepare('DELETE FROM report_forms WHERE activity=?').run(step.activity);
+    forms.install(db,step.activity,questions,1,1);
+    db.prepare(`INSERT INTO step_revisions(activity,question_version) VALUES (?,1)
+      ON CONFLICT(activity) DO UPDATE SET question_version=question_version+1`).run(step.activity);
+    return;
+  }
+  if(!Array.isArray(data.dates)||data.dates.length!==steps.length||JSON.stringify(steps.map(s=>s.deadline))!==JSON.stringify(data.previous))
+    reject(409,'다른 화면에서 기한이 변경됐습니다. 다시 확인하세요.');
+  let previous=p.closes;
+  const [,until]=yearSpan(db);
+  for(const [i,s] of steps.entries()) {
+    const due=deadline(data.dates[i]);
+    if(due<=previous || due.slice(0,10)<p.day || due.slice(0,10)>=until || (s.deadline!==due&&due<kstMinute()))
+      reject(400,'신청 마감, 활동일과 회차 순서를 확인하세요. 변경할 기한은 학년도 안에서 현재 이후로 정하세요.');
+    previous=due;
+    if(s.deadline===due) continue;
+    db.prepare('UPDATE program_steps SET deadline=? WHERE activity=?').run(due,s.activity);
+    db.prepare(`INSERT INTO step_revisions(activity,schedule_version) VALUES (?,1)
+      ON CONFLICT(activity) DO UPDATE SET schedule_version=schedule_version+1`).run(s.activity);
+    db.prepare('DELETE FROM notification_reads WHERE activity=?').run(s.activity);
+  }
 }
 
 function annualRoster(db,user,room) {
@@ -260,9 +313,10 @@ function annual(db,user,id) {
     JOIN participants m ON m.program=p.id JOIN accounts t ON t.id=p.owner WHERE m.student=? AND m.state='accepted'
     ORDER BY p.day DESC`).all(id);
   const reports=db.prepare(`SELECT r.*,a.room,a.title,a.category,a.subject,a.day,t.name AS teacher,reviewer.name AS teacherName,
-    step.program,step.label AS stepLabel,step.position FROM records r
+    step.program,step.label AS stepLabel,step.position,step.fileMode,
+    EXISTS (SELECT 1 FROM report_edits e WHERE e.activity=r.activity AND e.student=r.student AND e.version=r.version-1 AND r.status='approved') AS amended FROM records r
     JOIN active_activities a ON a.id=r.activity JOIN accounts t ON t.id=a.owner LEFT JOIN accounts reviewer ON reviewer.id=r.reviewer
-    LEFT JOIN program_steps step ON step.activity=r.activity
+    LEFT JOIN submission_steps step ON step.activity=r.activity
     WHERE r.student=? AND r.status!='draft' ORDER BY a.day DESC,step.position DESC,a.title,a.id`).all(id);
   // An assignment belongs to a student and the entire activity, across rounds.
   const choices=new Map(db.prepare('SELECT entry,area FROM student_area_choices WHERE student=?').all(id).map(c=>[c.entry,c.area]));
@@ -395,6 +449,7 @@ function write(db,user,op,data) {
     return enroll(db,user,{...data,action:'apply'});
   }
   requireRole(user,'teacher');
+  if(op==='change-questions'||op==='schedule') return editProgram(db,user,op,data);
   if (op==='create') return create(db,user,data);
   if (op==='launch') return launch(db,user,data);
   if (op==='participants' && data.action!=='apply') return enroll(db,user,data);

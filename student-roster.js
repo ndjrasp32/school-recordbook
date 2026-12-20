@@ -88,7 +88,17 @@ async function importRoster(db, csv, role, recheck) {
   const rows = rosterRows(csv, role);
   const exists = db.prepare('SELECT 1 FROM accounts WHERE id=?');
   function checkConflicts() {
-    for (const row of rows) if (exists.get(row.id)) reject(409, row.line + '행 · 이미 등록된 학번 또는 아이디입니다. 명단은 적용되지 않았습니다.');
+    const seats=new Map();
+    for (const row of rows) {
+      if(exists.get(row.id)) reject(409,row.line+'행 · 이미 등록된 학번 또는 아이디입니다. 명단은 적용되지 않았습니다.');
+      for(const value of row.rooms) checkRoom(db,value,(code,msg)=>reject(code,row.line+'행 · '+msg));
+      if(role==='student') {
+        const room=row.rooms[0],seat=room+'/'+row.number;
+        if(seats.has(seat)) reject(409,seats.get(seat)+'행과 '+row.line+'행 · '+room+' '+row.number+'번이 중복됩니다.');
+        seats.set(seat,row.line);
+        require('./school-store').checkSeat(db,row.id,room,row.number,reject,row.line+'행 · ');
+      }
+    }
   }
   checkConflicts();
   const issued = new Set();
@@ -124,18 +134,19 @@ async function importRoster(db, csv, role, recheck) {
 function importStudents(db, csv, recheck) { return importRoster(db, csv, 'student', recheck); }
 function importTeachers(db, csv, recheck) { return importRoster(db, csv, 'teacher', recheck); }
 
-async function resetStudentPassword(db, value, recheck) {
+async function resetStudentPassword(db, value, recheck, role='student', actor='admin') {
   const id = field(value, 64);
-  const student = db.prepare("SELECT id,name,hash FROM accounts WHERE id=? AND role='student' AND id NOT IN (SELECT student FROM graduates)").get(id);
-  if (!student) reject(404, '학생 계정을 찾을 수 없습니다.');
+  const student = db.prepare("SELECT id,name,hash FROM accounts WHERE id=? AND role=? AND id NOT IN (SELECT student FROM graduates) AND id NOT IN (SELECT account FROM account_holds)").get(id,role);
+  if (!student || !['student','teacher'].includes(role)) reject(404,'활성 계정을 찾을 수 없습니다.');
   const password = temporaryPassword();
   const hash = await passwordHash(password);
   db.exec('BEGIN IMMEDIATE');
   try {
     recheck?.();
-    const changed = db.prepare("UPDATE accounts SET hash=?,must_change_password=1 WHERE id=? AND role='student' AND hash=? AND id NOT IN (SELECT student FROM graduates)").run(hash,id,student.hash);
+    const changed = db.prepare("UPDATE accounts SET hash=?,must_change_password=1 WHERE id=? AND role=? AND hash=? AND id NOT IN (SELECT student FROM graduates) AND id NOT IN (SELECT account FROM account_holds)").run(hash,id,role,student.hash);
     if (!changed.changes) reject(409,'이 계정의 비밀번호가 이미 변경되었습니다. 다시 확인해 주세요.');
     db.prepare('DELETE FROM sessions WHERE account=?').run(id);
+    require('./access-control').audit(db,actor,'비밀번호 초기화',id);
     db.exec('COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }
   return {id,name:student.name,password};

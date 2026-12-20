@@ -20,8 +20,8 @@ function staffAccess(db,teacher,student) {
 }
 
 function reportAccess(db,user,activity,student) {
-  const task = db.prepare(`SELECT a.*, step.program,step.deadline,step.label FROM active_activities a
-    LEFT JOIN program_steps step ON step.activity=a.id WHERE a.id=?`).get(activity);
+  const task = db.prepare(`SELECT a.*, step.program,step.deadline,step.label,step.fileMode FROM active_activities a
+    LEFT JOIN submission_steps step ON step.activity=a.id WHERE a.id=?`).get(activity);
   if (!task) reject(404,'활동을 찾을 수 없습니다.');
   const member = id => !!db.prepare('SELECT 1 FROM memberships WHERE room=? AND account=?').get(task.room,id);
   const participating = task.program
@@ -30,7 +30,8 @@ function reportAccess(db,user,activity,student) {
   if (user.role==='student' && user.id===student && participating) return {task, student:true};
   if (user.role==='teacher') {
     const {home,lead} = staffAccess(db,user.id,student);
-    const manage = participating && (task.program ? task.owner===user.id : member(user.id));
+    const manage = participating && (task.program ? task.owner===user.id : member(user.id) && (task.owner===user.id ||
+      !!db.prepare('SELECT 1 FROM class_reviewers WHERE activity=? AND teacher=?').get(activity,user.id)));
     if (manage || home || lead) return {task, manage, home, lead};
   }
   reject(404,'이 활동의 담당 학생을 찾을 수 없습니다.');

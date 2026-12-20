@@ -77,7 +77,10 @@ const plannerUI=(()=>{
     const filtered=day?byDate.get(day)||[]:rows;
     const classwork=!teacher()&&workspace.activities.some(a=>!a.program);
     const options=[['open','제출 기한'],['urgent','임박'+(teacher()?'':' · 보완')],['past','경과'],...teacher()?[]:[['done','완료']]];
-    return `<div class="plan-layout"><section class="panel plan-month" aria-label="월별 제출 일정">
+    const first=rows.find(r=>!r.done&&(r.revise||r.deadline>=workspace.planner.now));
+    return `${teacher()?'':`<div class="next-work"><div><small>${workspace.pending?'명단 확정 대기 '+workspace.pending+'건':'나의 제출 일정'}</small><b>${first?h(first.title+' · '+first.label)+' · '+h(first.deadline.replace('T',' ')):'다가오는 제출 기한이 없습니다'}</b></div>
+      ${first?`<button class="btn btn-primary" data-plan="open" data-id="${h(first.activity)}">바로 작성</button>`:''}
+      <button class="btn btn-outline" data-panel="discover">활동 신청 · 결과</button></div>`}<div class="plan-layout"><section class="panel plan-month" aria-label="월별 제출 일정">
       <div class="plan-head"><h2>${y}년 ${m}월</h2><div class="plan-move">
         <button type="button" data-plan="prev" aria-label="이전 달">‹</button><button type="button" data-plan="today">오늘</button>
         <button type="button" data-plan="next" aria-label="다음 달">›</button></div></div>
@@ -104,15 +107,16 @@ const plannerUI=(()=>{
   }
   function profile() {
     const {user,profile,subjects,rooms}=workspace;
-    const info=teacher()?[schoolUI.roleName(),rooms.join(', ')]:[rooms[0],profile.number?profile.number+'번':''];
+    const admin=user.role==='admin';
+    const info=admin?['관리자']:teacher()?[schoolUI.roleName(),rooms.join(', ')]:[rooms[0],profile.number?profile.number+'번':''];
     return `<div class="plan-account"><div><section class="panel journal-panel"><h2>내 정보</h2>
-      <dl>${[['로그인 아이디',user.id],['이름',user.name],[teacher()?'역할 · 담당 반':'학급 · 번호',info.filter(Boolean).join(' · ')]].map(([k,v])=>`<div><dt>${k}</dt><dd>${h(v||'미배정')}</dd></div>`).join('')}</dl>
-      <p>이름과 학급, 권한을 바꾸려면 관리자에게 문의하세요.</p></section>
+      <dl>${[['로그인 아이디',user.id],['이름',user.name],[admin?'권한':teacher()?'역할 · 담당 반':'학급 · 번호',info.filter(Boolean).join(' · ')]].map(([k,v])=>`<div><dt>${k}</dt><dd>${h(v||'미배정')}</dd></div>`).join('')}</dl>
+      ${admin?'':'<p>이름과 학급, 권한을 바꾸려면 관리자에게 문의하세요.</p>'}</section>
       <form class="panel journal-panel" data-plan-form="password"><h2>비밀번호 변경</h2>
         <p>변경하면 모든 기기에서 로그아웃됩니다.</p>
         ${[['current','현재 비밀번호'],['password','새 비밀번호 (8자 이상)'],['confirm','새 비밀번호 확인']].map(([name,label])=>`<label>${label}<input type="password" name="${name}" required minlength="8" maxlength="256" autocomplete="${name==='current'?'current-password':'new-password'}"></label>`).join('')}
         <button class="btn btn-primary">비밀번호 변경</button><p class="form-message" role="status"></p></form></div>
-      ${teacher()?`<div><form class="panel journal-panel" data-plan-form="subjects"><h2>담당 교과목</h2>
+      ${admin?'':teacher()?`<div><form class="panel journal-panel" data-plan-form="subjects"><h2>담당 교과목</h2>
         <p>교과목을 선택하거나 직접 입력하세요. 기존 활동의 과목은 바뀌지 않습니다.</p>
         <div class="plan-field"><select aria-label="학교 교과목 선택" name="pick"><option value="">직접 입력</option>${profile.choices.map(name=>`<option>${h(name)}</option>`).join('')}</select>
         <button type="button" class="btn btn-outline" data-plan="add-subject">과목 추가</button></div>

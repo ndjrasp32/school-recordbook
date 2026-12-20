@@ -43,7 +43,7 @@ function snapshot(db,user,now=kstMinute()) {
     LEFT JOIN records r ON r.activity=s.activity AND r.status IN ('submitted','approved')
     WHERE p.owner=? GROUP BY s.activity`).all(user.id)
   :db.prepare(`SELECT s.activity,p.id program,p.title,s.label,s.deadline,r.status,r.version,
-      r.reviewer IS NOT NULL AS reviewed
+      r.reviewer IS NOT NULL AS reviewed, EXISTS(SELECT 1 FROM step_revisions v WHERE v.activity=s.activity AND v.schedule_version>0) AS rescheduled
     FROM participants m JOIN active_programs p ON p.id=m.program JOIN program_steps s ON s.program=p.id
     LEFT JOIN records r ON r.activity=s.activity AND r.student=m.student
     WHERE m.student=? AND m.state='accepted'`).all(user.id);
@@ -57,6 +57,7 @@ function snapshot(db,user,now=kstMinute()) {
     r.revise=!teacher && (r.status==='returned'||(r.status==='draft'&&!!r.reviewed));
     r.notice=teacher ? (r.recruiting?'명단 확정 전':r.waiting ? '검토 대기 '+r.waiting+'건' : r.phase==='new'?'제출 일정 등록':reminders[r.phase])
       : r.revise?'보완 요청':r.status==='approved'?'기록 확정':r.done?'':reminders[r.phase];
+    if(!teacher&&!r.revise&&!r.done&&r.rescheduled) r.notice='기한 변경 · '+r.notice;
     // A read receipt covers only this state. A new deadline phase, return or
     // submission must surface even if an older tab marks its list as read.
     const state=teacher?[r.phase,r.recruiting,r.total,r.received,r.waiting,r.version]:

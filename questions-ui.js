@@ -20,7 +20,7 @@ const reportQuestions=(()=>{
   }
   function builder() {
     return `<div class="q-heading"><h2>결과 보고서 구성</h2><button class="btn btn-outline" type="button" data-do="q-preview">학생 화면 미리보기</button></div>
-      <div class="q-default"><strong>기본 보고 항목</strong><span>내가 한 일 · 배운 점 · 다음 계획(선택) · 과제물 첨부</span></div>
+      <div class="q-default"><strong>기본 보고 항목</strong><span>내가 한 일 · 배운 점 · 다음 계획(선택) · 최종 첨부 설정은 보고 일정에서 변경</span></div>
       <div data-editors></div>
       <button type="button" class="btn btn-outline q-add" data-do="q-add">＋ 질문 추가</button>
       <p class="q-hint">질문은 최대 12개까지 추가할 수 있습니다. 질문을 추가하지 않으면 기본 보고 항목만 사용합니다.</p>`;
@@ -71,6 +71,7 @@ const reportQuestions=(()=>{
   function act(b) {
     const f=b.form,el=b.closest('.q-editor'),op=b.dataset.do.slice(2);
     if (op==='preview') return preview(f);
+    f.dataset.homeEdit='true';
     if (op==='add'||op==='copy') {
       if (items(f).length>=12) throw Error('추가 질문은 최대 12개입니다.');
       const target=f.querySelector('[data-editors]');
@@ -111,8 +112,9 @@ const reportQuestions=(()=>{
       <label>보고 회차<select>${options(scopes(+f.elements.rounds.value).slice(1),'final')}</select></label>
       <div class="q-sample"></div><p>미리보기에서 입력한 답변은 저장되지 않습니다.</p>`;
     const round=el.querySelector('select');
+    const fileHelp={optional:'최종 보고서 파일 · 선택',none:'첨부파일 없이 글로만 제출',required:'최종 보고서 파일 · 1개 이상 필수'};
     const draw=()=>el.querySelector('.q-sample').innerHTML=textarea('doing','내가 한 일')+textarea('learning','배운 점과 새롭게 알게 된 점')+textarea('next','다음에 더 해보고 싶은 것 (선택)')+
-      fields(qs.filter(q=>q.scope==='all'||q.scope===round.value))+'<p>과제물 첨부 (선택)</p>';
+      fields(qs.filter(q=>q.scope==='all'||q.scope===round.value))+`<p>${round.value==='final'?fileHelp[f.elements.fileMode.value]:'중간 보고에는 파일을 첨부하지 않습니다.'}</p>`;
     draw();round.onchange=draw;
     el.querySelector('button').onclick=()=>el.close();
     el.addEventListener('click',e=>{if(e.target.dataset.do==='q-clear')clear(e.target);});
@@ -143,6 +145,10 @@ const reportQuestions=(()=>{
       return `<dt>${h(q.label)}</dt><dd>${h((Array.isArray(v)?v.join(' · '):v)||'응답 없음')}</dd>`;
     }).join('')}</dl>`;
   }
-  return {builder,read,change,act,fields,collect,review,clear};
+  function editRound(rows) {
+    return `<input type="hidden" name="rounds" value="0"><div data-editors>${rows.map(q=>editor(0,{...q,scope:'all'})).join('')}</div>
+      <button type="button" class="btn btn-outline q-add" data-do="q-add">＋ 질문 추가</button>`;
+  }
+  return {builder,editRound,read,change,act,fields,collect,review,clear};
 })();
 
