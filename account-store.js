@@ -21,8 +21,7 @@ function field(value, max, required = true) {
   return value.trim();
 }
 
-function openDatabase() {
-  const dir = dataDirectory();
+function openDatabase(dir=dataDirectory()) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, 'journal.sqlite');
   const db = appDatabase(file);
@@ -32,7 +31,7 @@ function openDatabase() {
   db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
   try {
     const { user_version: version } = db.prepare('PRAGMA user_version').get();
-    if (version > 11) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
+    if (version > 12) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
     if (version === 0) {
       db.exec(`CREATE TABLE accounts_next (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
@@ -161,6 +160,7 @@ function openDatabase() {
         FROM program_steps s LEFT JOIN final_file_rules f ON f.activity=s.activity;
       PRAGMA user_version=10;`);
     if (version < 11) require('./access-control').migrate(db);
+    if (version < 12) require('./year-cycle').migrate(db);
     db.exec('COMMIT; PRAGMA foreign_keys=ON');
     return db;
   } catch (error) {
@@ -350,6 +350,7 @@ async function choosePassword(db, user, tokenDigest, password, currentPassword =
     const result = db.prepare(`UPDATE accounts SET hash=?,must_change_password=0 WHERE id=? AND hash=? AND must_change_password=?
       AND EXISTS(SELECT 1 FROM sessions WHERE digest=? AND account=? AND expires>?)`).run(hash, user.id, old.hash, first, tokenDigest, user.id, Date.now());
     if (!result.changes) reject(401, '다시 로그인해 주세요.');
+    db.prepare('DELETE FROM year_tickets WHERE account=?').run(user.id);
     db.prepare('DELETE FROM sessions WHERE account=?').run(user.id);
     db.exec('COMMIT');
   } catch (error) {

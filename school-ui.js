@@ -10,7 +10,7 @@ const schoolUI=(()=>{
     audit:'권한 변경 및 자료 다운로드를 최근 순으로 확인하세요. 원문, 연락처와 비밀번호는 기록하지 않습니다.',
     usage:'학생 참여와 교사 활용, 학생부 작성 현황을 학년도 단위로 확인합니다.',
     roles:'교사는 누구나 활동을 개설할 수 있습니다. 담당 학급과 학년을 추가로 지정하세요.',
-    placement:'로그인 아이디는 그대로 두고, 학년도에 따라 학생의 학급과 번호를 관리합니다.',
+    placement:'학년도 시작과 종료, 명단 확인, 입학과 진급 업무를 관리합니다.',
     structure:'학교의 학년도와 학년별 학급 수를 설정하세요.',
     ai:'학교 공용 키와 개인 키를 구분해 관리합니다. 초안을 만들기 전에 보낼 내용을 확인할 수 있습니다.',
     programs:'직접 개설한 활동의 참여 명단과 중간·최종 보고서를 관리하세요.',
@@ -55,7 +55,7 @@ const schoolUI=(()=>{
   }
   const roleName=()=>['활동교사',workspace.roles.home.length?'담임':'',workspace.roles.lead.length?'학년부장':''].filter(Boolean).join(' · ');
   function tabs() {
-    if (workspace.user.role==='admin') return [['dashboard','대시보드','dashboard'],['accounts','계정 관리','users'],['placement','입학·진급','book'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
+    if (workspace.user.role==='admin') return [['dashboard','대시보드','dashboard'],['accounts','계정 관리','users'],['placement','학년도 관리 · 입학·진급','book'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
       ['import','학생 일괄 등록','note'],['import-teachers','교사 일괄 등록','users'],['issue','개별 계정 발급','plus'],['ai','학교 AI 설정','spark'],['audit','감사 기록','shield'],['profile','내 계정','person']];
     const calendar=['calendar','제출 캘린더','calendar'],notices=['notices','알림','bell'],profile=['profile','내 계정','person'];
     if (workspace.user.role==='student') return [calendar,['activities','활동 기록 쓰기','note'],['discover','활동 신청','plus'],['records','내 기록 모아보기','book'],notices,profile];
@@ -161,8 +161,8 @@ const schoolUI=(()=>{
     const list=(values,unit)=>values.slice(0,4).join(', ')+(values.length>4?` 외 ${values.length-4}${unit}`:'');
     const setup=!t.students||!t.teachers;
     const shortcuts=setup
-      ? [['structure','학년·학급 설정'],['import-teachers','교사 등록'],['roles','교사 권한 배정'],['placement','신입생 등록']]
-      : [['placement','입학·진급','book'],['import','학생 일괄 등록','note'],['import-teachers','교사 일괄 등록','users'],['audit','감사 기록','shield']];
+      ? [['structure','학년·학급 설정'],['import-teachers','교사 등록'],['roles','교사 권한 배정'],['placement','학년도 명단 등록']]
+      : [['placement','학년도 관리 · 입학·진급','book'],['import','학생 일괄 등록','note'],['import-teachers','교사 일괄 등록','users'],['audit','감사 기록','shield']];
     return `<div class="admin-dashboard">
       <dl class="dash-summary" aria-label="학교 전체 현황">
         ${metric('등록 학생',t.students,'명',counts.length+'개 학년 · '+rooms.length+'개 학급')}

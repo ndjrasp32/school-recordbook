@@ -46,7 +46,7 @@ function account(db,id) {
 }
 // Operational links can be discarded only on a confirmed, otherwise unused account.
 // All historical links (including archived years) prevent deletion.
-const transient=['sessions','student_profiles','memberships','teacher_subjects','staff_roles','planner_preferences','notification_reads','account_holds'];
+const transient=['year_tickets','sessions','student_profiles','memberships','teacher_subjects','staff_roles','planner_preferences','notification_reads','account_holds'];
 function links(db,id) {
   const refs=db.prepare(`SELECT t.name AS tbl,f."from" AS col FROM sqlite_schema t, pragma_foreign_key_list(t.name) f
     WHERE t.type='table' AND f."table"='accounts'`).all();

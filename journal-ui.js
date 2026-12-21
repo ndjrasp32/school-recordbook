@@ -1,6 +1,6 @@
 'use strict';
 
-const uiVersion='1.7.2';
+const uiVersion='1.8.0';
 let workspace;
 let selected = '';
 let studentFilter = '';
@@ -49,7 +49,7 @@ function notify(message) {
 
 const brand = '<div class="login-brand"><span class="brand-mark">' + (recordbookSite.logo?'<img class="school-logo" alt="" src="data:image/png;base64,'+recordbookSite.logo+'">':icons.bookOpen) + '</span><span><b>'+h(recordbookSite.title)+'</b><small>STUDENT JOURNAL</small></span></div>';
 
-const sessionChanges=typeof BroadcastChannel==='function'?new BroadcastChannel('recordbook-session'):null;
+const sessionChanges=typeof BroadcastChannel==='function'?new BroadcastChannel('recordbook-session'+(location.pathname.endsWith('/trial/')?'-trial':'')):null;
 if(sessionChanges) sessionChanges.onmessage=()=>{if(workspace) login();};
 window.addEventListener('pageshow',event=>{if(event.persisted) location.reload();});
 window.addEventListener('beforeunload',event=>{
@@ -122,11 +122,24 @@ function login() {
       <div class="login-intro"><h1>로그인</h1><p>학교에서 발급받은 계정으로 로그인하세요.</p></div>
       <form id="login"><div class="field"><label for="account">로그인 아이디</label><input id="account" name="username" autocomplete="username" maxlength="64" required></div>
       <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required></div>
+      <details class="login-code"><summary>개인별 최초 인증코드를 받은 경우</summary>
+      <div class="field"><label for="login-code">최초 인증코드</label><input id="login-code" name="code" type="password" maxlength="12" autocomplete="one-time-code" placeholder="12자리 · 첫 로그인에만 사용"></div></details>
       <button class="btn btn-primary">로그인</button></form>
       <details class="login-help"><summary>비밀번호를 잊으셨나요?</summary><p>학생과 교사는 학교 관리자에게 이름과 아이디를 알려 주세요. 본인 확인 후 해당 계정의 임시 비밀번호를 받을 수 있습니다.</p></details>
     </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v${uiVersion}</span></footer></div></main>`;
   const year=root.querySelector('[data-school-year]');
-  api('year').then(data=>{if(year.isConnected)year.textContent=data.year+'학년도';}).catch(()=>{});
+  api('year').then(data=>{
+    if(!year.isConnected)return;
+    year.textContent=data.year+'학년도'+(data.trial?' 시험':'');
+    if(data.trial){
+      root.querySelector('.login-intro h1').textContent=data.year+'학년도 시험 공간';
+      root.querySelector('.login-intro p').textContent=data.restricted?'운영 화면에서 관리자로 로그인한 다음 시험 공간을 열어 주세요.':'공통 임시 비밀번호와 개인별 최초 인증코드는 첫 로그인에만 사용합니다.';
+      if(data.restricted){
+        root.querySelector('#login').remove();
+        root.querySelector('.login-help').outerHTML='<a class="btn btn-primary" href="../">운영 화면으로</a>';
+      }else root.querySelector('.login-code').open=true;
+    }
+  }).catch(()=>{});
 }
 
 function tag(status = 'missing') {
@@ -629,6 +642,8 @@ function render() {
     <nav class="nav-list">${tabs.map(([id,label,icon]) => `<button data-panel="${id}" class="nav-link ${panel === id ? 'active' : ''}"><span class="nav-icon">${icons[icon]}</span>${label}</button>`).join('')}</nav>
     </aside><button type="button" class="nav-dismiss" aria-label="메뉴 닫기"></button><main class="main-area"><header class="topbar"><div class="topbar-left"><button class="mobile-menu" id="menu" aria-label="메뉴 열기">${icons.menu}</button><span class="crumb">${h(recordbookSite.title)} / ${title}</span></div>
     ${admin?'':plannerUI.bell()}<span class="year-pill">${workspace.school.year}학년도</span><button type="button" id="return-home" class="return-home" aria-label="시작 화면으로 돌아가기" title="시작 화면으로 돌아가기">${icons.home}<span>시작 화면</span></button></header><div class="main-content">
+    ${workspace.trial?'<div class="year-banner">시험 공간 · 운영 자료와 분리됨 <a href="../">운영 화면으로</a></div>':''}
+    ${admin&&workspace.yearPending&&panel!=='placement'?'<div class="year-banner">새 학년도 명단을 등록할 차례입니다. <button class="ed-link" data-panel="placement">학년도 시작</button></div>':''}
     <div class="page-heading"><div><h1 tabindex="-1">${heading.title||title}</h1><p>${heading.subtitle||schoolUI.description[panel] || ({accounts:'등록된 학생과 교사를 찾고, 반 배정과 계정 사용 여부와 비밀번호를 관리합니다.',import:'학생 명단으로 학급과 계정을 한 번에 등록합니다.','import-teachers':'교사 계정과 담당 반·교과목을 한 번에 등록합니다.',issue:'교사와 학생에게 학교 계정을 개별로 발급합니다.',activities:teacher?'담당 반의 제출 기록을 읽고 피드백을 남기세요.':'참여한 활동을 골라 내가 한 일과 배운 점을 적으세요.',records:teacher?'확정 기록을 CSV로 받거나 학생을 선택해 과제물이 연결된 세특 근거 자료를 받으세요.':'내가 작성한 기록과 선생님의 피드백을 확인하세요.',new:'학생들이 기록할 활동과 참여 학급을 지정하세요.'})[panel]}</p></div>${pageActions}</div>
     ${schoolUI.view(panel) || (panel === 'accounts' ? accountsPage() : ['import','import-teachers'].includes(panel) ? importPage(panel === 'import-teachers') : panel === 'issue' ? issueAccountPage() : panel === 'activities' ? activityPage(teacher) : panel === 'new' ? newActivity() : recordsPage(teacher))}
     </div></main></div>`;
@@ -667,6 +682,8 @@ async function refresh(goHome=false) {
     const summary=await api('admin/placement',{op:'status'});
     if (epoch!==sessionEpoch || panel!=='placement') return;
     result.placement=summary;
+    result.yearInfo=await api('admin/year',{op:'status'});
+    if(epoch!==sessionEpoch||panel!=='placement')return;
   }
   if (version!==refreshVersion) return;
   if(workspace?.accessStamp&&workspace.accessStamp!==result.accessStamp) {
@@ -703,6 +720,7 @@ root.addEventListener('submit', async event => {
   event.preventDefault();
   if (issuing) return;
   const form = event.target;
+  if (form.dataset.yearAction) return yearUI.submit(form);
   if (form.dataset.placement) return placementUI.submit(form);
   if (form.dataset.planForm) return plannerUI.submit(form);
   if (form.dataset.school) return schoolUI.submit(form,event.submitter);
@@ -726,7 +744,7 @@ root.addEventListener('submit', async event => {
   controls.forEach(el => el.disabled = true);
   try {
     if (form.id === 'login') {
-      await api('login',{ id: data.username, password: data.password });
+      await api('login',{ id: data.username, password: data.password,code:data.code });
       sessionChanges?.postMessage('login');
     } else if (form.id === 'first-password') {
       if (data.password !== data.confirmation) throw new Error('두 비밀번호가 일치하지 않습니다.');
@@ -844,7 +862,7 @@ root.addEventListener('change',event => {
 // Forms outside the editor and submission screen also hold unsaved work.
 function markHomeEdit(event) {
   const f=event.target.form;
-  if (f?.matches('[data-placement],[data-plan-form],#activity,#class-reviewers,#issue-account,#assign-rooms,#import-students,#import-teachers,form.review,[data-school="schedule"],[data-school="change-questions"],[data-school="create"],[data-school="structure"],[data-school="roles"],[data-school="key"]') &&
+  if (f?.matches('[data-year-action],[data-placement],[data-plan-form],#activity,#class-reviewers,#issue-account,#assign-rooms,#import-students,#import-teachers,form.review,[data-school="schedule"],[data-school="change-questions"],[data-school="create"],[data-school="structure"],[data-school="roles"],[data-school="key"]') &&
       !['teacher','query','searchRoom'].includes(event.target.name)) f.dataset.homeEdit='true';
 }
 root.addEventListener('input',markHomeEdit);
@@ -861,6 +879,7 @@ root.addEventListener('click',async event => {
       if(schoolUI.canLeave()) await schoolUI.adjacent(button.dataset.adjacent);
       return;
     }
+    if (button.dataset.yearAction) return await yearUI.action(button);
     if (button.dataset.placement) return await placementUI.action(button.dataset.placement);
     if (button.dataset.plan) return await plannerUI.action(button);
     if (button.id==='return-home') {

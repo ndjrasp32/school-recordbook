@@ -142,6 +142,7 @@ function closeYear(db,user,current) {
   const {year,counts}=current;
   if (!current.canClose) reject(409,'미배정 학생과 변경된 학생 정보를 모두 확인하세요.');
   db.prepare('INSERT INTO annual_closures VALUES (?,?,?,?)').run(year,JSON.stringify(counts),user.id,new Date().toISOString());
+  require('./year-cycle').snapshot(db,year);
   db.prepare(`INSERT INTO class_history SELECT ?,m.account,m.room,p.number FROM memberships m
     LEFT JOIN student_profiles p ON p.account=m.account`).run(year);
   db.prepare('INSERT INTO duty_history SELECT ?,teacher,kind,scope FROM staff_roles').run(year);
@@ -180,6 +181,7 @@ async function processPlacement(db,user,data,checkSession) {
   if (user.role!=='admin') reject(403,'관리자만 사용할 수 있습니다.');
   const {op,csv,token}=data;
   if (op==='status') return state(db);
+  if (require('./year-cycle').waiting(db)) reject(409,'학년도 시작에서 전체 명단을 먼저 확정하세요.');
   if (op==='preview-admit'||op==='admit') {
     const batch=intake(db,csv);
     if (op==='preview-admit') return {rows:batch.rows,token:batch.token};
@@ -216,4 +218,4 @@ async function processPlacement(db,user,data,checkSession) {
     throw error;
   }
 }
-module.exports={processPlacement};
+module.exports={processPlacement,closeYear};

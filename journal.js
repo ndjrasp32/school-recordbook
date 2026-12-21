@@ -24,8 +24,15 @@ function csvValue(value) {
   return '"' + text.replaceAll('"', '""') + '"';
 }
 
-function createJournal() {
-  const db = openDatabase();
+function createJournal(options={}) {
+  const db = openDatabase(options.directory);
+  // A restart always ends a pilot. Never reuse a trial login in a later run.
+  let trialLocked=!!options.directory,trialGeneration=0;
+  if(trialLocked)db.exec('DELETE FROM sessions');
+  const journal={handle,pilot:false,adminSession(key){
+    return db.prepare("SELECT s.expires FROM sessions s JOIN accounts a ON a.id=s.account WHERE digest=? AND expires>? AND a.role='admin' AND a.id='admin' AND a.must_change_password=0").get(key,Date.now());
+  },logoutAdmin(key){db.prepare("DELETE FROM sessions WHERE digest=? AND account='admin'").run(key);}};
+  const cycle=require('./year-cycle'),years=cycle.manager(db);
   const transfers = createUploadQueue();
   const jobs = ai.createJobs(db);
   assignments.expire(db);
@@ -41,7 +48,8 @@ function createJournal() {
   function workspace(user, studentFilter = null, view = null) {
     const school=structure(db);
 
-    const base={user,school,accessStamp:access.stamp(db,user)};
+    const base={user,school,accessStamp:access.stamp(db,user),trial:!!options.directory};
+    if(user.role==='admin')base.yearPending=cycle.waiting(db);
     if (view==='usage' && user.role==='admin') return base;
     if (view==='dashboard' && user.role==='admin') return {...base,dashboard:require('./usage').dashboard(db,user,school)};
     const common={...base,ai:ai.settings(db,user)};
@@ -155,7 +163,7 @@ function createJournal() {
   async function handle(req, res, url, readBody, json, readBytes) {
     try {
       let route = url.pathname;
-      if (req.method === 'GET' && route === '/api/year') return json(res,200,db.prepare('SELECT year FROM school_settings').get());
+      if (req.method === 'GET' && route === '/api/year') return json(res,200,{...db.prepare('SELECT year FROM school_settings').get(),...(options.directory?{trial:true,restricted:trialLocked}:{})});
       if (req.method === 'GET' && (route === '/api/student-template.csv' || route === '/api/teacher-template.csv')) {
         const teacher = route === '/api/teacher-template.csv';
         const filename = teacher ? 'school-teachers.csv' : 'school-students.csv';
@@ -166,9 +174,11 @@ function createJournal() {
       const cookie = (value, seconds) => `recordbook_session=${value}; Path=/recordbook/; HttpOnly; SameSite=Strict; Max-Age=${seconds}${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`;
       if (req.method === 'POST' && route === '/api/login') {
         const data = await readBody(req, 3000);
+        const generation=trialGeneration;
+        if(trialLocked)reject(403,'현재 시험 공간은 운영 관리자만 확인할 수 있습니다.');
         const id = field(data.id, 64);
         if (typeof data.password !== 'string' || data.password.length > 256) reject(400, '로그인 정보를 확인해 주세요.');
-        const row = db.prepare('SELECT id,hash FROM accounts WHERE id=? AND id NOT IN (SELECT student FROM graduates) AND id NOT IN (SELECT account FROM account_holds)').get(id);
+        const row = db.prepare('SELECT id,hash,role FROM accounts WHERE id=? AND id NOT IN (SELECT student FROM graduates) AND id NOT IN (SELECT account FROM account_holds)').get(id);
         const now = Date.now();
         for (const [key, entry] of failures) if (entry.until <= now) failures.delete(key);
         const keys = ['ip:' + req.socket.remoteAddress, 'account:' + id];
@@ -180,7 +190,7 @@ function createJournal() {
           failures.set(key, entry);
         }
         const stored = row?.hash || dummySalt + ':' + '00'.repeat(64);
-        if (!await matchesPassword(data.password, stored) || !row) reject(401, '아이디와 비밀번호를 확인해 주세요.');
+        if (!await matchesPassword(data.password, stored) || !row || generation!==trialGeneration || (options.parent&&row.role==='admin') || !cycle.loginAllowed(db,id,data.code) || ((trialLocked||cycle.waiting(db)) && row.role!=='admin')) reject(401, '아이디와 비밀번호를 확인해 주세요.');
         failures.delete(keys[1]);
         if (failures.has(keys[0])) failures.get(keys[0]).count--;
         db.prepare('DELETE FROM sessions WHERE expires<=? OR digest=?').run(now, digest(token));
@@ -192,14 +202,20 @@ function createJournal() {
         return json(res, 200, { ok: true });
       }
       if (req.method === 'POST' && route === '/api/logout') {
+        options.parent?.logoutAdmin(digest(token));
         db.prepare('DELETE FROM sessions WHERE digest=?').run(digest(token));
         res.setHeader('Set-Cookie', cookie('', 0));
         return json(res, 200, { ok: true });
       }
-      const sessionUser = () => db.prepare(`SELECT a.id,a.name,a.role,a.must_change_password FROM sessions s JOIN accounts a ON a.id=s.account
+      const adminBridge=()=>options.parent?.adminSession(digest(token));
+      const sessionUser = () => adminBridge()?db.prepare("SELECT id,name,role,must_change_password FROM accounts WHERE id='admin' AND role='admin'").get():
+        trialLocked?null:db.prepare(`SELECT a.id,a.name,a.role,a.must_change_password FROM sessions s JOIN accounts a ON a.id=s.account
         WHERE s.digest=? AND s.expires>? AND a.id NOT IN (SELECT account FROM account_holds)`).get(digest(token),Date.now());
       const user = sessionUser();
       if (!user) reject(401, '로그인이 필요합니다.');
+      if(options.directory&&['/api/school/key','/api/school/generate','/api/school/generate-batch','/api/school/preview','/api/school/preview-batch'].includes(route))
+        reject(403,'시험 공간에서는 외부 AI 전송을 사용하지 않습니다.');
+      if(options.directory&&user.role==='admin'&&route==='/api/change-password')reject(403,'운영 화면에서 비밀번호를 변경하세요.');
       let log;
       const track=(action,target='',amount=1)=>{log={action,target,amount};};
       const record=()=>{
@@ -235,6 +251,8 @@ function createJournal() {
         res.setHeader('Set-Cookie',cookie('',0));
         return json(res,200,{ok:true});
       }
+      if(cycle.waiting(db)&&req.method==='POST'&&!['/api/admin/year','/api/admin/placement','/api/admin/audit'].includes(route))
+        reject(409,'새 학년도 시작을 먼저 완료하세요.');
       if(req.method==='GET'&&route==='/api/access-state') return json(res,200,{stamp:access.stamp(db,user)});
       if (req.method==='GET' && route==='/api/school/planner')
         return json(res,200,{account:user.id,...planner.snapshot(db,user)});
@@ -362,13 +380,15 @@ function createJournal() {
           });
           return res.end(bytes);
         }
-        if (req.method !== 'POST' || !['/api/admin/placement','/api/admin/accounts','/api/admin/rooms','/api/admin/import-students','/api/admin/import-teachers','/api/admin/reset-student','/api/admin/reset-teacher','/api/admin/detail','/api/admin/summary','/api/admin/lifecycle','/api/admin/audit'].includes(route)) reject(404, '경로를 찾을 수 없습니다.');
+        if (req.method !== 'POST' || !['/api/admin/year','/api/admin/placement','/api/admin/accounts','/api/admin/rooms','/api/admin/import-students','/api/admin/import-teachers','/api/admin/reset-student','/api/admin/reset-teacher','/api/admin/detail','/api/admin/summary','/api/admin/lifecycle','/api/admin/audit'].includes(route)) reject(404, '경로를 찾을 수 없습니다.');
         const data = await readBody(req, 96 * 1024);
         const checkAdmin=()=>{
           const active=sessionUser();
           if (active?.id!==user.id || active.role!=='admin' || active.must_change_password) reject(401,'다시 로그인해 주세요.');
         };
         checkAdmin();
+        if(cycle.waiting(db)&&!['/api/admin/year','/api/admin/placement','/api/admin/audit'].includes(route))
+          reject(409,'새 학년도 시작을 먼저 완료하세요.');
         if(['/api/admin/reset-student','/api/admin/reset-teacher','/api/admin/lifecycle','/api/admin/rooms'].includes(route)) {
           res.once('finish',()=>{
             if(res.statusCode>=400) {
@@ -376,9 +396,38 @@ function createJournal() {
             }
           });
         }
+        if (route==='/api/admin/year') {
+          if(data.op==='pilot-access'){
+            if(!options.directory||!adminBridge())reject(403,'시험 공간의 운영 관리자만 설정할 수 있습니다.');
+            const d=cycle.dashboard(db),open=data.open;
+            if(typeof open!=='boolean'||open!==trialLocked||data.token!==d.token||
+                data.confirm!==d.year+(open?' 시험 로그인 열기':' 시험 로그인 중지')||
+                (open&&(!d.opened||!d.students||d.pending)))
+              reject(409,'시험 학년도와 현재 로그인 상태를 다시 확인하세요.');
+            db.transaction(()=>{
+              db.exec('DELETE FROM sessions');
+              access.audit(db,user.id,open?'시험 로그인 열기':'시험 로그인 중지',String(d.year));
+            }).immediate();
+            trialGeneration++;trialLocked=!open;
+            return json(res,200,{trialLocked});
+          }
+          const result=await years(user,data,checkAdmin,digest(token));
+          if(data.op==='status'){
+            result.trialAvailable=journal.pilot;
+            if(options.directory)result.trialLocked=trialLocked;
+          }
+          if(data.op==='end'){
+            if(options.directory){trialGeneration++;trialLocked=true;}
+            options.parent?.logoutAdmin(digest(token));
+            jobs.clear();require('./report-text').clear(db);
+            res.setHeader('Set-Cookie',cookie('',0));
+          }
+          return json(res,200,result);
+        }
         if (route === '/api/admin/placement') {
           const result=await require('./placements').processPlacement(db,user,data,checkAdmin);
           if (data.op==='close') {
+            if(options.directory){trialGeneration++;trialLocked=true;}
             jobs.clear();
             require('./report-text').clear(db);
             res.setHeader('Set-Cookie',cookie('',0));
@@ -427,7 +476,7 @@ function createJournal() {
         return json(res, 200, { ok: true });
       }
       if (req.method === 'GET' && route === '/api/workspace') {
-        const session=db.prepare('SELECT expires FROM sessions WHERE digest=?').get(digest(token));
+        const session=adminBridge()||db.prepare('SELECT expires FROM sessions WHERE digest=?').get(digest(token));
         return json(res,200,{...workspace(user,null,url.searchParams.get('view')),uiVersion,expiresInMs:Math.max(0,session.expires-Date.now())});
       }
       if (req.method === 'GET' && route.startsWith('/api/files/')) {
@@ -522,7 +571,7 @@ function createJournal() {
       return json(res, err.status || 400, { error: err.status ? err.message : '요청을 처리하지 못했습니다.' });
     }
   }
-  return { handle };
+  return journal;
 }
 
 module.exports = { openDatabase, addAccount, createJournal };

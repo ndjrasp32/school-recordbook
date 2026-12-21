@@ -9,7 +9,7 @@ console.log('DB 암호화 모듈 확인 완료 · SQLCipher 4 호환 모드');
 console.log('Node.js '+process.versions.node+'   /   SQLite '+db.prepare('SELECT sqlite_version() v').get().v);
 db.close();
 require('node:child_process').execFileSync('/usr/bin/python3',['-I','-B','-c',
-  "import reportlab; from pathlib import Path; assert all(Path('/usr/share/fonts/truetype/nanum/NanumGothic'+s+'.ttf').is_file() for s in ['','Bold'])"]);
+  "import reportlab,olefile; from pathlib import Path; assert all(Path('/usr/share/fonts/truetype/nanum/NanumGothic'+s+'.ttf').is_file() for s in ['','Bold'])"]);
 console.log('PDF 생성 환경 확인 완료   /   ReportLab · 나눔고딕');
 const fs=require('node:fs');
 for (const bin of ['pdftotext','pdftoppm']) fs.accessSync('/usr/bin/'+bin,fs.constants.X_OK);

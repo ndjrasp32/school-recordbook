@@ -1,0 +1,320 @@
+'use strict';
+const {randomBytes,createHash,timingSafeEqual}=require('node:crypto');
+const {spawn}=require('node:child_process');
+const {join}=require('node:path');
+const {reject,passwordHash,writeSubjects}=require('./account-store');
+const {structure,writeRooms}=require('./school-store');
+const {audit}=require('./access-control');
+const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const now=()=>new Date().toISOString();
+const room=(g,r)=>g+'학년 '+r+'반';
+const norm=x=>x.normalize('NFC').replace(/\s/g,'');
+const collator=new Intl.Collator('ko');
+const byName=(a,b)=>collator.compare(a.name,b.name)||a.room-b.room||a.number-b.number;
+function migrate(db){
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS yearly_setup(year INTEGER PRIMARY KEY,opened TEXT,by_admin TEXT);
+    CREATE TABLE IF NOT EXISTS year_tickets(account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+      secret TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('code','password')));
+    CREATE TABLE IF NOT EXISTS year_names(year INTEGER NOT NULL REFERENCES annual_closures(year),account TEXT NOT NULL REFERENCES accounts(id),
+      name TEXT NOT NULL,grade INTEGER,room TEXT,number INTEGER,PRIMARY KEY(year,account));
+    CREATE TABLE IF NOT EXISTS year_reviews(year INTEGER PRIMARY KEY REFERENCES annual_closures(year),reviewed TEXT NOT NULL,actor TEXT NOT NULL);
+    INSERT OR IGNORE INTO year_names(year,account,name,grade,room,number)
+       SELECT h.year,a.id,a.name,CAST(h.room AS INTEGER),h.room,h.number FROM class_history h JOIN accounts a ON a.id=h.account
+       WHERE a.role='student' AND NOT EXISTS(SELECT 1 FROM year_reviews x WHERE x.year=h.year);
+    PRAGMA user_version=12;`);
+}
+const waiting=db=>!!db.prepare('SELECT 1 FROM yearly_setup WHERE year=(SELECT year FROM school_settings) AND opened IS NULL').get();
+function loginAllowed(db,id,code){
+  const ticket=db.prepare("SELECT secret FROM year_tickets WHERE account=? AND kind='code'").get(id);
+  if(!ticket)return true;
+  const candidate=typeof code==='string'?code.trim().toUpperCase():'';
+  return /^[A-F0-9]{12}$/.test(candidate)&&timingSafeEqual(Buffer.from(candidate),Buffer.from(ticket.secret));
+}
+function snapshot(db,year){
+  db.prepare(`INSERT INTO year_names SELECT ?,a.id,a.name,r.grade,m.room,p.number
+    FROM accounts a LEFT JOIN memberships m ON m.account=a.id AND a.role='student'
+    LEFT JOIN school_rooms r ON r.room=m.room LEFT JOIN student_profiles p ON p.account=a.id
+    WHERE a.role!='admin' AND a.id NOT IN (SELECT student FROM graduates)
+      AND (a.role='teacher' OR m.room IS NOT NULL)`).run(year);
+}
+function expires(iso){
+  const d=new Date(iso),m=d.getUTCMonth();d.setUTCFullYear(d.getUTCFullYear()+3);
+  if(d.getUTCMonth()!==m)d.setUTCDate(0);
+  return d.toISOString();
+}
+function dashboard(db){
+  const {year,counts,revision}=structure(db);
+  const totals=db.prepare(`SELECT
+    (SELECT count(*) FROM memberships m JOIN accounts a ON a.id=m.account WHERE a.role='student') students,
+    (SELECT count(*) FROM accounts WHERE role='teacher' AND id NOT IN (SELECT account FROM account_holds)) teachers,
+    (SELECT count(*) FROM current_activities) activities,
+    (SELECT count(*) FROM records WHERE activity IN (SELECT id FROM current_activities)) reports,
+    (SELECT count(*) FROM student_sections) sections,
+    (SELECT count(*) FROM observations o WHERE NOT EXISTS(SELECT 1 FROM closed_entries WHERE kind='observation' AND id=o.id)) notes,
+    (SELECT count(*) FROM next_placements) planned`).get();
+  const archives=db.prepare(`SELECT c.year,c.closed,(SELECT count(*) FROM class_history h JOIN accounts a ON h.account=a.id
+    WHERE h.year=c.year AND a.role='student') students,
+    (SELECT count(*) FROM archived_sections s WHERE s.year=c.year AND latest=1) sections,
+    (SELECT count(*) FROM records r JOIN closed_entries e ON e.id=r.activity AND e.kind='activity' WHERE e.year=c.year) reports
+    FROM annual_closures c WHERE c.year NOT IN(SELECT year FROM year_reviews) ORDER BY year DESC`).all()
+    .map(a=>({...a,until:expires(a.closed),expired:expires(a.closed)<=now()}));
+  const opened=db.prepare('SELECT opened FROM yearly_setup WHERE year=?').get(year)?.opened;
+  const tickets=db.prepare('SELECT count(*) n FROM year_tickets t JOIN accounts a ON a.id=t.account WHERE a.must_change_password=1 AND a.id NOT IN (SELECT account FROM account_holds) AND a.id NOT IN (SELECT student FROM graduates)').get().n;
+  const paused=waiting(db);
+  return {year,counts,...totals,pending:paused,opened,tickets,archives,canStart:!opened&&!totals.students&&!totals.planned,
+    token:hash([year,revision,counts,totals,opened,paused,db.prepare("SELECT id,name,role FROM accounts ORDER BY id").all(),db.prepare('SELECT * FROM memberships ORDER BY account,room').all(),db.prepare('SELECT * FROM staff_roles ORDER BY teacher,kind,scope').all(),db.prepare('SELECT * FROM account_holds ORDER BY account').all()])};
+}
+function checkAdmin(user){if(user?.role!=='admin')reject(403,'관리자만 사용할 수 있습니다.');}
+function endYear(db,user,data){
+  checkAdmin(user);
+  return db.transaction(()=>{
+    const d=dashboard(db);
+    if(d.pending||!d.students||d.year>=2198||d.planned||d.token!==data.token||data.confirm!==d.year+'학년도 종료')
+      reject(409,'현재 학년도와 명단을 확인하세요. 반배정안은 기존 진급 절차에서 확정하거나 먼저 비워 주세요.');
+    if(db.prepare("SELECT 1 FROM accounts WHERE role='student' AND id NOT IN (SELECT student FROM graduates) AND id NOT IN (SELECT account FROM account_holds) AND id NOT IN (SELECT account FROM memberships)").get())
+      reject(409,'소속 반이 없는 학생을 확인하세요.');
+    require('./placements').closeYear(db,user,{year:d.year,counts:d.counts,canClose:true,ready:0,graduating:0});
+    db.prepare('INSERT INTO yearly_setup(year) VALUES (?)').run(d.year+1);
+    db.exec('DELETE FROM year_tickets WHERE account IN (SELECT student FROM graduates); DELETE FROM teacher_subjects; DELETE FROM ai_keys WHERE shared=0;');
+    audit(db,user.id,'학년도 종료',String(d.year),d.students);
+    return {closed:d.year,year:d.year+1};
+  }).immediate();
+}
+function plan(db,form,links={}){
+  const status=dashboard(db),year=status.year;
+  if(!links||typeof links!=='object'||Array.isArray(links))reject(400,'기존 계정 선택을 다시 확인하세요.');
+  if(!status.canStart)reject(409,'학생이 등록된 학년도입니다. 기존 배정안을 먼저 확인하세요.');
+  if(form.year!==year)reject(400,'문서의 학년도가 현재 준비 중인 '+year+'학년도와 일치하지 않습니다.');
+  if(!Array.isArray(form.counts)||form.counts.length===0||form.counts.length>12||form.counts.some(n=>!Number.isInteger(n)||n<1||n>99))reject(400,'학급 구성을 확인하세요.');
+  if(!form.students.length||!form.teachers.length)reject(400,'명단이 비어 있습니다.');
+  if(status.activities && JSON.stringify(form.counts)!==JSON.stringify(status.counts))reject(409,'활동이 있는 학급 구성은 먼저 학년·학급 설정에서 확인하세요.');
+  const prior=db.prepare(`SELECT a.id,a.role,a.name,h.grade,h.room,h.number,
+    EXISTS(SELECT 1 FROM account_holds p WHERE p.account=a.id) held
+    FROM accounts a LEFT JOIN year_names h ON h.account=a.id AND h.year=?
+    WHERE a.role!='admin' AND a.id NOT IN (SELECT student FROM graduates) ORDER BY a.id`).all(year-1);
+  const ids=new Set(db.prepare('SELECT id FROM accounts').all().map(r=>r.id));
+  const used=new Set(), counters=new Map();
+  function newId(prefix){
+    let i=counters.get(prefix)||0,id;
+    do{if(++i>999)reject(409,'연도별 아이디 범위를 초과했습니다.');id=prefix+String(i).padStart(3,'0');}while(ids.has(id));
+    ids.add(id);counters.set(prefix,i);return id;
+  }
+  const students=form.students.toSorted((a,b)=>a.grade-b.grade||byName(a,b));
+  const teachers=form.teachers.toSorted(byName);
+  const rows=[];
+  for(const [role,list] of [['teacher',teachers],['student',students]]){
+    const type=role==='teacher'?'t':'s';
+    const names=new Map();
+    for(const row of list){const key=norm(row.name)+'/'+(row.grade||0);names.set(key,(names.get(key)||0)+1);}
+    for(const [index,r] of list.entries()){
+      const key=type+index;
+      const eligible=prior.filter(a=>a.role===role&&norm(a.name)===norm(r.name)&&(type==='t'||(a.grade&&a.grade+1===r.grade)));
+      const candidates=eligible.map(({id,room,number,held})=>({id,room,number,held}));
+      const ambiguous=candidates.length>1||candidates.length===1&&(names.get(norm(r.name)+'/'+(r.grade||0))>1||candidates[0].held);
+      let id=ambiguous?'':candidates[0]?.id||'+';
+      if(Object.hasOwn(links,key)){
+        id=links[key];
+        if(id!=='+'&&!eligible.some(a=>a.id===id))reject(409,'기존 계정 연결 대상을 확인하세요.');
+      }
+      const fresh=id==='+';
+      if(fresh)id=newId(type==='t'?'t'+year:String(year-r.grade+1));
+      if(id&&used.has(id))reject(409,'같은 계정을 두 번 선택할 수 없습니다.');
+      if(id)used.add(id);
+      rows.push({...r,key,id,role,fresh,ambiguous,candidates});
+    }
+  }
+  const absent=prior.filter(a=>!a.held&&!used.has(a.id)&&(status.pending||a.role!=='teacher')).map(({id,name,role,room})=>({id,name,role,room}));
+  return {rows,absent,year,counts:form.counts,excluded:form.excluded,token:hash([status.token,form,rows.map(r=>r.id)]),pending:status.pending};
+}
+async function apply(db,user,form,data,recheck){
+  checkAdmin(user);
+  const first=plan(db,form,data.links);
+  if(first.token!==data.token||data.confirm!==first.year+'학년도 시작'||first.rows.some(r=>!r.id))
+    reject(409,'미리보기와 학년도, 동명이인 연결을 다시 확인하세요.');
+  const shared=data.password||'';
+  if(typeof shared!=='string'||(shared&& (shared.length<8||shared.length>256)))reject(400,'공통 임시 비밀번호는 8~256자로 입력하세요.');
+  const generated=new Map();
+  const queue=first.rows.filter(s=>s.fresh||db.prepare('SELECT must_change_password FROM accounts WHERE id=?').get(s.id)?.must_change_password);
+  async function work(){
+    while(queue.length){
+      const s=queue.pop(),secret=randomBytes(6).toString('hex').toUpperCase();
+      generated.set(s.id,{secret,hash:await passwordHash(shared||secret)});
+    }
+  }
+  await Promise.all([work(),work()]);
+  return db.transaction(()=>{
+    recheck();
+    const batch=plan(db,form,data.links);
+    if(batch.token!==first.token)reject(409,'검토 중 학급 정보가 변경됐습니다. 다시 확인하세요.');
+    const {year,rows,counts}=batch;
+    if(JSON.stringify(structure(db).counts)!==JSON.stringify(counts)){
+      if(db.prepare('SELECT 1 FROM memberships UNION SELECT 1 FROM staff_roles LIMIT 1').get())
+        reject(409,'기존 교사 담당 반이 있습니다. 학급 구성을 먼저 확인하세요.');
+      writeRooms(db,counts);
+    }
+    const add=db.prepare('INSERT INTO accounts(id,name,role,hash,must_change_password) VALUES(?,?,?,?,1)');
+    const ticket=db.prepare('INSERT INTO year_tickets VALUES(?,?,?)');
+    const membership=db.prepare('INSERT INTO memberships VALUES(?,?)');
+    const duty=db.prepare('INSERT INTO staff_roles VALUES(?,?,?)');
+    const seat=db.prepare("INSERT INTO student_profiles(account,number,phone) VALUES(?,?,'') ON CONFLICT(account) DO UPDATE SET number=excluded.number");
+    for(const s of batch.absent){
+      db.prepare('INSERT OR IGNORE INTO account_holds VALUES(?,?)').run(s.id,now());
+      db.prepare('DELETE FROM sessions WHERE account=?').run(s.id);
+    }
+    for(const s of rows){
+      if(s.fresh){
+        const cred=generated.get(s.id);
+        add.run(s.id,s.name,s.role,cred.hash);ticket.run(s.id,cred.secret,shared?'code':'password');
+      }else{
+        db.prepare('DELETE FROM account_holds WHERE account=?').run(s.id);
+        db.prepare('DELETE FROM sessions WHERE account=?').run(s.id);
+        db.prepare('DELETE FROM memberships WHERE account=?').run(s.id);
+        db.prepare('DELETE FROM staff_roles WHERE teacher=?').run(s.id);
+        const cred=generated.get(s.id);
+        if(cred && db.prepare('SELECT must_change_password FROM accounts WHERE id=?').get(s.id).must_change_password){
+          db.prepare('UPDATE accounts SET hash=? WHERE id=?').run(cred.hash,s.id);
+          db.prepare('DELETE FROM year_tickets WHERE account=?').run(s.id);
+          ticket.run(s.id,cred.secret,shared?'code':'password');
+        }
+      }
+      if(s.role==='student'){
+        membership.run(s.id,room(s.grade,s.room));seat.run(s.id,s.number);
+      }else{
+        writeSubjects(db,s.id,[s.subject]);
+        for(const [g,c] of s.home){membership.run(s.id,room(g,c));duty.run(s.id,'home',room(g,c));}
+        for(const g of s.lead)duty.run(s.id,'lead',String(g));
+      }
+    }
+    db.prepare('INSERT OR REPLACE INTO yearly_setup VALUES (?,?,?)').run(year,now(),user.id);
+    db.exec('UPDATE school_settings SET revision=revision+1');
+    audit(db,user.id,'학년도 시작',String(year),rows.length);
+    return {year,created:rows.filter(s=>s.fresh).length,linked:rows.filter(s=>!s.fresh).length,paused:batch.absent.length};
+  }).immediate();
+}
+
+// No originals on disk. Both inputs stay scoped to one authenticated session.
+function parseForms(student,duty){
+  return new Promise((resolve,rejectPromise)=>{
+    const reader=spawn('/usr/bin/python3',['-I','-B',join(__dirname,'school-forms.py')],{
+      stdio:['pipe','pipe','ignore'],env:{LANG:'C.UTF-8',PATH:'/usr/bin:/bin'},cwd:'/',timeout:16000,killSignal:'SIGKILL'});
+    const err=message=>rejectPromise(Object.assign(Error(message||'문서를 읽지 못했습니다. 원본 파일을 확인하세요.'),{status:400}));
+    const parts=[];let size=0;
+    reader.on('error',()=>err());reader.stdin.on('error',()=>err());
+    reader.stdout.on('data',p=>{if((size+=p.length)>1500000)reader.kill('SIGKILL');else parts.push(p);});
+    reader.on('close',code=>{
+      if(code!==0)return err();
+      try{const data=JSON.parse(Buffer.concat(parts).toString('utf8'));if(data.error)return err(data.error);resolve(data);}
+      catch{return err();}
+    });
+    const head=Buffer.alloc(4);head.writeUInt32BE(student.length);
+    reader.stdin.end(Buffer.concat([head,student,duty]));
+  });
+}
+function issueList(db,user){
+  checkAdmin(user);
+  const rows=db.prepare(`SELECT t.kind,t.secret,a.role,a.id,a.name,p.number,
+    (SELECT group_concat(room,' / ') FROM memberships m WHERE m.account=a.id) room
+    FROM year_tickets t JOIN accounts a ON t.account=a.id LEFT JOIN student_profiles p ON p.account=a.id
+    WHERE a.must_change_password=1 AND a.id NOT IN (SELECT account FROM account_holds)
+    AND a.id NOT IN (SELECT student FROM graduates) ORDER BY a.role DESC,room,p.number,a.id`).all();
+  audit(db,user.id,'초기 발급표 열람','',rows.length);return {rows};
+}
+function archive(db,user,year){
+  checkAdmin(user);
+  const info=dashboard(db).archives.find(a=>a.year===year);
+  if(!info||info.expired)reject(409,'열람 기간이 지났거나 보관 중인 학년도가 아닙니다.');
+  const rows=db.prepare(`SELECT n.room,n.number,n.name,n.account id,s.area,s.body,s.updated,'학생부' kind
+    FROM archived_sections s JOIN year_names n ON n.year=s.year AND n.account=s.student WHERE s.year=? AND s.latest=1
+    UNION ALL SELECT n.room,n.number,n.name,n.account,o.area,o.body,o.day,'담임 관찰'
+    FROM observations o JOIN closed_entries e ON e.kind='observation' AND e.id=o.id JOIN year_names n ON n.year=e.year AND n.account=o.student WHERE e.year=?
+    UNION ALL SELECT n.room,n.number,n.name,n.account,a.title,r.doing||char(10)||r.learning||char(10)||r.next||char(10)||r.feedback,r.updated,'제출 기록'
+    FROM records r JOIN activities a ON r.activity=a.id JOIN closed_entries e ON e.kind='activity' AND e.id=a.id
+    JOIN year_names n ON n.year=e.year AND n.account=r.student WHERE e.year=? AND r.status!='draft' ORDER BY 1,2,7`).all(year,year,year);
+  audit(db,user.id,'종료 학년도 기록 내려받기',String(year),rows.length);
+  return {rows};
+}
+function erase(db,user,data){
+  checkAdmin(user);
+  return db.transaction(()=>{
+    const year=data.year;
+    const row=dashboard(db).archives.find(a=>a.year===year);
+    if(!row?.expired||data.confirm!==year+'학년도 영구 파기'||data.closed!==row.closed)
+      reject(409,'보관 기한과 영구 파기 확인 문구를 확인하세요.');
+    const ids=kind=>"SELECT id FROM closed_entries WHERE year=? AND kind='"+kind+"'";
+    const activities=ids('activity'),programs=ids('program');
+    for(const table of ['assignment_files','report_answers','report_forms','report_edits','notification_reads','class_reviewers','step_revisions','records','final_file_rules','program_steps'])
+      db.prepare('DELETE FROM '+table+' WHERE activity IN ('+activities+')').run(year);
+    for(const table of ['recruitments','participants'])db.prepare('DELETE FROM '+table+' WHERE program IN ('+programs+')').run(year);
+    for(const [table,kind] of [['trashed_classwork','activity'],['activities','activity'],['trashed_programs','program'],['programs','program'],['observations','observation']])
+      db.prepare('DELETE FROM '+table+' WHERE id IN ('+ids(kind)+')').run(year);
+    db.prepare('DELETE FROM student_area_choices WHERE entry IN (SELECT id FROM closed_entries WHERE year=?)').run(year);
+    for(const table of ['archived_sections','class_history','duty_history','year_names','closed_entries'])
+      db.prepare('DELETE FROM '+table+' WHERE year=?').run(year);
+    db.prepare('INSERT INTO year_reviews VALUES(?,?,?)').run(year,now(),user.id);
+    audit(db,user.id,'종료 학년도 자료 파기',String(year),row.students);
+    return {year};
+  }).immediate();
+}
+function manager(db){
+  const jobs=new Map();let publishing=false;
+  function drop(key){const j=jobs.get(key);if(j?.buffers)for(const buf of j.buffers)buf.fill(0);jobs.delete(key);}
+  setInterval(()=>{for(const [key,j] of jobs)if(!j.busy&&j.until<Date.now())drop(key);},60000).unref();
+  return async (user,data,recheck,key)=>{
+    checkAdmin(user);recheck();
+    const {op}=data;
+    if(op==='status')return dashboard(db);
+    if(op==='tickets')return issueList(db,user);
+    if(op==='archive')return archive(db,user,data.year);
+    if(op==='erase')return erase(db,user,data);
+    if(op==='end'){
+      if(publishing)reject(409,'학년도 시작 처리 중입니다.');
+      const result=endYear(db,user,data);for(const k of jobs.keys())drop(k);return result;
+    }
+    if(op==='begin'){
+      if(!dashboard(db).canStart||jobs.get(key)?.busy)reject(409,'현재 학년도에는 새 명단을 적용할 수 없습니다.');
+      drop(key);
+      if(jobs.size>=3||!Array.isArray(data.sizes)||data.sizes.length!==2||data.sizes.some(n=>!Number.isInteger(n)||n<1||n>8388608))
+        reject(400,'파일당 8MB 이내의 양식 두 개를 선택하세요.');
+      const token=randomBytes(16).toString('hex');
+      jobs.set(key,{token,buffers:data.sizes.map(n=>Buffer.alloc(n)),offsets:[0,0],until:Date.now()+900000});
+      return {token};
+    }
+    const job=jobs.get(key);
+    if(!job||job.token!==data.job||job.until<Date.now())reject(409,'미리보기가 만료되었습니다. 명단을 다시 선택하세요.');
+    if(op==='progress'){
+      if(job.error)reject(409,job.error);
+      if(job.result)return {done:true,...job.result};
+      return {done:false};
+    }
+    if(job.busy)reject(409,'처리 중입니다.');
+    if(op==='cancel'){drop(key);return {ok:true};}
+    if(op==='part'){
+      const i=data.index;
+      if(![0,1].includes(i)||!job.buffers||data.offset!==job.offsets[i]||typeof data.chunk!=='string')reject(400,'파일 순서를 확인하세요.');
+      const chunk=Buffer.from(data.chunk,'base64');
+      if(!chunk.length||chunk.length+data.offset>job.buffers[i].length)reject(400,'파일 크기를 확인하세요.');
+      chunk.copy(job.buffers[i],data.offset);job.offsets[i]+=chunk.length;return {offset:job.offsets[i]};
+    }
+    if(op==='preview'){
+      if(job.buffers){
+        if(job.buffers.some((b,i)=>b.length!==job.offsets[i]))reject(400,'전송을 완료하세요.');
+        job.busy=true;
+        try{job.form=await parseForms(...job.buffers);recheck();}
+        finally{for(const b of job.buffers)b.fill(0);delete job.buffers;job.busy=false;}
+      }
+      if(!job.form)reject(400,'명단을 다시 선택하세요.');
+      const preview=plan(db,job.form,data.links);
+      audit(db,user.id,'학년도 명단 미리보기',String(preview.year),preview.rows.length);return preview;
+    }
+    if(op==='start'&&job.form&&!job.result&&!publishing){
+      job.busy=publishing=true;delete job.error;
+      apply(db,user,job.form,data,recheck).then(result=>{job.result=result;delete job.form;})
+        .catch(e=>{job.error=e.status?e.message:'등록하지 못했습니다. 원본과 기존 배정을 확인하세요.';})
+        .finally(()=>{job.busy=publishing=false;});
+      return {started:true};
+    }
+    reject(409,'미리보기 상태를 확인하세요.');
+  };
+}
+module.exports={migrate,waiting,loginAllowed,snapshot,dashboard,plan,parseForms,apply,endYear,manager,expires};

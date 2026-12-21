@@ -8,8 +8,17 @@ const {version:uiVersion}=require('./package.json');
 const base = '/recordbook';
 const port = Number(process.env.PORT || 4275);
 const shared = require('./journal.js').createJournal();
+// The optional pilot uses its own encrypted database, never the active roster.
+let pilot;
+const pilotPath=path.join(process.env.RECORDBOOK_DATA_DIR||path.join(root,'data'),'pilot');
+if(shared&&fs.existsSync(path.join(pilotPath,'journal.sqlite'))){
+  try {
+    pilot=require('./journal.js').createJournal({directory:pilotPath,parent:shared});
+    shared.pilot=true;
+  }catch{console.error('분리된 시험 공간을 열 수 없습니다. 운영본은 유지됩니다.');}
+}
 const files = new Map([
-  ['/', 'index.html'], ['/ui-common.js', 'ui-common.js'], ['/annual-ui.js','annual-ui.js'], ['/school-ui.js','school-ui.js'], ['/planner-ui.js','planner-ui.js'], ['/placement-ui.js','placement-ui.js'], ['/questions-ui.js','questions-ui.js'], ['/campus.svg','campus.svg'], ['/styles.css', 'styles.css'], ['/entry.js', 'journal-ui.js'],
+  ['/', 'index.html'], ['/ui-common.js', 'ui-common.js'], ['/annual-ui.js','annual-ui.js'], ['/school-ui.js','school-ui.js'], ['/planner-ui.js','planner-ui.js'], ['/year-ui.js','year-ui.js'], ['/placement-ui.js','placement-ui.js'], ['/questions-ui.js','questions-ui.js'], ['/campus.svg','campus.svg'], ['/styles.css', 'styles.css'], ['/entry.js', 'journal-ui.js'],
 
 ]);
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
@@ -56,6 +65,11 @@ const server = http.createServer((req, res) => {
   }
   if (!url.pathname.startsWith(base + '/')) return json(res, 404, { error: '경로를 찾을 수 없습니다.' });
   url.pathname = url.pathname.slice(base.length);
+  const inPilot=url.pathname.startsWith('/trial/');
+  if(inPilot){
+    if(!pilot)return json(res,404,{error:'열려 있는 시험 공간이 없습니다.'});
+    url.pathname=url.pathname.slice('/trial'.length);
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy','same-origin');
@@ -69,6 +83,7 @@ const server = http.createServer((req, res) => {
         (req.method === 'POST' && !allowedType.test(req.headers['content-type'] || ''))) {
       return json(res, 403, { error: '앱 화면에서 다시 시도해 주세요.' });
     }
+    if(inPilot) return pilot.handle(req,res,url,readJsonBody,json,readBytes);
     return shared.handle(req, res, url, readJsonBody, json, readBytes);
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {

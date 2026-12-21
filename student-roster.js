@@ -145,6 +145,7 @@ async function resetStudentPassword(db, value, recheck, role='student', actor='a
     recheck?.();
     const changed = db.prepare("UPDATE accounts SET hash=?,must_change_password=1 WHERE id=? AND role=? AND hash=? AND id NOT IN (SELECT student FROM graduates) AND id NOT IN (SELECT account FROM account_holds)").run(hash,id,role,student.hash);
     if (!changed.changes) reject(409,'이 계정의 비밀번호가 이미 변경되었습니다. 다시 확인해 주세요.');
+    db.prepare('DELETE FROM year_tickets WHERE account=?').run(id);
     db.prepare('DELETE FROM sessions WHERE account=?').run(id);
     require('./access-control').audit(db,actor,'비밀번호 초기화',id);
     db.exec('COMMIT');

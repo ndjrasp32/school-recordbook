@@ -1,7 +1,7 @@
 'use strict';
 const placementUI=(()=>{
-  let mode='intake',preview=null;
-  const reset=()=>{mode='intake';preview=null;};
+  let mode='year',preview=null;
+  const reset=()=>{mode='year';preview=null;yearUI.reset();};
   const intake=['이름','반','번호','연락처'];
   const promote=['이전학년','이전반','이전번호','이름','새학년','새반','새번호'];
   const request=data=>api('admin/placement',data);
@@ -39,7 +39,7 @@ const placementUI=(()=>{
       ${s.missing?'<p>확인할 학생을 위에 모았습니다. 현재 반과 번호는 계정 관리에서 수정할 수 있습니다.</p>':''}
       ${table(sorted)}
       ${s.canClose?`<form class="place-close" data-placement="close"><h3>${s.year}학년도 마감 및 진급 확정</h3>
-      <p>학년 말 업무와 백업을 마친 뒤에만 진행하세요. 기존 기록은 보존되지만 전환 후에는 화면에서 열 수 없습니다. 전출·유급 등 예외가 있으면 확정하지 마세요. 졸업생 로그인이 종료되고 교사의 담당 반·담임·학년부장 권한은 다시 지정해야 합니다. 모든 사용자가 로그아웃됩니다.</p>
+      <p>학년 말 업무와 백업을 마친 뒤에만 진행하세요. 기존 기록은 학년도 보관함에서 3년간 관리됩니다. 전출·유급 등 예외가 있으면 확정하지 마세요. 졸업생 로그인이 종료되고 교사의 담당 반·담임·학년부장 권한은 다시 지정해야 합니다. 모든 사용자가 로그아웃됩니다.</p>
       <div class="place-file"><label>확정할 학년도 ${s.year+1} 입력<input name="year" inputmode="numeric" autocomplete="off" pattern="${s.year+1}" required maxlength="4"></label>${primary('학년도 전환 및 진급 확정')}</div>${msg}</form>`:
       '<p>졸업 예정자를 제외한 학생의 반배정을 모두 마치면 전환할 수 있습니다.</p>'}`;
   }
@@ -49,14 +49,14 @@ const placementUI=(()=>{
     const s=workspace.placement;
     if (!s) return '';
     const isNew=mode==='intake';
-    const nav=[['intake','신입생 등록'],['promote','반배정표 올리기'],['review','배정 확인·확정']];
+    const nav=[['year','학년도 시작·종료'],['intake','신입생 등록'],['promote','반배정표 올리기'],['review','배정 확인·확정']];
     return `<div class="school-ui placement-ui"><nav aria-label="입학 및 진급 업무" class="place-tabs">
-      ${nav.map(([id,label])=>`<button type="button" data-placement="${id}" aria-pressed="${mode===id}">${label}</button>`).join('')}</nav>
-      <section class="panel journal-panel">${preview?`<form data-placement="${isNew?'admit':'save'}">
+      ${nav.filter(([id])=>id==='year'||!workspace.yearPending).map(([id,label])=>`<button type="button" data-placement="${id}" aria-pressed="${mode===id}">${label}</button>`).join('')}</nav>
+      ${mode==='year'?yearUI.view():`<section class="panel journal-panel">${preview?`<form data-placement="${isNew?'admit':'save'}">
         <h2>${isNew?'발급할 아이디':'변경할 반배정'} 확인 · ${preview.rows.length}명</h2>
         <p>${isNew?'등록하면 각 학생의 임시 비밀번호가 한 번만 표시됩니다. 첫 로그인 때 비밀번호를 변경해야 합니다.':'현재 반과 비밀번호는 유지됩니다. 배정 확인·확정에서 전체 명단을 검토하세요.'}</p>
         ${table(preview.rows,isNew)}<div class="place-row">${button('cancel','다시 선택')}${primary(isNew?'학생 계정 발급':'배정안 저장')}</div>${msg}</form>`:
-        mode==='review'?review(s):upload(isNew,s.year)}</section></div>`;
+        mode==='review'?review(s):upload(isNew,s.year)}</section>`}</div>`;
   }
 
   function download() {
@@ -70,6 +70,7 @@ const placementUI=(()=>{
 
   async function action(op) {
     if (op==='template') return download();
+    yearUI.reset();
     if (op==='clear') {
       if (!confirm('저장한 배정안을 전부 비울까요? 현재 학급과 활동 기록은 유지됩니다.')) return;
       const epoch=sessionEpoch;
