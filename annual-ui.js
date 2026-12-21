@@ -312,6 +312,12 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
     root.querySelector('.ed-tabs').innerHTML=tabs();
   }
   function refreshList(reset=false) {
+    for(const tab of root.querySelectorAll('[data-do="grade-section"]')){
+      const on=tab.dataset.id===filter;
+      tab.setAttribute('aria-pressed',String(on));
+      tab.classList.toggle('btn-primary',on);
+      tab.classList.toggle('btn-outline',!on);
+    }
     if (!active()||!form()) return;
     const previous=root.querySelector('.ed-stream');
     const y=reset?0:previous.scrollTop;
@@ -602,7 +608,8 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       b.text=b.before??section(area)?.body??'';delete b.before;delete b.fullDraft;b.ai=false;b.error='';redraw();
     }
   }
-  return {view,update,dirty,input,change,action,save};
+  return {view,update,dirty,input,change,action,save,
+    selectSection:a=>{area=a;filter=a;},section:()=>filter};
 }
 
 

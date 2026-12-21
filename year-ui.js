@@ -145,5 +145,5 @@ const yearUI=(()=>{
     }catch(err){if(active())log.textContent=err.message;}
     finally{delete form.dataset.submitting;issuing=false;controls.forEach(c=>c.disabled=false);}
   }
-  return {view,submit,action,reset};
+  return {view,submit,action,reset,csv};
 })();

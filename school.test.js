@@ -986,7 +986,7 @@ test('기존 6형식의 저장 문장을 보존하면서 배정·이력·일정 
       INSERT INTO student_sections VALUES('child','자율활동','기존 문장','staff','2027-03-01T01:00:00Z',4);`);
     const prior=db.prepare('SELECT * FROM student_sections').get();
     db.close();db=openDatabase();
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version,12);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version,13);
     assert.deepEqual(db.prepare('SELECT * FROM student_sections').get(),prior);
     assert.equal(db.prepare('SELECT count(*) n FROM section_history').get().n,0);
     require('./programs').write(db,{role:'teacher',id:'staff'},'section',{student:'child',area:'자율활동',body:'새 문장',version:4});
@@ -1036,7 +1036,7 @@ test('7형식에서 기존 보고서는 유지하고 미시작 모집의 자동 
   const learner={id:'pupil',role:'student'};
   assert.deepEqual(require('./planner').snapshot(db,learner).rows.map(r=>r.program),['running']);
   db.close();db=openDatabase();
-  assert.equal(db.pragma('user_version',{simple:true}),12);
+  assert.equal(db.pragma('user_version',{simple:true}),13);
   assert.deepEqual(db.pragma('foreign_key_check'),[]);
   assert.deepEqual(require('./programs').listPrograms(db,learner).map(p=>p.id),['running']);
 });
@@ -1154,4 +1154,177 @@ test('학년도 시작·종료, 최초 코드, 동명이인 연결, 3년 보관�
   for(const table of ['records','observations','assignment_files','assignment_chunks','year_names','archived_sections','closed_entries','activities'])
     assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0,table);
   assert.equal(cycle.dashboard(db).students,2);assert.deepEqual(db.pragma('foreign_key_check'),[]);
+});
+
+test('교과 수업반의 독립 명단, 학년 조회, 교과세특 작성과 인계',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'recordbook-school-'));
+  process.env.RECORDBOOK_DATA_DIR = require('node:path').join(dir,'data');
+  process.env.RECORDBOOK_DB_KEY_FILE = require('node:path').join(dir,'vault','database.key');
+  require('./storage').init();
+  const db=openDatabase(),password='scoped-test-password';
+  let server;
+  t.after(async()=>{
+    if(server && server.exitCode===null) { const stopped=once(server,'exit'); server.kill(); await stopped; }
+    db.close(); rmSync(dir,{recursive:true,force:true});
+  });
+  db.prepare('INSERT INTO accounts(id,name,role,hash,must_change_password) VALUES (?,?,?,?,0)')
+    .run('admin','관리자','admin',await passwordHash(password));
+  const year=Math.max(2027,new Date().getFullYear()+1);
+  db.prepare('UPDATE school_settings SET year=?').run(year);
+  for(const id of ['owner','home','lead','other'])await addAccount(db,id,id==='owner'?'예시교사':id,'teacher',[],password);
+  for(const [id,name,room] of [['s001','가상일','2-3'],['s002','가상이','2-5'],['s003','가상삼','2-1']])
+    await addAccount(db,id,name,'student',[room],password,false,{number:1});
+  db.exec("INSERT INTO staff_roles VALUES ('home','home','2학년 3반'),('owner','home','2학년 5반'),('lead','lead','2'),('other','lead','1')");
+  // This process has no network path to AI providers, including on failure.
+  const mock=String.raw`globalThis.fetch=async(url,o)=>{
+    const body=JSON.parse(o.body);
+    if (o.body.includes('강제 실패 예시')) throw Error();
+    if (o.redirect!=='error'|| /s001|010-9000|무관한|미확정/.test(o.body)||!o.body.includes('설계')) throw Error();
+    if(url==='https://api.upstage.ai/v1/chat/completions'&&o.headers.Authorization==='Bearer mock-school-key'&&body.messages)
+      return Response.json({choices:[{message:{content:'solar'}}]});
+    throw Error();
+  }`;
+  server=spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(mock),'server.js'],{
+    cwd:__dirname,env:{...process.env,RECORDBOOK_MODE:'shared',PORT:'0'},stdio:['ignore','pipe','inherit']});
+  const base=(await once(server.stdout,'data'))[0].toString().match(/http:\/\/[^\s]+/)[0]+'api/';
+  const cookies={};
+  for (const id of ['admin','owner','home','lead','other','s001','s002','s003']) {
+    const res=await fetch(base+'login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,password})});
+    assert.equal(res.status,200);
+    cookies[id]=res.headers.get('set-cookie').split(';')[0];
+  }
+  const send=(id,route,data)=>fetch(base+route,{method:data?'POST':'GET',
+    headers:{cookie:cookies[id],'content-type':'application/json'},body:data?JSON.stringify(data):undefined});
+  async function call(id,route,data,expected=200) {
+    const r=await send(id,route,data),text=await r.text();
+    assert.equal(r.status,expected,id+' '+route+' '+text.slice(0,160));
+    return r.headers.get('content-type').includes('json')?JSON.parse(text):text;
+  }
+  const school=(id,op,...p)=>call(id,'school/'+op,...p);
+  const get=id=>call(id,'workspace');
+
+  const files=JSON.parse(require('node:child_process').execFileSync('/usr/bin/python3',['-I','-B','-c',String.raw`
+import io,zipfile,sys,base64,json
+from xml.sax.saxutils import escape
+year=int(sys.argv[1])
+def book(rows):
+    b=io.BytesIO()
+    with zipfile.ZipFile(b,'w') as f:
+        f.writestr('xl/workbook.xml','<workbook xmlns:r="urn:rel"><sheets><sheet r:id="sheet"/></sheets></workbook>')
+        f.writestr('xl/_rels/workbook.xml.rels','<Relationships><Relationship Id="sheet" Target="worksheets/sheet1.xml"/></Relationships>')
+        def cells(i,row):
+            return ''.join('<c t="inlineStr" r="%s%s"><is><t>%s</t></is></c>'%(chr(65+j),i,escape(str(t))) for j,t in enumerate(row) if t!='')
+        f.writestr('xl/worksheets/sheet1.xml','<worksheet><sheetData>'+''.join('<row>'+cells(i,row)+'</row>' for i,row in enumerate(rows,1))+'</sheetData></worksheet>')
+    return b.getvalue()
+schedule=book([[str(year)+'학년도 2학기 시간표'],[],['학반','','1-1','','2-1'],['월',1,'','L','기하1'],['','','','','예시교사'],['수',3,'','L','기하1'],['','','','','예시교사']])
+roster=book([['학년도','학년','반','번호','성명'],[year,2,3,1,'가상일'],[year,2,5,1,'가상이'],[year,2,'','','']])
+bundle=io.BytesIO()
+with zipfile.ZipFile(bundle,'w') as z:
+    z.writestr('기하L_1.xlsx',roster)
+    z.writestr('기하L.xlsx',roster)
+print(json.dumps([base64.b64encode(b).decode() for b in [schedule,bundle.getvalue()]]))
+`,String(year)])).map(s=>Buffer.from(s,'base64'));
+  const admin=(data,expected)=>call('admin','admin/courses',data,expected);
+  const upload=async(kind,items,expected=200)=>{
+    const {job}=await admin({op:'begin',kind,sizes:items.map(f=>f.length)});
+    for(const [index,file] of items.entries()){
+      for(let offset=0;offset<file.length;offset+=1024)await admin({op:'part',job,index,offset,chunk:file.subarray(offset,offset+1024).toString('base64')});
+    }
+    return admin({op:'finish',job},expected);
+  };
+  const apply=(plan,classes,expected=200)=>upload('save',[Buffer.from(JSON.stringify({term:2,year,confirm:true,token:plan.token,classes}))],expected);
+  const list=()=>admin({op:'list'});
+  await call('lead','admin/courses',{op:'list'},403);
+  await school('s001','courses',undefined,403);
+  const plan=await upload('files',files);
+  assert.equal(plan.duplicates,1);
+  const [item]=plan.incoming;
+  assert.equal(item.location,'2-1');
+  assert.equal(item.code,'L1');
+  assert.equal(item.teacher,'owner');
+  assert.equal(item.slots,'월1 수3');
+  assert.deepEqual(item.students,['s001','s002']);
+  assert.equal((await list()).classes.length,0);
+  await apply(plan,[item,{...item,code:'B'}],409);
+  assert.equal((await list()).classes.length,0);
+  await apply(plan,[item,{...item,code:'M',slots:'금2',students:['s003']}]);
+  await apply(plan,[item],409);
+  const [c]=(await school('owner','courses')).classes;
+  assert.equal((await school('lead','courses')).classes.length,0);
+  assert.deepEqual(c.students.map(a=>a.room),[3,5]);
+  assert.deepEqual((await get('owner')).roles.home,['2학년 5반']);
+  const scope={course:c.id,student:'s001'},req={course:c.id,revision:c.revision,title:'설계',day:year+'-04-02',guide:'탐구',steps:[{deadline:year+'-06-03T16:00'}]};
+  await school('owner','course-request',{...req,students:['s003']},400);
+  await school('lead','course-request',req,403);
+  const reportIds=[];
+  for(const title of ['설계','수정']){
+    const {id}=await school('owner','course-request',{...req,title});
+    const p=await school('owner','program?id='+id),activity=p.steps[0].activity;
+    assert.equal(p.program.course,c.id);
+    assert.deepEqual(p.students.map(s=>s.id).sort(),item.students);
+    assert.equal((await get('s003')).activities.length,0);
+    assert.ok((await get('s002')).activities.some(a=>a.id===activity));
+    await school('owner','participants',{program:id,action:'remove',students:['s001']},403);
+    await school('lead','participants',{program:id,action:'remove',students:['s001']},404);
+    await school('lead','schedule',{program:id},404);
+    await school('lead','change-questions',{program:id,activity},404);
+    await school('lead','trash',{kind:'program',id},404);
+    await school('lead','program?id='+id,undefined,404);
+    await call('s001','record',{activity,status:'submitted',version:0,doing:'설계와 탐구',learning:'가설을 고침'});
+    const review={activity,student:'s001',version:1,status:'approved',feedback:'풀이를 비교함'};
+    await call('lead','review',review,404);
+    await school('lead','revise',{...review,doing:'변경'},403);
+    await school('home','report',{activity,student:'s001'},404);
+    await call('owner','review',review);
+    reportIds.push(activity);
+  }
+  assert.equal((await school('home','annual',{student:'s001'})).reports.length,0);
+  assert.equal((await school('owner','annual',{student:'s002'})).programs.length,0);
+  assert.equal((await school('lead','roster?room='+encodeURIComponent('2학년 전체')))[0].programs,0);
+  assert.doesNotMatch(await school('home','download',{student:'s001',room:'2학년 3반',kind:'reports'}),/설계와 탐구/);
+  for(const who of ['home','lead','other','s001'])for(const op of ['course-evidence','course-export','course-save'])
+    await school(who,op,scope,403);
+  for(const who of ['home','other','s001'])await school(who,'course-grade',scope,403);
+  await school('owner','course-evidence',{...scope,student:'s003'},403);
+  const evidence=await school('owner','course-evidence',scope);
+  assert.equal(evidence.reports.length,2);
+  await school('admin','key',{key:'mock-school-key',provider:'solar'});
+  const request={...scope,area:'교과세특',source:'shared',reportIds};
+  await school('lead','preview',request,403);
+  await school('lead','generate',{...request,confirm:true},403);
+  await school('owner','preview',{...request,area:'진로활동'},400);
+  const preview=await school('owner','preview',request);
+  assert.equal(preview.activities,2);
+  assert.match(preview.prompt,/교과세특/);
+  const body='교사가 검토한 내용',record={...scope,revision:c.revision,body,version:0};
+  await school('owner','course-save',record);
+  await school('owner','course-save',record,409);
+  const {id}=await school('owner','generate',{...request,confirm:true,hash:preview.hash},202);
+  for(let i=0;i<30&&(await school('owner','job',{id})).state==='running';i++)await new Promise(r=>setTimeout(r,30));
+  assert.equal((await school('owner','job',{id})).text,'solar');
+  const grade=await school('lead','course-grade',scope);
+  assert.equal(grade.classes.length,1);
+  assert.equal(grade.classes[0].reports.length,2);
+  assert.equal(grade.classes[0].tasks.length,2);
+  assert.equal(grade.classes[0].tasks[0].guide,'탐구');
+  await school('lead','create',{...req,category:'교과세특',mode:'direct',grade:2,capacity:1,students:['s001']},403);
+  assert.equal(grade.classes[0].draft,'solar');
+  assert.equal(grade.classes[0].body,body);
+  assert.equal((await school('owner','course-export',scope)).rows[1].at(-1),body);
+  const current=await list(),[first,other]=current.classes;
+  await apply(current,[{...first,students:['s002']},other],409);
+  await apply(current,[{...first,teacher:'home'},other]);
+  await school('owner','course-evidence',scope,403);
+  await school('owner','job',{id},403);
+  assert.equal((await school('home','course-evidence',scope)).history[0].body,body);
+  assert.equal((await school('home','annual',{student:'s001'})).reports.length,0);
+  db.prepare("DELETE FROM staff_roles WHERE teacher='lead'").run();
+  await school('lead','course-grade',scope,403);
+  const cycle=require('./year-cycle'),adminUser={id:'admin',role:'admin'};
+  cycle.endYear(db,adminUser,{token:cycle.dashboard(db).token,confirm:year+'학년도 종료'});
+  assert.equal(require('./courses').list(db,adminUser).classes.length,0);
+  assert.throws(()=>require('./courses').evidence(db,{id:'home',role:'teacher'},scope),{status:403});
+  const archive=await cycle.manager(db)(adminUser,{op:'archive',year},()=>{},'test');
+  assert.ok(archive.rows.some(r=>r.kind==='교과세특'&&r.body===body));
+  assert.equal(db.pragma('foreign_key_check').length,0);
 });

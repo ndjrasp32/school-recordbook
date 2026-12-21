@@ -1,6 +1,6 @@
 'use strict';
 
-const uiVersion='1.8.0';
+const uiVersion='1.9.0';
 let workspace;
 let selected = '';
 let studentFilter = '';
@@ -153,8 +153,8 @@ function textarea(name, label, value = '', readonly = false) {
 
 function categoryFields(options) {
   return `<fieldset class="category-fields"><legend>학생부 기록 영역 <small>복수 선택 가능</small></legend>
-    <div>${options.map(c=>`<label class="sch-chip"><input name="categories" type="checkbox" value="${h(c)}" ${c==='자율활동'?'checked':''}><span>${h(c==='행동특성 및 종합의견'?'행발':c)}</span></label>`).join('')}</div>
-    <small>자율·진로·행발은 함께 선택할 수 있습니다. 담임이 학생별로 기록할 영역 한 곳을 정합니다. 교과세특과 기타는 각각 단독으로 선택합니다.</small></fieldset>`;
+    <div>${options.filter(c=>c!=='교과세특').map(c=>`<label class="sch-chip"><input name="categories" type="checkbox" value="${h(c)}" ${c==='자율활동'?'checked':''}><span>${h(c==='행동특성 및 종합의견'?'행발':c)}</span></label>`).join('')}</div>
+    <small>자율·진로·행발은 함께 선택할 수 있습니다. 담임이 학생별로 기록할 영역 한 곳을 정합니다. 교과세특 자료는 ‘내 수업 · 교과세특’에서 수합하세요.</small></fieldset>`;
 }
 function activityArea(a) {
   return [a.category, a.subject].filter(Boolean).map(h).join(' · ');
@@ -665,6 +665,10 @@ async function refresh(goHome=false) {
       return;
     }
   }
+  if(!goHome&&panel==='courses'&&!result.passwordChangeRequired&&!result.yearPending){
+    result.courseData=result.user.role==='admin'?await api('admin/courses',{op:'list'}):await api('school/courses');
+    if(epoch!==sessionEpoch||panel!=='courses')return;
+  }
   if (!goHome&&panel==='discover'&&result.user.role==='student'&&!result.passwordChangeRequired) {
     result.discovery=await api('school/discover');
     if (epoch!==sessionEpoch||panel!=='discover') return;
@@ -720,6 +724,7 @@ root.addEventListener('submit', async event => {
   event.preventDefault();
   if (issuing) return;
   const form = event.target;
+  if(form.dataset.courseForm)return courseUI.submit(form);
   if (form.dataset.yearAction) return yearUI.submit(form);
   if (form.dataset.placement) return placementUI.submit(form);
   if (form.dataset.planForm) return plannerUI.submit(form);
@@ -879,6 +884,7 @@ root.addEventListener('click',async event => {
       if(schoolUI.canLeave()) await schoolUI.adjacent(button.dataset.adjacent);
       return;
     }
+    if(button.dataset.course)return await courseUI.action(button);
     if (button.dataset.yearAction) return await yearUI.action(button);
     if (button.dataset.placement) return await placementUI.action(button.dataset.placement);
     if (button.dataset.plan) return await plannerUI.action(button);
@@ -944,7 +950,11 @@ root.addEventListener('click',async event => {
       if (panel==='dashboard'&&button.dataset.panel==='accounts') {
         accountQuery=''; accountRole=button.dataset.filter||''; accountPage=0;
       }
-      panel = button.dataset.panel; studentFilter = ''; await refresh(); window.scrollTo(0,0);
+      const priorSearch=root.querySelector('[data-find-student]');
+      if(priorSearch)priorSearch.disabled=true;
+      panel = button.dataset.panel; studentFilter = '';
+      try {await refresh();window.scrollTo(0,0);}
+      finally {if(priorSearch?.isConnected)priorSearch.disabled=false;}
     }
     else if (button.dataset.activity) { selected = button.dataset.activity; studentFilter = ''; render(); }
     else if (button.dataset.open) {

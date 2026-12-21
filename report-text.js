@@ -26,7 +26,7 @@ function cache(db) {
 }
 
 function check(db,user,student,id) {
-  if (user.role!=='teacher' || !staffAccess(db,user.id,student).home) reject(403,'담임 학급의 보고서만 사용할 수 있습니다.');
+  if (user.role!=='teacher')reject(403,'담당 교사만 사용할 수 있습니다.');
   const f=db.prepare(`SELECT f.id,f.activity,f.student,f.size,f.sha256,f.media_type AS type,r.version
     FROM assignment_files f JOIN active_activities a ON a.id=f.activity
     JOIN records r ON r.activity=f.activity AND r.student=f.student
@@ -35,6 +35,10 @@ function check(db,user,student,id) {
     AND (s.activity IS NULL OR s.fileMode IN ('optional','required'))`).get(id,student);
   if (!f || !['application/pdf','application/hwp+zip'].includes(f.type))
     reject(404,'확정된 최종 보고서의 PDF 또는 HWPX를 선택하세요.');
+  const lesson=db.prepare('SELECT category,owner FROM active_activities WHERE id=?').get(f.activity);
+  if(lesson.category==='교과세특'?lesson.owner!==user.id:!staffAccess(db,user.id,student).home)
+    reject(403,'담당 범위의 보고서만 사용할 수 있습니다.');
+  require('./report-access').reportAccess(db,user,f.activity,student);
   return f;
 }
 

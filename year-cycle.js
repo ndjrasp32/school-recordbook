@@ -226,11 +226,14 @@ function archive(db,user,year){
   if(!info||info.expired)reject(409,'열람 기간이 지났거나 보관 중인 학년도가 아닙니다.');
   const rows=db.prepare(`SELECT n.room,n.number,n.name,n.account id,s.area,s.body,s.updated,'학생부' kind
     FROM archived_sections s JOIN year_names n ON n.year=s.year AND n.account=s.student WHERE s.year=? AND s.latest=1
+    UNION ALL SELECT n.room,n.number,n.name,n.account,c.term||'학기 '||c.subject||' '||c.code,b.body,b.updated,'교과세특'
+    FROM courses c JOIN course_notes b ON b.course=c.id JOIN year_names n ON n.year=c.year AND n.account=b.student
+    WHERE c.year=? AND b.version=(SELECT max(version) FROM course_notes WHERE course=c.id AND student=b.student)
     UNION ALL SELECT n.room,n.number,n.name,n.account,o.area,o.body,o.day,'담임 관찰'
     FROM observations o JOIN closed_entries e ON e.kind='observation' AND e.id=o.id JOIN year_names n ON n.year=e.year AND n.account=o.student WHERE e.year=?
     UNION ALL SELECT n.room,n.number,n.name,n.account,a.title,r.doing||char(10)||r.learning||char(10)||r.next||char(10)||r.feedback,r.updated,'제출 기록'
     FROM records r JOIN activities a ON r.activity=a.id JOIN closed_entries e ON e.kind='activity' AND e.id=a.id
-    JOIN year_names n ON n.year=e.year AND n.account=r.student WHERE e.year=? AND r.status!='draft' ORDER BY 1,2,7`).all(year,year,year);
+    JOIN year_names n ON n.year=e.year AND n.account=r.student WHERE e.year=? AND r.status!='draft' ORDER BY 1,2,7`).all(year,year,year,year);
   audit(db,user.id,'종료 학년도 기록 내려받기',String(year),rows.length);
   return {rows};
 }
@@ -243,6 +246,7 @@ function erase(db,user,data){
       reject(409,'보관 기한과 영구 파기 확인 문구를 확인하세요.');
     const ids=kind=>"SELECT id FROM closed_entries WHERE year=? AND kind='"+kind+"'";
     const activities=ids('activity'),programs=ids('program');
+    db.prepare('DELETE FROM courses WHERE year=?').run(year);
     for(const table of ['assignment_files','report_answers','report_forms','report_edits','notification_reads','class_reviewers','step_revisions','records','final_file_rules','program_steps'])
       db.prepare('DELETE FROM '+table+' WHERE activity IN ('+activities+')').run(year);
     for(const table of ['recruitments','participants'])db.prepare('DELETE FROM '+table+' WHERE program IN ('+programs+')').run(year);

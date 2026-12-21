@@ -32,7 +32,9 @@ function reportAccess(db,user,activity,student) {
     const {home,lead} = staffAccess(db,user.id,student);
     const manage = participating && (task.program ? task.owner===user.id : member(user.id) && (task.owner===user.id ||
       !!db.prepare('SELECT 1 FROM class_reviewers WHERE activity=? AND teacher=?').get(activity,user.id)));
-    if (manage || home || lead) return {task, manage, home, lead};
+    if(task.category==='교과세특'){
+      if(manage||lead)return {task,manage,home:false,lead:false,gradeRead:lead};
+    }else if (manage || home || lead) return {task, manage, home, lead};
   }
   reject(404,'이 활동의 담당 학생을 찾을 수 없습니다.');
 }

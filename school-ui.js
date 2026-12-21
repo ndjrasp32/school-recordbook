@@ -33,8 +33,9 @@ const schoolUI=(()=>{
   const shortRoom=r=>r.replace('학년 ','-').replace('반','');
   const empty=t=>`<p class="sch-empty">${h(t)}</p>`;
   const table=(head,body)=>`<div class="sch-scroll"><table><thead><tr>${head.map(t=>`<th>${t}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
-  const reset=()=>{state={};placementUI.reset();};
+  const reset=()=>{state={};placementUI.reset();courseUI.reset();};
   function dirty(includeEditor=true) {
+    if(panel==='courses'&&courseUI.dirty())return true;
     if (root.querySelector('form[data-home-edit]:not([data-submitting]):not([data-busy])')) return true;
     if (includeEditor&&state.editor?.dirty()) return true;
     const f=root.querySelector('#record');
@@ -53,22 +54,23 @@ const schoolUI=(()=>{
     const room=document.querySelector('form[data-school=roster] select')?.value;
     if (room) return loadRoster(room);
   }
-  const roleName=()=>['활동교사',workspace.roles.home.length?'담임':'',workspace.roles.lead.length?'학년부장':''].filter(Boolean).join(' · ');
+  const roleName=()=>['활동교사',workspace.hasCourses?'교과교사':'',workspace.roles.home.length?'담임':'',workspace.roles.lead.length?'학년부장':''].filter(Boolean).join(' · ');
   function tabs() {
-    if (workspace.user.role==='admin') return [['dashboard','대시보드','dashboard'],['accounts','계정 관리','users'],['placement','학년도 관리 · 입학·진급','book'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
+    if (workspace.user.role==='admin') return [['dashboard','대시보드','dashboard'],['accounts','계정 관리','users'],['placement','학년도 관리 · 입학·진급','book'],['courses','교과 수업반','book'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
       ['import','학생 일괄 등록','note'],['import-teachers','교사 일괄 등록','users'],['issue','개별 계정 발급','plus'],['ai','학교 AI 설정','spark'],['audit','감사 기록','shield'],['profile','내 계정','person']];
     const calendar=['calendar','제출 캘린더','calendar'],notices=['notices','알림','bell'],profile=['profile','내 계정','person'];
     if (workspace.user.role==='student') return [calendar,['activities','활동 기록 쓰기','note'],['discover','활동 신청','plus'],['records','내 기록 모아보기','book'],notices,profile];
-    const tabs=[['programs','내 운영 활동','note'],['create','활동 개설','plus'],calendar,notices];
+    const tabs=[['programs','내 운영 활동','note'],['create','활동 개설','plus'],['courses','내 수업 · 교과세특','book'],calendar,notices];
     const {home,lead}=workspace.roles;
     if (lead.length) tabs.unshift(['grade','학년 현황','users']);
     if (home.length) tabs.unshift(['annual','담임 학급','book']);
-    if (home.length||workspace.ai.personal) tabs.push(['ai','내 AI 설정','spark']);
+    if (home.length||workspace.hasCourses||workspace.ai.personal) tabs.push(['ai','내 AI 설정','spark']);
     if (workspace.rooms.length) tabs.push(['activities','학급 제출 검토','users'],['records','학급 확정 자료','download']);
     tabs.push(profile);
     return tabs;
   }
   function heading() {
+    if(panel==='courses')return {subtitle:workspace.user.role==='admin'?'시간표와 수강 명단을 대조하고, 검토가 끝난 수업반을 학기별로 적용합니다.':'담당 수업반에서 자료를 수합하고 학생별 교과세특을 작성합니다.'};
     if (panel==='dashboard'&&workspace.dashboard) return {subtitle:h(workspace.dashboard.asOf)+' 기준 · 학교 전체 현황'};
     if (state.report) return {title:'보고서 검토',subtitle:'학생이 제출한 기록과 추가 답변을 확인하세요.'};
     if (state.annual) {
@@ -82,6 +84,7 @@ const schoolUI=(()=>{
     return {};
   }
   function view(id) {
+    if(id==='courses')return courseUI.view();
     if(id==='create' && workspace.rooms.length) {
       const simple=state.createKind==='class';
       return `<div class="creation-path"><div class="sch-line"><button class="btn ${simple?'btn-outline':'btn-primary'}" data-kind="program" aria-pressed="${!simple}">모집·명단 지정 활동</button>
@@ -293,8 +296,8 @@ const schoolUI=(()=>{
     const provider=key?.provider||'solar';
     return box(`<h2>${shared?'학교 공용':'내 개인'} API 키</h2>
       <div class="prompt-note">학교 공용 · ${connection(common)}${shared?'':'<br>내 개인 · '+connection(personal)}</div>
-      <p>${shared?'모든 담임이 해당 학급의 학생부 초안을 만들 때 사용할 수 있습니다.':'초안마다 사용할 키를 선택합니다. 개인 키는 본인만 사용할 수 있습니다.'} API 사용료는 선택한 키의 소유자에게 청구될 수 있습니다.</p>
-      ${shared||workspace.roles.home.length?`<form data-school="key" autocomplete="off"><div class="sch-pair"><label>제공사<select name="provider">${Object.keys(providers).map(k=>opt(k,providers[k],provider)).join('')}</select></label>
+      <p>${shared?'담임은 담당 학급에서, 교과교사는 배정된 수업반에서 초안을 만들 때 사용할 수 있습니다.':'초안마다 사용할 키를 선택합니다. 개인 키는 본인만 사용할 수 있습니다.'} API 사용료는 선택한 키의 소유자에게 청구될 수 있습니다.</p>
+      ${shared||workspace.hasCourses||workspace.roles.home.length?`<form data-school="key" autocomplete="off"><div class="sch-pair"><label>제공사<select name="provider">${Object.keys(providers).map(k=>opt(k,providers[k],provider)).join('')}</select></label>
       <label>모델 ID<input name="model" value="${h(key?.model||models[provider])}" maxlength="100" required></label></div>
       <label>새 API 키<input type="password" autocomplete="new-password" placeholder="제공사에서 발급한 API 키" name="key" minlength="8" maxlength="512" required></label>
       <p>키는 학교 서버에서 암호화해 보관하며 저장한 값을 다시 표시하지 않습니다. 키를 등록해도 학생 기록은 전송되지 않습니다.</p>
@@ -409,10 +412,10 @@ const schoolUI=(()=>{
     const rows=accepted.map(s=>`<tr><td>${person(s)}</td>${steps.map(step=>{
       const r=lookup.get(s.id+':'+step.activity);
       return `<td ${column(step)}>${r?reportButton(r):`<span class="tag ${step.deadline<workspace.serverNow?'sch-late':'tag-gray'}">${step.deadline<workspace.serverNow?'기한 경과':'미제출'}</span>`}</td>`;
-    }).join('')}<td>${p.mode==='direct'?button('remove','제외',s.id):'확정'}</td></tr>`).join('');
-    return `<div class="sch-line program-summary">${button('list','← 내 운영 활동')}${plannerUI.removeButton(p,'program')}<div>참여 <b>${accepted.length} / ${p.capacity}명</b>　·　검토 대기 <b>${reports.filter(r=>r.status==='submitted').length}건</b>${p.closes?'　·　신청 마감 '+when(p.closes):''}</div></div>`+
-      box(`<details class="program-guide"><summary>활동 안내${p.mode==='direct'?' · 참여 학생 추가':''}</summary><p class="journal-text">${h(p.guide)}</p>
-        ${p.mode==='direct'?`<form data-school="add">${picker(p.grade)}${save('선택 학생 추가')}</form>`:''}</details>`)+
+    }).join('')}<td>${p.course?'수강생':p.mode==='direct'?button('remove','제외',s.id):'확정'}</td></tr>`).join('');
+    return `<div class="sch-line program-summary">${p.course?`<button type="button" class="btn btn-outline" data-course="return-class" data-id="${h(p.course)}">← 수업반으로</button>`:button('list','← 내 운영 활동')}${plannerUI.removeButton(p,'program')}<div>참여 <b>${accepted.length} / ${p.capacity}명</b>　·　검토 대기 <b>${reports.filter(r=>r.status==='submitted').length}건</b>${p.closes?'　·　신청 마감 '+when(p.closes):''}</div></div>`+
+      box(`<details class="program-guide"><summary>활동 안내${p.course?' · 관리자가 수강생 배정':p.mode==='direct'?' · 참여 학생 추가':''}</summary><p class="journal-text">${h(p.guide)}</p>
+        ${p.mode==='direct'&&!p.course?`<form data-school="add">${picker(p.grade)}${save('선택 학생 추가')}</form>`:''}</details>`)+
       settingsFor(p,steps)+(candidates.length?box('<details><summary>미선발 명단 · '+candidates.length+'명</summary>'+table(['학생','신청 시각','결과'],candidates.map(s=>`<tr><td>${person(s)}</td><td>${h(localTime(s.applied))}</td><td>미선발</td></tr>`).join(''))+'</details>'):'')+
       box(`<div class="round-toolbar"><h2>회차별 제출 현황</h2><form data-school="responses" class="response-export">
         <label><span class="sr-only">조회 및 CSV 회차</span><select name="responseRound" aria-label="조회 및 CSV 회차">${steps.map(s=>opt(s.activity,s.label,picked)).join('')}</select></label>
@@ -441,7 +444,10 @@ const schoolUI=(()=>{
     if (state.annual) {
       const rows=matched(), i=rows.findIndex(r=>r.id===state.annual.student.id);
       const link=(s,t)=>s?`<button class="btn btn-outline btn-small" data-adjacent="${h(s.id)}">${t} · ${h(s.name)}</button>`:'';
-      return `<div class="sch-line student-pager">${link(rows[i-1],'← 이전 학생')}<span>${i>=0?(i+1)+' / '+rows.length:''}</span>${i>=0?link(rows[i+1],'다음 학생 →'):''}</div>`+state.editor.view();
+      const grade=panel==='grade'&&state.annual.lead;
+      const bar=grade?courseUI.gradeBar(state.gradeCourses?'교과세특':state.editor.section()):'';
+      const content=grade&&state.gradeCourses?courseUI.gradeView(state.gradeCourses):state.editor.view();
+      return `<div class="sch-line student-pager">${link(rows[i-1],'← 이전 학생')}<span>${i>=0?(i+1)+' / '+rows.length:''}</span>${i>=0?link(rows[i+1],'다음 학생 →'):''}</div>`+bar+content;
     }
     const {home,lead}=workspace.roles;
     const gradeView=panel==='grade';
@@ -455,7 +461,7 @@ const schoolUI=(()=>{
     const toolbar=`<div class="annual-tools">
       <form data-school="roster" class="roster-filters">
         <label>${gradeView?'담당 학년 및 학급':'담임 학급'}<select name="room">${opts(choices,room)}</select></label>
-        <label>${all?'학년 전체 검색':'학생 검색'}<input type="search" data-find-student maxlength="80" value="${h(state.search||'')}" placeholder="이름·학번·아이디"></label>
+        <label>${all?'학년 전체 검색':'학생 검색'}<input type="search" data-find-student ${state.roster?"":"disabled"} maxlength="80" value="${h(state.search||'')}" placeholder="이름·학번·아이디"></label>
       </form>
       <div class="annual-downloads">${gradeView?button('grade-activities','교사별 활동',parseInt(room,10))+button('grade-work','담임 활용 현황',parseInt(room,10)):''}<a class="btn btn-outline" data-bulk="${h(room)} · ${roster.length}명" href="${h(url)}" download>${icons.download} 학생부 CSV</a>
       <a class="btn btn-outline" data-bulk="${h(room)} · ${roster.length}명" href="${h(url)}&amp;kind=reports" download>${icons.download} 보고서 CSV</a></div></div>`;
@@ -482,6 +488,7 @@ const schoolUI=(()=>{
   }
   function input(el) {state.editor?.input(el);}
   function change(input) {
+    if(input.closest('.cr'))return;
     if(input.id==='teacher-sort') return filterTeachers();
     if (state.editor&&!state.report) return state.editor.change(input);
     const f=input.form;
@@ -557,18 +564,23 @@ const schoolUI=(()=>{
   // Discard a response if the teacher navigates away while the request is in flight.
   async function load(op,params,update) {
     const current=state, seq=state.seq=(state.seq||0)+1;
+    const keepSubjects=op==='annual'&&panel==='grade'&&state.gradeCourses;
     const result=await get(op,params);
+    if (current!==state||seq!==state.seq) return;
+    const subjects=keepSubjects&&result.lead?await post('course-grade',{student:params.student}):null;
     if (current!==state||seq!==state.seq) return;
     // Home can focus the title before the asynchronous roster arrives.
     // Restore only that focus, never pull it back from another control.
     const keepTitle=document.activeElement===root.querySelector('.page-heading h1');
-    update(result); render();
+    update(result);
+    if(subjects)state.gradeCourses=subjects.classes;
+    render();
     if (keepTitle) root.querySelector('.page-heading h1')?.focus({preventScroll:true});
     root.querySelector('[data-find-student]')?.dispatchEvent(new Event('input',{bubbles:true}));
   }
   const searchText=s=>s.id+' '+s.name+' '+studentCode(s.room,s.number);
   const matched=()=> (state.roster||[]).filter(s=>searchText(s).toLowerCase().includes((state.search||'').trim().toLowerCase()));
-  const loadRoster=room=>load('roster',{room},roster=>Object.assign(state,{search:room===state.room?state.search:'',room,roster,annual:null,report:null,editor:null}));
+  const loadRoster=room=>load('roster',{room},roster=>Object.assign(state,{search:!state.room||room===state.room?state.search:'',room,roster,annual:null,report:null,editor:null}));
   function context() {
     return {room:state.room,search:state.search,scroll:state.listTop,student:state.annual?.student.id,program:state.detail?.program.id,
       round:state.focusRound,report:state.report?.current,panel,kind:state.createKind};
@@ -583,12 +595,14 @@ const schoolUI=(()=>{
   }
   async function adjacent(id) {if(matched().some(s=>s.id===id)){await loadStudent(id);window.scrollTo(0,0);}}
   const loadStudent=student=>load('annual',{student},annual=>{
+    const selectedArea=panel==='grade'&&state.editor?.section();
     if (state.annual?.student.id===student&&state.annual.home===annual.home) state.editor.update(annual);
     else {
       const editor=studentEditor(annual,{get,post,providers,localTime,lastDay,active:()=>state.editor===editor});
+      if(workspace.areas.includes(selectedArea))editor.selectSection(selectedArea);
       state.editor=editor;
     }
-    Object.assign(state,{annual,report:null});
+    Object.assign(state,{annual,report:null,gradeCourses:null});
   });
   const loadProgram=(id,focusRound=state.detail?.program.id===id?state.focusRound:'')=>load('program',{id},detail=>Object.assign(state,{detail,focusRound,report:null,picked:new Map()}));
   const loadReport=(activity,student)=>load('report',{activity,student},report=>{state.report=report;});
@@ -602,6 +616,18 @@ const schoolUI=(()=>{
     if (['ed-back','list','roster-refresh'].includes(op)&&!canLeave()) return;
     b.disabled=true;
     try {
+      if(op==='grade-section'&&panel==='grade'&&state.annual?.lead){
+        const annual=state.annual,seq=state.seq=(state.seq||0)+1;
+        if(id==='교과세특'){
+          const response=await post('course-grade',{student:annual.student.id});
+          if(current!==state||annual!==state.annual||seq!==state.seq)return;
+          state.gradeCourses=response.classes;
+        }else if(workspace.areas.includes(id)){
+          state.gradeCourses=null;
+          state.editor.selectSection(id);
+        }
+        return render();
+      }
       if (op==='audit-older'||op==='audit-new') {
         const result=await api('admin/audit',{before:Number(id)});
         if(current===state&&panel==='audit'){workspace.audit=result.rows;render();window.scrollTo(0,0);}

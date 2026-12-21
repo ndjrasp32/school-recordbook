@@ -18,7 +18,7 @@ if(shared&&fs.existsSync(path.join(pilotPath,'journal.sqlite'))){
   }catch{console.error('분리된 시험 공간을 열 수 없습니다. 운영본은 유지됩니다.');}
 }
 const files = new Map([
-  ['/', 'index.html'], ['/ui-common.js', 'ui-common.js'], ['/annual-ui.js','annual-ui.js'], ['/school-ui.js','school-ui.js'], ['/planner-ui.js','planner-ui.js'], ['/year-ui.js','year-ui.js'], ['/placement-ui.js','placement-ui.js'], ['/questions-ui.js','questions-ui.js'], ['/campus.svg','campus.svg'], ['/styles.css', 'styles.css'], ['/entry.js', 'journal-ui.js'],
+  ['/', 'index.html'], ['/ui-common.js', 'ui-common.js'], ['/annual-ui.js','annual-ui.js'], ['/course-ui.js','course-ui.js'], ['/school-ui.js','school-ui.js'], ['/planner-ui.js','planner-ui.js'], ['/year-ui.js','year-ui.js'], ['/placement-ui.js','placement-ui.js'], ['/questions-ui.js','questions-ui.js'], ['/campus.svg','campus.svg'], ['/styles.css', 'styles.css'], ['/entry.js', 'journal-ui.js'],
 
 ]);
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };

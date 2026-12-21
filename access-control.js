@@ -76,6 +76,7 @@ function lifecycle(db,actor,data) {
   } else if(op==='resume'&&a.paused) {
     db.prepare('DELETE FROM account_holds WHERE account=?').run(id);
   } else if(op==='handover'&&a.paused&&a.role==='teacher'&&(a.programs+a.classes)) {
+    if(require('./courses').assigned(db,id))fail(409,'교과 수업반에서 담당 교사를 먼저 변경하세요.');
     const next=account(db,data.to);
     if(next.paused||next.role!=='teacher'||next.id===id) fail(400,'인계받을 교사를 확인하세요.');
     const missing=db.prepare(`SELECT DISTINCT room FROM current_activities WHERE owner=? AND id NOT IN (SELECT activity FROM program_steps)

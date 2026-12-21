@@ -306,7 +306,12 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     await context.test('과제물 전송·수정·다운로드 권한과 확정 세특 자료', async () => {
       const {randomUUID,randomBytes,createHash} = require('node:crypto');
       const title = '과제물 검증 활동';
-      assert.equal((await request('api/activity',t,{...activity,title,category:'교과세특'})).status,200);
+      assert.equal((await request('api/activity',t,{...activity,title,category:'교과세특'})).status,403);
+      // Retain access to assignments created before course rosters existed.
+      const legacy=openDatabase();
+      try{legacy.prepare('INSERT INTO activities(id,owner,room,title,category,day,guide,subject) VALUES (?,?,?,?,?,?,?,?)')
+        .run(randomUUID(),'teacher',activity.room,title,'교과세특',activity.day,activity.guide,'');}
+      finally{legacy.close();}
       const task = (await get(peer)).activities.find(a => a.title===title).id;
       assert.equal((await request('api/admin/accounts',admin,{...create,id:'classmate',role:'student',rooms:['1학년 1반']})).status,201);
       const temp = await signin('classmate',create.password);
@@ -478,7 +483,7 @@ test('기존 계정·수업·기록·세션의 참조를 유지하며 DB를 한 
     require('./storage').migrate();
     for (let i=0;i<2;i++) {
       const db = openDatabase();
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version,12);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version,13);
       assert.equal(db.prepare("SELECT subject FROM activities WHERE id='task'").get().subject,'');
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
       assert.deepEqual(snapshot(db),before);

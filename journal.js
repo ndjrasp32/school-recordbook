@@ -33,6 +33,7 @@ function createJournal(options={}) {
     return db.prepare("SELECT s.expires FROM sessions s JOIN accounts a ON a.id=s.account WHERE digest=? AND expires>? AND a.role='admin' AND a.id='admin' AND a.must_change_password=0").get(key,Date.now());
   },logoutAdmin(key){db.prepare("DELETE FROM sessions WHERE digest=? AND account='admin'").run(key);}};
   const cycle=require('./year-cycle'),years=cycle.manager(db);
+  const courseImports=require('./course-import').manager(db);
   const transfers = createUploadQueue();
   const jobs = ai.createJobs(db);
   assignments.expire(db);
@@ -94,7 +95,7 @@ function createJournal(options={}) {
       }
       forms.populate(db,records);
     }
-    return { ...common, pending:teacher?0:db.prepare("SELECT count(*) n FROM participants m JOIN active_programs p ON p.id=m.program WHERE student=? AND state='pending'").get(user.id).n, planner:planner.snapshot(db,user), profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, programs:programs.listPrograms(db,user),
+    return { ...common, pending:teacher?0:db.prepare("SELECT count(*) n FROM participants m JOIN active_programs p ON p.id=m.program WHERE student=? AND state='pending'").get(user.id).n, planner:planner.snapshot(db,user), profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, hasCourses:teacher&&require('./courses').assigned(db,user.id), programs:programs.listPrograms(db,user),
       areas:programs.areas,programCategories:programs.categories,serverNow:kstMinute(),fileLimits: assignments.limits, rooms: roomsOf(user.id), subjects: teacher ? subjectsOf(db, user.id) : [], categories, activities, records, roster };
   }
 
@@ -104,6 +105,7 @@ function createJournal(options={}) {
       if (user.role !== 'teacher') reject(403, '담당 교사만 활동을 등록할 수 있습니다.');
       if (!roomsOf(user.id).includes(data.room)) reject(403, '담당 반을 확인해 주세요.');
       const category=programs.categoryOf(data,categories);
+      if(category==='교과세특')reject(403,'내 수업 · 교과세특에서 배정된 수업반을 선택하세요.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(data.day)) reject(400, '영역과 활동일을 확인해 주세요.');
       programs.checkDate(data.day,...yearSpan(db));
       const subject = field(data.subject ?? '', 80, false);
@@ -313,7 +315,7 @@ function createJournal(options={}) {
               ['활동일','활동·회차','기록 영역','상태','한 일','배운 점','계획','검토 의견','추가 질문과 답변']:programs.areas)]];
             const sections=db.prepare('SELECT area,body FROM student_sections WHERE student=?');
             const entries=db.prepare(`SELECT r.student,r.activity,a.day,a.title,a.category,r.status,r.doing,r.learning,r.next,r.feedback
-              FROM records r JOIN active_activities a ON a.id=r.activity WHERE r.student=? AND r.status!='draft' ORDER BY a.day,a.title,a.id`);
+              FROM records r JOIN active_activities a ON a.id=r.activity WHERE r.student=? AND r.status!='draft' AND a.category!='교과세특' ORDER BY a.day,a.title,a.id`);
             for (const s of people) {
               const info=[year,s.room,s.number,s.id,s.name];
               if (reports) {
@@ -380,7 +382,7 @@ function createJournal(options={}) {
           });
           return res.end(bytes);
         }
-        if (req.method !== 'POST' || !['/api/admin/year','/api/admin/placement','/api/admin/accounts','/api/admin/rooms','/api/admin/import-students','/api/admin/import-teachers','/api/admin/reset-student','/api/admin/reset-teacher','/api/admin/detail','/api/admin/summary','/api/admin/lifecycle','/api/admin/audit'].includes(route)) reject(404, '경로를 찾을 수 없습니다.');
+        if (req.method !== 'POST' || !['/api/admin/year','/api/admin/placement','/api/admin/courses','/api/admin/accounts','/api/admin/rooms','/api/admin/import-students','/api/admin/import-teachers','/api/admin/reset-student','/api/admin/reset-teacher','/api/admin/detail','/api/admin/summary','/api/admin/lifecycle','/api/admin/audit'].includes(route)) reject(404, '경로를 찾을 수 없습니다.');
         const data = await readBody(req, 96 * 1024);
         const checkAdmin=()=>{
           const active=sessionUser();
@@ -396,6 +398,7 @@ function createJournal(options={}) {
             }
           });
         }
+        if (route==='/api/admin/courses') return json(res,200,await courseImports(user,data,checkAdmin,digest(token)));
         if (route==='/api/admin/year') {
           if(data.op==='pilot-access'){
             if(!options.directory||!adminBridge())reject(403,'시험 공간의 운영 관리자만 설정할 수 있습니다.');

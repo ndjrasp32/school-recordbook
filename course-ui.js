@@ -1,0 +1,425 @@
+'use strict';
+const courseUI=(()=>{
+  let s={};
+  const reset=()=>{s={};};
+  const dirty=()=>!!(s.plan||s.editor||s.busy||s.compose||s.info&&s.body!==(s.info.history[0]?.body||''));
+  const admin=data=>api('admin/courses',data,60000);
+  const post=(op,data)=>api('school/'+op,data);
+  const box=html=>`<section class="panel journal-panel cr-block">${html}</section>`;
+  const btn=(op,label,id='',primary=false)=>`<button type="button" class="btn btn-${primary?'primary':'outline'}" data-course="${op}" data-id="${h(id)}">${h(label)}</button>`;
+  const save=label=>`<button class="btn btn-primary" type="submit">${label}</button>`;
+  const option=(id,label,current)=>`<option value="${h(id)}" ${id===current?'selected':''}>${h(label)}</option>`;
+  const line=html=>`<div class="cr-line">${html}</div>`;
+  const msg='<p role="status" class="form-message"></p>';
+  const wrap=(head,body)=>`<div class="sch-scroll"><table><thead><tr>${head.map(t=>'<th>'+t+'</th>').join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+  const person=a=>`${a.grade}-${a.room} · ${a.number}번　${a.name} (${a.id})`;
+  const crName=c=>`${c.subject} ${c.code} · ${c.term}학기`;
+  const data=()=>s.plan||workspace.courseData;
+  const term=()=>s.term||data().term||data().classes.at(-1)?.term||1;
+  const sections=()=>data().incoming||data().classes.filter(c=>c.term===term());
+  const me=()=>workspace.courseData.classes.find(c=>c.id===s.id);
+  const selectedStudent=()=>s.info?.student.id;
+  const time=t=>new Date(t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'short',timeStyle:'short'});
+  function view(){
+    if(workspace.yearPending)return box('학년도 관리에서 명단 등록과 학년도 시작을 먼저 완료하세요.');
+    if(!workspace.courseData)return box('배정 정보를 다시 불러와 주세요.');
+    return `<div class="school-ui cr">${workspace.user.role==='admin'?(s.editor?edit():overview()):teaching()}</div>`;
+  }
+  function validate(rows){
+    const problems=rows.map(()=>new Set()),seen=new Map();
+    const students=new Map(data().students.map(x=>[x.id,x])),teachers=new Set(data().teachers.map(x=>x.id));
+    function detect(key,i,text){
+      const k=JSON.stringify(key);
+      if(seen.has(k)){problems[i].add(text);problems[seen.get(k)].add(text);}
+      else seen.set(k,i);
+    }
+    rows.forEach((c,i)=>{
+      if(!teachers.has(c.teacher))problems[i].add('교사 확인');
+      if(!c.location||!c.slots)problems[i].add('장소·교시 확인');
+      if(!c.students.length)problems[i].add('명단 없음');
+      if(c.missing?.length)problems[i].add('미연결 '+c.missing.length+'명');
+      detect([c.grade,c.subject.replace(/\s/g,''),c.code.toUpperCase()],i,'분반 중복');
+      for(const a of c.students)if(students.get(a)?.grade!==c.grade)problems[i].add('계정·학년 확인');
+      for(const t of c.slots.split(/[,，\s]+/).filter(Boolean)){
+        if(!/^[월화수목금토일]([1-9]|1\d|20)$/.test(t))problems[i].add('교시 형식');
+        for(const a of [c.teacher,...c.students].filter(Boolean))detect([t,a],i,t+' '+(a===c.teacher?'교사':students.get(a)?.name||a)+' 중복');
+      }
+    });
+    return problems;
+  }
+  function overview(){
+    const d=data(),rows=sections(),checks=validate(rows),count=checks.filter(x=>x.size).length;
+    const staff=new Map(d.teachers.map(a=>[a.id,a.name]));
+    const top=s.plan?box(`<h2>${term()}학기 적용 전 검토</h2><p>${d.duplicates?'동일한 명단 '+d.duplicates+'개를 중복에서 제외했습니다. ':''}파일에 없는 기존 수업반도 유지됩니다. 수업반·담당 교사와 수강 인원을 확인하세요.</p>
+      <p>담당 교사를 바꾸면 이 수업반의 기존 보고서와 교과세특 열람 권한도 넘어갑니다. 제출 기록이 있는 학생은 제외할 수 없습니다.</p>
+      ${line(btn('discard','검토 취소')+`<button type="button" class="btn btn-primary" data-course="apply" ${count?'disabled':''}>검토한 ${rows.length}개 반 적용</button>`)}`):
+      box(`<h2>시간표와 수강 명단 불러오기</h2><p>수업 장소는 시간표에서, 수강생은 분반 명단에서 가져옵니다. 학생의 소속 학급과 담임 배정은 유지됩니다.</p>
+      <form data-course-form="import"><div class="sch-pair"><label>전체 학반 시간표 · XLSX<input name="table" type="file" accept=".xlsx" required></label>
+      <label>분반별 명단 · ZIP 여러 개 가능<input name="lists" type="file" accept=".zip" multiple required></label></div>
+      <details><summary>파일 형식과 연결 기준</summary><p>시간표 첫 시트에 학년도·학기, 학반 행과 학년-반 열, 학년별 그룹 기호가 있어야 합니다. 교시별 과목 바로 아래에 교사 이름을 넣으세요.</p>
+      <p>ZIP에는 과목명과 그룹, 분반, 수업 장소로 이름 붙인 XLSX를 담습니다. 예를 들어 기하A1_7.xlsx는 A그룹 1분반, 7반 교실입니다. 첫 행에는 학년도, 학년, 반, 번호, 성명이 필요합니다. 반과 번호는 학생의 소속 학급 기준입니다.</p>
+      <p>파일당 8MB, 합계 24MB까지 가능합니다. 일치하는 이름이 여러 개이거나 시간표와 과목명이 다르면 직접 연결하세요.</p></details>
+      ${line(save('자동 매칭 미리보기')+msg)}</form>`);
+    return top+box(`<div class="cr-head"><h2>${term()}학기 수업반 <span>${rows.length}개</span></h2>
+      ${line((s.plan?'':[1,2].map(v=>btn('term',v+'학기',v,v===term())).join(''))+btn('edit','＋ 수업반 추가',-1))}</div>
+      <div class="cr-tools"><input type="search" aria-label="수업반 검색" data-cr-find placeholder="과목·교사·분반·장소 검색">
+      <label class="cr-check"><input type="checkbox" data-cr-issues> 확인 필요 ${count}개만 보기</label></div>
+      ${rows.length?wrap(['과목 · 분반','담당 교사','수업 장소','교시','수강생','확인','수정'],rows.map((c,i)=>`<tr data-cr-row>
+      <td><b>${h(c.subject)} ${h(c.code)}</b><br>${c.grade}학년 · ${c.source?'파일':c.id?'기존':'신규'}</td>
+      <td>${h(staff.get(c.teacher)||c.rawTeacher||'미배정')}</td><td>${h(c.location||'미지정')}</td><td>${h(c.slots||'—')}</td><td>${c.students.length}명</td>
+      <td>${checks[i].size?`<span class="cr-warn">${h([...checks[i]].join(' · '))}</span>`:'<span class="cr-ok">확인됨</span>'}</td><td>${btn('edit','편집',i)}</td></tr>`).join('')):'<p class="sch-empty">시간표와 명단을 올리거나 수업반을 직접 추가하세요.</p>'}`);
+  }
+  function plan(){
+    if(s.plan)return;
+    const semester=term();
+    s.plan={...data(),term:semester,incoming:structuredClone(sections()),removed:[]};
+  }
+  function edit(){
+    const c=s.editor,d=data(),group=new Map(d.students.map(a=>[a.id,a]));
+    const input=(label,key,max)=>`<label>${label}<input name="${key}" maxlength="${max}" value="${h(c[key])}" required></label>`;
+    return box(`<div class="cr-head"><h2>${term()}학기 수업반 편집</h2>${btn('cancel-edit','목록으로')}</div>
+      <form data-course-form="edit">
+      <div class="cr-grid"><label>수강 학년<select name="grade">${workspace.school.counts.map((_,n)=>option(n+1,n+1+'학년',c.grade)).join('')}</select></label>
+      ${input('과목','subject',80)}${input('분반 기호','code',20)}
+      ${input('수업 장소','location',60)}${input('교시 · 예시 월1 수3','slots',150)}
+      <label>담당 교사<select name="teacher" required>${option('','교사 선택',c.teacher)+d.teachers.map(t=>option(t.id,t.name+' ('+t.id+')',c.teacher)).join('')}</select></label></div>
+      ${c.source?`<p>시간표 원문　${h(c.rawSubject||'과목 미확인')} · ${h(c.rawTeacher||'교사 미확인')}</p>`:''}
+      <h3>수강생 ${c.students.length}명</h3><p>학생 옆의 학급은 소속 학급입니다. 수업 장소를 바꿔도 명단은 바뀌지 않습니다.</p>
+      ${(c.missing||[]).map((m,i)=>`<div class="cr-missing">${h(m.room+'반 '+m.number+'번 '+m.name)} · 미연결
+        ${btn('resolve','대상 찾기',i)}${btn('exclude','이 행 제외',i)}</div>`).join('')}
+      <label>${s.resolve!=null?'미연결 학생 '+h(c.missing[s.resolve].name)+'의 계정 선택':'수강생 추가'}<input type="search" data-cr-search placeholder="이름·학번·아이디 검색"></label>
+      <div data-cr-hits></div><div class="cr-chips">${c.students.map((a,i)=>btn('remove',(group.has(a)?person(group.get(a)):a+' · 계정 확인')+' ×',i)).join('')}</div>
+      ${line(save('검토 목록에 반영')+btn('cancel-edit','취소')+(s.index>=0?btn('remove-class','이 수업반 제외'):'')+msg)}</form>`);
+  }
+  function search(input){
+    const q=input.value.trim().toLowerCase(),c=s.editor;
+    root.querySelector('[data-cr-hits]').innerHTML=q?data().students.filter(a=>a.grade===c.grade&&!c.students.includes(a.id)&&
+      (person(a)+' '+a.grade+String(a.room).padStart(2,'0')+String(a.number).padStart(2,'0')).toLowerCase().includes(q))
+      .slice(0,25).map(a=>btn('add',person(a),a.id)).join('')||'<p>일치하는 미등록 수강생이 없습니다.</p>':'';
+  }
+  async function transfer(kind,files,note){
+    const current=s;
+    const {job}=await admin({op:'begin',kind,sizes:files.map(f=>f.size)});
+    try{
+      for(let i=0;i<files.length;i++){
+        const f=files[i];
+        for(let offset=0;offset<f.size;offset+=55296){
+          if(current!==s)throw Error('전송을 취소했습니다.');
+          if(note)note.textContent=`${i+1} / ${files.length} 파일 · ${Math.floor(100*offset/f.size)}%`;
+          const b=new Uint8Array(await f.slice(offset,offset+55296).arrayBuffer());
+          await admin({op:'part',job,index:i,offset,chunk:btoa(String.fromCharCode(...b))});
+        }
+      }
+      if(current!==s)throw Error('전송을 취소했습니다.');
+      if(note)note.textContent='명단과 시간표를 대조하는 중입니다.';
+      return await admin({op:'finish',job});
+    }catch(e){await admin({op:'cancel',job}).catch(()=>{});throw e;}
+  }
+
+
+  const lessonSummary=c=>`<p>${c.term}학기 · ${c.grade}학년 · 수업 장소 <b>${h(c.location)}</b> · ${h(c.slots)} · 수강생 ${c.students.length}명</p>`;
+  function teaching(){
+    const c=me(),classes=data().classes;
+    if(!c)return box(`<h2>담당 수업반 <span>${classes.length}개</span></h2>
+      ${classes.length?wrap(['학기','과목 · 분반','수업 장소','교시','수강생','수합 활동','교과세특 저장',''],classes.map(a=>`<tr>
+        <td>${a.term}학기</td><td><b>${h(a.subject)} ${h(a.code)}</b><br>${a.grade}학년</td><td>${h(a.location)}</td><td>${h(a.slots)}</td>
+        <td>${a.students.length}명</td><td>${a.work.length}건</td><td>${a.saved} / ${a.students.length}명</td><td>${btn('open','수업 열기',a.id,true)}</td></tr>`).join('')):
+        '<p>아직 배정된 수업반이 없습니다. 관리자가 교과 수업반에 담당 교사와 수강생을 등록하면 여기에 표시됩니다.</p>'}`);
+    if(s.info)return writer(c);
+    if(s.compose){
+      const end=schoolUI.lastDay(),today=defaultActivityDay();
+      const day=c.term===2&&today===workspace.school.from?workspace.school.year+'-09-01':today;
+      const due=new Date(Math.min(Date.parse(day)+7*86400000,Date.parse(end))).toISOString().slice(0,10)+'T17:00';
+      return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)} · 자료 수합</h2>${btn('back','수업반으로')}</div>${lessonSummary(c)}
+        <form data-course-form="request"><label>활동명<input name="title" placeholder="탐구 과정과 결과 돌아보기" maxlength="100" required></label>
+        <label>학생 안내<textarea name="guide" rows="3" maxlength="4000" placeholder="제출할 자료와 평가 기준을 적어 주세요." required></textarea></label>
+        <div class="cr-grid"><label>활동일<input name="day" type="date" required min="${workspace.school.from}" max="${end}" value="${day}"></label>
+        <label>최종 마감 · 한국 시간<input type="datetime-local" name="due" required value="${due}" max="${end}T23:59"></label>
+        <label>최종 보고서 첨부<select name="fileMode"><option value="optional">선택</option><option value="required">필수</option><option value="none">받지 않음</option></select></label></div>
+        <details><summary>중간 보고와 추가 질문 설정</summary>
+        <label>중간 보고 마감 · 한 줄에 한 회차<textarea name="rounds" rows="2" placeholder="${day} 15:00"></textarea></label>
+        <p>중간 보고가 없으면 비워 두세요. 기본 문항은 한 일, 배운 점, 향후 계획입니다.</p>
+        <label>최종 보고에 추가할 질문 · 한 줄에 한 문항<textarea name="questions" rows="3" placeholder="처음 세운 가설을 어떤 이유로 수정했나요?"></textarea></label></details>
+        <p>이 수업반의 수강생 ${c.students.length}명에게만 제출 일정이 공개됩니다.</p>${line(save('수합 시작')+btn('back','취소')+msg)}</form>`);
+    }
+    return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)}</h2>${btn('all','전체 수업반')}</div>${lessonSummary(c)}
+      <div class="cr-head"><h3>수합 활동 ${c.work.length}건</h3>${btn('compose','＋ 자료 수합 요청','',true)}</div>
+      ${c.work.length?wrap(['활동','최종 마감','검토 대기','확정 보고서',''],c.work.map(w=>`<tr>
+      <td>${h(w.title)}</td><td>${h(w.due.replace('T',' '))}</td><td><b class="${w.waiting?'cr-warn':''}">${w.waiting}건</b></td>
+      <td>${w.approved}건</td><td>${btn('review','제출 검토',w.id)}</td></tr>`).join('')):'<p>수합 요청을 만들면 학생의 제출 캘린더에 표시됩니다.</p>'}`)+
+      box(`<div class="cr-head"><h2>학생별 교과세특</h2>${btn('csv','저장본 CSV')}</div>
+      <p>소속 학급은 학생의 원래 반입니다. 같은 수업반에서 확정한 보고서를 여러 건 선택해 작성할 수 있습니다.</p>
+      <input type="search" aria-label="수강생 검색" data-cr-find placeholder="이름·아이디·소속 학급 검색">
+      ${wrap(['소속 학급','번호','학생','아이디','저장 상태',''],c.students.map(a=>`<tr data-cr-row>
+      <td>${h(a.grade+'-'+a.room)}</td><td>${h(a.number)}</td><td><b>${h(a.name)}</b></td><td>${h(a.id)}</td>
+      <td>${a.saved?'<span class="cr-ok">저장됨</span>':'미작성'}${a.paused?' · 계정 중지':''}</td><td>${btn('student','근거 · 작성',a.id)}</td></tr>`).join(''))}`);
+  }
+  function report(r,readOnly=false){
+    return `<details class="cr-report"><summary>${h(r.title)}　·　${h(r.day)}　${h(states[r.status])}</summary>
+      ${[['한 일',r.doing],['배운 점',r.learning],['향후 계획',r.next],['교사 평가',r.feedback]].filter(x=>x[1]).map(([k,v])=>`<p><b>${k}</b><br>${h(v)}</p>`).join('')}
+      ${reportQuestions.review(r)}${r.attachments?.length?readOnly?'<p>첨부 '+r.attachments.length+'개</p>':attachmentList(r.attachments):''}</details>`;
+  }
+  function documentParts(r){
+    return (r.attachments||[]).filter(f=>['application/pdf','application/hwp+zip'].includes(f.mediaType)).map(f=>{
+      const d=s.docs.get(f.id);
+      if(!d)return btn('extract','본문 선택 · '+f.name,f.id);
+      return `<details open class="cr-parts"><summary>${h(f.name)} · 전송할 구간 선택</summary>
+        ${d.chunks.map((p,i)=>`<label class="cr-check"><input type="checkbox" data-cr-doc="${h(f.id)}" value="${i}" ${d.parts.has(i)?'checked':''}><span><b>${h(p.label)}</b><br>${h(p.text)}</span></label>`).join('')}
+        ${d.skipped?'<p>처리 한도로 일부 내용을 생략했습니다.</p>':''}</details>`;
+    }).join('');
+  }
+  function writer(c){
+    const {student:a,reports,history,draft}=s.info,keys=['personal','shared'].filter(k=>workspace.ai[k]);
+    const proof=s.preview;
+    const ai=workspace.trial?'<p>시험 공간에서는 외부 AI 전송이 꺼져 있습니다.</p>':!keys.length?
+      '<p>학교 공용 키 또는 내 AI 설정에서 등록한 키가 있으면 초안을 만들 수 있습니다.</p>':
+      `<label class="cr-check"><input type="checkbox" data-cr-extra ${s.extra?'checked':''}>추가 질문과 답변 포함</label>
+      <label>AI 연결<select data-cr-source>${keys.map(k=>option(k,(k==='shared'?'학교 공용':'내 키')+' · '+workspace.ai[k].model,s.source)).join('')}</select></label>
+      ${btn('preview','AI 전송 내용 확인','',true)}
+      ${proof?`<div class="cr-proof"><h3>전송 전 확인 · ${h(proof.model)}</h3><p>보고서 ${proof.reports}건 · 첨부 ${proof.documents}개</p>
+      <pre>${h(proof.prompt)}</pre><p>개인정보가 남아 있는지 확인하세요. 원본 파일은 보내지 않습니다. 최근 AI 초안은 담당 학년부장도 볼 수 있습니다.</p>
+      <label class="cr-check"><input type="checkbox" data-cr-confirm>위 내용을 선택한 외부 AI에 보내는 데 동의합니다.</label>
+      ${btn('generate','교과세특 초안 만들기','',true)}</div>`:''}`;
+    return box(`<div class="cr-head"><h2>${h(a.name)} · ${h(c.subject+' '+c.code)}</h2>${btn('back','수업반으로')}</div>
+      <p>소속 ${h(a.room)} ${a.number}번　·　수업 장소 ${h(c.location)}　·　${c.term}학기</p>`)+
+      `<div class="cr-split">${box(`<h2>수업 근거 <span>확정 ${reports.length}건</span></h2>
+        ${reports.length?`<p>이번 수업반에서 확정한 보고서를 골라 주세요. PDF·HWPX는 직접 선택한 본문만 포함합니다.</p>
+        ${line(btn('pick','모두 선택')+btn('clear','선택 해제'))}
+        ${reports.map(r=>`<div class="cr-item"><div><input type="checkbox" aria-label="${h(r.title)} 선택" data-cr-pick="${h(r.activity)}" ${s.picked.has(r.activity)?'checked':''}>${report(r)}</div>${documentParts(r)}</div>`).join('')}${ai}`:
+        '<p>확정된 보고서가 없습니다. 제출 검토에서 보고서를 확정하면 AI 근거로 선택할 수 있습니다.</p>'}`)}
+      ${box(`<h2>교과세특 작성</h2>${draft?`<div class="cr-draft"><h3>최근 AI 초안 · 미검토 원문</h3><p>${h(draft.body)}</p>
+        ${line(btn('take','편집창에 넣기')+btn('append','뒤에 추가'))}</div>`:''}
+        <form data-course-form="save"><label>${history.length?'저장본 v'+history[0].version+' · '+h(time(history[0].updated)):'아직 저장한 문장이 없습니다.'}
+        <textarea rows="10" maxlength="6000" name="body" data-cr-body required>${h(s.body)}</textarea></label>
+        ${line(save('검토한 문장 저장')+`<span data-cr-bytes>${new TextEncoder().encode(s.body).length} 바이트</span>`+msg)}</form>
+        ${history.length?`<details><summary>저장 이력 ${history.length}개</summary>${history.map(v=>`<p><b>v${v.version} · ${h(time(v.updated))}</b><br>${h(v.body)}</p>${btn('prior','편집창으로 복사',v.version)}`).join('')}</details>`:''}`)}</div>`;
+  }
+  function gradeBar(current){
+    return `<div class="cr-line cr-tabs" aria-label="학년부장 영역별 조회">${[...workspace.areas,'교과세특'].map((a,i)=>`<button type="button" data-do="grade-section" data-id="${h(a)}" aria-pressed="${a===current}" class="btn btn-${a===current?'primary':'outline'}">${['자율','진로','행발','교과세특'][i]}</button>`).join('')}</div>`;
+  }
+  function gradeView(classes){
+    const subjects=[...new Set(classes.map(c=>c.subject))];
+    return `<div class="cr">${box(`<div class="cr-head"><h2>교과세특 · 조회 전용</h2><button type="button" class="btn btn-outline" data-do="ed-back">학급 명단</button></div>
+      ${classes.length?`<div class="sch-pair"><label>과목<select data-cr-subject><option value="">모든 과목</option>${subjects.map(a=>option(a,a)).join('')}</select></label>
+      <label>학기 · 수업반<select data-cr-class><option value="">전체 수업반</option>${classes.map((c,i)=>`<option value="${i}" data-subject="${h(c.subject)}">${h(c.legacy?c.subject+' · 이전 활동':crName(c))} · ${h(c.teacher)}</option>`).join('')}</select></label></div>`:'<p>교과 수강 내역과 제출 기록이 없습니다.</p>'}`)}
+      ${classes.map((c,i)=>`<section class="panel journal-panel cr-block" data-cr-lesson="${i}" data-subject="${h(c.subject)}">
+      <h3>${h(c.legacy?c.subject+' · 이전 활동':crName(c))}　·　${h(c.teacher)} 교사</h3>
+      <div class="cr-split"><div><b>교사 저장본</b><p>${h(c.body||'저장된 문장이 없습니다.')}</p></div><div class="cr-draft"><b>최근 AI 초안 · 미검토 원문</b>
+      <p>${h(c.draft||'생성된 초안이 없습니다.')}</p></div></div>
+      ${c.tasks?.length?`<h3>활동 안내 · 회차 ${c.tasks.length}건</h3>${c.tasks.map(t=>`<details><summary>${h(t.title+' · '+t.label)} · ${h(t.deadline.replace('T',' '))} 마감</summary><p>${h(t.guide)}</p>${t.questions.map(q=>'<p>추가 질문　'+h(q)+'</p>').join('')}</details>`).join('')}`:''}
+      <h3>제출 보고서 ${c.reports.length}건</h3>${c.reports.map(r=>report(r,true)).join('')}</section>`).join('')}</div>`;
+  }
+
+
+  function syncEdit(form){
+    const {subject,grade,code,teacher,location,slots}=Object.fromEntries(new FormData(form));
+    Object.assign(s.editor,{subject:subject.trim(),grade:+grade,code:code.trim().toUpperCase(),teacher,location:location.trim(),slots:slots.trim()});
+  }
+  function redraw(top=false){
+    render();
+    if(top)window.scrollTo(0,0);
+  }
+  async function submit(form){
+    if(s.busy)return;
+    const current=s,op=form.dataset.courseForm,f=new FormData(form),v=Object.fromEntries(f);
+    const button=form.querySelector('button[type=submit]'),note=form.querySelector('.form-message');
+    if(button)button.disabled=true;
+    current.busy=true;
+    try{
+      if(op==='import'){
+        const result=await transfer('files',[v.table,...f.getAll('lists')],note);
+        if(current!==s)return;
+        s.plan={...result,removed:[]};s.term=result.term;
+        redraw(true);
+      }
+      if(op==='edit'){
+        syncEdit(form);
+        plan();
+        if(s.index===-1)s.plan.incoming.push(s.editor);
+        else s.plan.incoming[s.index]=s.editor;
+        s.editor=null;redraw(true);
+      }
+      if(op==='request'){
+        const c=me();
+        const split=v=>v.split(/\r?\n/).map(q=>q.trim()).filter(Boolean);
+        const steps=[...split(v.rounds).map(d=>d.replace(/\s+/,'T')),v.due].map(deadline=>({deadline}));
+        const questions=split(v.questions).map(label=>({type:'long',label,scope:'final',required:false}));
+        await post('course-request',{course:c.id,revision:c.revision,title:v.title,guide:v.guide,day:v.day,fileMode:v.fileMode,questions,steps});
+        if(current!==s)return;
+        s.compose=false;await refresh();notify('수강생에게 제출 일정을 공개했습니다.');
+      }
+      if(op==='save'){
+        const info=s.info;
+        await post('course-save',{course:s.id,student:selectedStudent(),revision:info.course.revision,version:info.history[0]?.version||0,body:v.body});
+        if(current!==s)return;
+        const c=me(),a=c.students.find(a=>a.id===selectedStudent());
+        if(!a.saved){a.saved=1;c.saved++;}
+        await openEvidence(a.id);notify('교과세특을 새 버전으로 저장했습니다.');
+      }
+    }catch(e){if(current===s){if(note)note.textContent=e.message;failed(e);}}
+    finally{current.busy=false;if(button)button.disabled=false;}
+  }
+  async function openEvidence(student){
+    const current=s,info=await post('course-evidence',{course:s.id,student});
+    if(current!==s)return;
+    Object.assign(s,{info,body:info.history[0]?.body||'',picked:new Set(),docs:new Map(),extra:false,source:workspace.ai.personal?'personal':'shared',preview:null});
+    redraw(true);
+  }
+  function payload(){
+    const documents=[];
+    for(const r of s.info.reports)if(s.picked.has(r.activity))for(const f of r.attachments||[]){
+      const d=s.docs.get(f.id);
+      if(d?.parts.size)documents.push({id:f.id,proof:d.proof,parts:[...d.parts].sort((a,b)=>a-b)});
+    }
+    return {course:s.id,student:selectedStudent(),area:'교과세특',source:s.source,includeExtra:s.extra,
+      reportIds:[...s.picked],observationIds:[],documents};
+  }
+  async function action(b){
+    if(s.busy)return;
+    const current=s,{course:op,id}=b.dataset;
+    current.busy=true;b.disabled=true;
+    try{
+      if(op==='term'){s.term=+id;return redraw();}
+      if(op==='edit'){
+        s.index=+id;s.resolve=null;
+        s.editor=+id===-1?{grade:1,term:term(),subject:'',code:'',location:'',slots:'',teacher:'',students:[],missing:[]}:structuredClone(sections()[+id]);
+        return redraw(true);
+      }
+      if(op==='cancel-edit'){s.editor=null;return redraw(true);}
+      if(op==='discard'){
+        if(confirm('검토 중인 변경 사항을 버릴까요?')){reset();await refresh();}
+        return;
+      }
+      if(op==='remove-class'){
+        if(!confirm('이 수업반을 이번 적용 목록에서 제외할까요?'))return;
+        plan();
+        const [row]=s.plan.incoming.splice(s.index,1);
+        if(row.id)s.plan.removed.push(row.id);
+        s.editor=null;return redraw(true);
+      }
+      if(['add','remove','exclude','resolve'].includes(op)){
+        syncEdit(b.form);
+        const c=s.editor;
+        if(op==='resolve'){
+          s.resolve=+id;redraw();
+          const input=root.querySelector('[data-cr-search]');
+          input.value=c.missing[+id].name;input.focus();search(input);return;
+        }
+        if(op==='add'&&!c.students.includes(id)){
+          c.students.push(id);
+          if(s.resolve!=null)c.missing.splice(s.resolve,1);
+        }
+        if(op==='remove')c.students.splice(+id,1);
+        if(op==='exclude'&&confirm('이 행을 수강 명단에서 제외할까요?'))c.missing.splice(+id,1);
+        s.resolve=null;return redraw();
+      }
+      if(op==='apply'){
+        const d=s.plan;
+        if(validate(sections()).some(a=>a.size))throw Error('확인할 항목을 먼저 수정하세요.');
+        const classes=d.incoming.map(({id,grade,subject,code,location,slots,teacher,students})=>({id,grade,subject,code,location,slots,teacher,students}));
+        const changed=classes.filter(c=>c.id&&d.classes.find(x=>x.id===c.id)?.teacher!==c.teacher).length;
+        if(!confirm(`${d.year}학년도 ${d.term}학기 ${classes.length}개 수업반을 적용할까요?\n담당 교사 변경 ${changed}건 · 수업반 제외 ${d.removed.length}건\n기존 수합 활동의 담당자와 수강생도 함께 변경됩니다.`))return;
+        const reply=await transfer('save',[new Blob([JSON.stringify({token:d.token,year:d.year,term:d.term,classes,removed:d.removed,confirm:true})])]);
+        if(current!==s)return;
+        s={term:d.term};await refresh();notify(`수업반 ${reply.classes}개 · 수강 배정 ${reply.total}건을 적용했습니다.`);return;
+      }
+      if(op==='return-class'){
+        if(!schoolUI.canLeave())return;
+        schoolUI.reset();s.id=id;panel='courses';await refresh();return;
+      }
+      if(op==='open'){s.id=id;return redraw(true);}
+      if(op==='all'){reset();return redraw(true);}
+      if(op==='compose'){s.compose=true;return redraw(true);}
+      if(op==='back'){
+        if((s.info&&s.body!==(s.info.history[0]?.body||'')||s.compose)&&!confirm('저장하지 않은 내용을 버리고 돌아갈까요?'))return;
+        s={id:s.id};return redraw(true);
+      }
+      if(op==='review'){
+        schoolUI.reset();panel='programs';await refresh();
+        if(panel==='programs')await schoolUI.loadProgram(id);
+        return;
+      }
+      if(op==='csv'){
+        if(!confirm('학생 정보와 최근 저장본이 포함된 CSV를 내려받을까요?'))return;
+        const {rows}=await post('course-export',{course:s.id});
+        if(current===s)yearUI.csv('교과세특-'+data().year+'-'+me().code,rows);
+        return;
+      }
+      if(op==='student')return await openEvidence(id);
+      if(op==='pick'||op==='clear'){
+        s.picked=new Set(op==='pick'?s.info.reports.map(r=>r.activity):[]);s.preview=null;return redraw();
+      }
+      if(op==='extract'){
+        const d=await post('report-text',{student:selectedStudent(),id});
+        if(current!==s)return;
+        s.docs.set(id,{...d,parts:new Set()});s.preview=null;return redraw();
+      }
+      if(op==='preview'){
+        if(!s.picked.size)throw Error('확정된 보고서를 하나 이상 선택하세요.');
+        const request=payload(),proof=await post('preview',request);
+        if(current!==s||JSON.stringify(payload())!==JSON.stringify(request))return;
+        s.preview=proof;redraw();root.querySelector('.cr-proof').scrollIntoView({block:'nearest'});return;
+      }
+      if(op==='generate'){
+        if(!root.querySelector('[data-cr-confirm]')?.checked)throw Error('전송 내용 확인 후 동의해 주세요.');
+        b.textContent='초안 생성 중…';
+        const result=await post('generate',{...payload(),hash:s.preview.hash,confirm:true});
+        for(let i=0;i<105&&current===s;i++){
+          await new Promise(resolve=>setTimeout(resolve,1000));
+          if(current!==s)return;
+          const job=await post('job',{id:result.id});
+          if(current!==s)return;
+          if(job.state==='done'){
+            s.info.draft={body:job.text};s.preview=null;redraw();notify('새 초안을 저장했습니다. 편집 중인 문장은 유지됩니다.');return;
+          }
+          if(job.state==='failed')throw Error('초안 생성에 실패했습니다. 연결과 배정을 확인하세요.');
+        }
+        if(current===s)throw Error('응답이 늦어지고 있습니다. 잠시 뒤 학생 기록을 다시 확인하세요.');
+      }
+      if(['take','append','prior'].includes(op)){
+        const body=op==='prior'?s.info.history.find(v=>v.version===+id).body:s.info.draft.body;
+        if(op!=='append'&&s.body.trim()&&!confirm('현재 편집창의 문장을 바꿀까요? 저장 이력은 유지됩니다.'))return;
+        s.body=op==='append'?[s.body,body].filter(Boolean).join('\n'):body;
+        redraw();root.querySelector('[data-cr-body]').focus();
+      }
+    }finally{current.busy=false;b.disabled=false;if(op==='generate')b.textContent='교과세특 초안 만들기';}
+  }
+  document.addEventListener('input',e=>{
+    const el=e.target;
+    if(el.matches('[data-cr-body]')){
+      s.body=el.value;
+      root.querySelector('[data-cr-bytes]').textContent=new TextEncoder().encode(s.body).length+' 바이트';
+    }
+    if(el.matches('[data-cr-search]')){syncEdit(el.form);search(el);}
+    if(el.matches('[data-cr-find],[data-cr-issues]')){
+      const q=root.querySelector('[data-cr-find]').value.trim().toLowerCase();
+      const issues=root.querySelector('[data-cr-issues]')?.checked;
+      root.querySelectorAll('[data-cr-row]').forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(q)||!!issues&&!row.querySelector('.cr-warn'));
+    }
+  });
+  document.addEventListener('change',e=>{
+    const el=e.target;
+    if(el.matches('[data-cr-subject],[data-cr-class]')){
+      const subject=root.querySelector('[data-cr-subject]').value,section=root.querySelector('[data-cr-class]');
+      if(el!==section)section.value='';
+      for(const o of section.options)o.hidden=!!(o.value&&subject&&o.dataset.subject!==subject);
+      root.querySelectorAll('[data-cr-lesson]').forEach(row=>row.hidden=!!((subject&&subject!==row.dataset.subject)||(section.value&&section.value!==row.dataset.crLesson)));
+    }
+    if(el.matches('[data-course-form="edit"] [name=grade]')){
+      syncEdit(el.form);search(root.querySelector('[data-cr-search]'));
+    }
+    if(!el.matches('[data-cr-pick],[data-cr-doc],[data-cr-source],[data-cr-extra]'))return;
+    if(el.hasAttribute('data-cr-pick'))s.picked[el.checked?'add':'delete'](el.dataset.crPick);
+    if(el.hasAttribute('data-cr-doc')){
+      s.docs.get(el.dataset.crDoc).parts[el.checked?'add':'delete'](+el.value);
+      if(el.checked){
+        const check=el.closest('.cr-item').querySelector('[data-cr-pick]');
+        check.checked=true;s.picked.add(check.dataset.crPick);
+      }
+    }
+    if(el.hasAttribute('data-cr-source'))s.source=el.value;
+    if(el.hasAttribute('data-cr-extra'))s.extra=el.checked;
+    s.preview=null;root.querySelector('.cr-proof')?.remove();
+  });
+  return {view,dirty,reset,submit,action,gradeBar,gradeView};
+})();

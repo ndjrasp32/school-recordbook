@@ -67,7 +67,7 @@ function configure(db, data) {
   if (year!==old.year && db.prepare('SELECT 1 FROM annual_closures LIMIT 1').get())
     reject(409,'입학·진급 메뉴에서 다음 학년도로 전환하세요.');
   if (year!==old.year && db.prepare(`SELECT 1 FROM activities UNION ALL SELECT 1 FROM observations
-    UNION ALL SELECT 1 FROM student_sections LIMIT 1`).get()) reject(409,'활동이나 학생부가 있는 학년도는 변경할 수 없습니다.');
+    UNION ALL SELECT 1 FROM student_sections UNION ALL SELECT 1 FROM courses LIMIT 1`).get()) reject(409,'활동이나 학생부가 있는 학년도는 변경할 수 없습니다.');
   const used = db.prepare(`SELECT room FROM memberships UNION SELECT scope FROM staff_roles WHERE kind='home'
     UNION SELECT room FROM current_activities`).all();
   const next=new Set(counts.flatMap((n,g)=>Array.from({length:n},(_,i)=>(g+1)+'학년 '+(i+1)+'반')));
@@ -105,13 +105,14 @@ function assign(db, data) {
   for (const kind of ['home','lead']) for (const scope of new Set(data[kind])) put.run(id,kind,String(scope));
 }
 
-function create(db, user, data) {
+function create(db, user, data, course=false) {
   const {grade,mode,capacity,day,steps}=data;
   const category=categoryOf(data);
+  if(!course&&category==='교과세특')reject(403,'내 수업 · 교과세특에서 배정된 수업반을 선택하세요.');
   const school=structure(db);
   const title=field(data.title,160), guide=field(data.guide,4000), subject=field(data.subject??'',80,false);
   checkDate(day,school.from,school.until);
-  if (subject && !subjectsOf(db,user.id).includes(subject)) reject(400,'기록 영역 또는 담당 교과목을 확인하세요.');
+  if (!course && subject && !subjectsOf(db,user.id).includes(subject)) reject(400,'기록 영역 또는 담당 교과목을 확인하세요.');
   if (!Number.isInteger(grade)||grade<0||grade>school.counts.length||!['direct','first','select'].includes(mode))
     reject(400,'참여 대상과 모집 방식을 확인하세요.');
   if (!Number.isInteger(capacity)||capacity<1||capacity>10000) reject(400,'정원은 1~10,000명입니다.');
@@ -148,7 +149,7 @@ function create(db, user, data) {
 }
 
 function ownProgram(db,user,id) {
-  const row=db.prepare('SELECT * FROM active_programs WHERE id=? AND owner=?').get(field(id,80),user.id);
+  const row=db.prepare('SELECT *, (SELECT course FROM course_programs WHERE program=active_programs.id) AS course FROM active_programs WHERE id=? AND owner=?').get(field(id,80),user.id);
   if (!row) reject(404,'운영 중인 활동을 찾을 수 없습니다.');
   return row;
 }
@@ -165,6 +166,7 @@ function enroll(db,user,data) {
   const p=applying ? db.prepare("SELECT * FROM active_programs WHERE id=? AND mode!='direct'").get(field(data.program,80))
     : ownProgram(db,user,data.program);
   if (!p) reject(404,'모집 활동을 찾을 수 없습니다.');
+  if(p.course)reject(403,'수업반 명단은 관리자가 교과 수업반에서 변경합니다.');
   const ids=applying?[user.id]:data.students;
   if (!Array.isArray(ids)||!ids.length||ids.length>10000) reject(400,'학생을 선택하세요.');
   if (applying && kstMinute()>p.closes) reject(409,'신청 기한이 지났습니다.');
@@ -306,8 +308,8 @@ function annualRoster(db,user,room) {
   const grade=whole?Number(whole[1]):db.prepare('SELECT grade FROM school_rooms WHERE room=?').get(room)?.grade;
   if (!(scope.lead.includes(grade)||(!whole&&scope.home.includes(room)))) reject(403,'담당 학급 또는 학년을 선택하세요.');
   return db.prepare(`SELECT a.id,a.name,sp.number,m.room,
-    (SELECT count(*) FROM participants p JOIN active_programs ap ON ap.id=p.program WHERE p.student=a.id AND state='accepted') AS programs,
-    (SELECT count(*) FROM records r JOIN active_activities act ON act.id=r.activity WHERE student=a.id AND status!='draft') AS reports,
+    (SELECT count(*) FROM participants p JOIN active_programs ap ON ap.id=p.program WHERE p.student=a.id AND state='accepted' AND ap.category!='교과세특') AS programs,
+    (SELECT count(*) FROM records r JOIN active_activities act ON act.id=r.activity WHERE student=a.id AND status!='draft' AND act.category!='교과세특') AS reports,
     (SELECT count(*) FROM student_sections WHERE student=a.id AND body!='') AS sections
     FROM memberships m JOIN accounts a ON a.id=m.account LEFT JOIN student_profiles sp ON sp.account=a.id
     JOIN school_rooms c ON c.room=m.room
@@ -319,14 +321,14 @@ function annual(db,user,id) {
   const {row,home,lead}=staffAccess(db,user.id,id);
   if (!home && !lead) reject(403,'담임 또는 학년부장 권한이 필요합니다.');
   const programs=db.prepare(`SELECT p.id,p.title,p.category,p.day,t.name teacher FROM active_programs p
-    JOIN participants m ON m.program=p.id JOIN accounts t ON t.id=p.owner WHERE m.student=? AND m.state='accepted'
+    JOIN participants m ON m.program=p.id JOIN accounts t ON t.id=p.owner WHERE m.student=? AND m.state='accepted' AND p.category!='교과세특'
     ORDER BY p.day DESC`).all(id);
   const reports=db.prepare(`SELECT r.*,a.room,a.title,a.category,a.subject,a.day,t.name AS teacher,reviewer.name AS teacherName,
     step.program,step.label AS stepLabel,step.position,step.fileMode,
     EXISTS (SELECT 1 FROM report_edits e WHERE e.activity=r.activity AND e.student=r.student AND e.version=r.version-1 AND r.status='approved') AS amended FROM records r
     JOIN active_activities a ON a.id=r.activity JOIN accounts t ON t.id=a.owner LEFT JOIN accounts reviewer ON reviewer.id=r.reviewer
     LEFT JOIN submission_steps step ON step.activity=r.activity
-    WHERE r.student=? AND r.status!='draft' ORDER BY a.day DESC,step.position DESC,a.title,a.id`).all(id);
+    WHERE r.student=? AND r.status!='draft' AND a.category!='교과세특' ORDER BY a.day DESC,step.position DESC,a.title,a.id`).all(id);
   // An assignment belongs to a student and the entire activity, across rounds.
   const choices=new Map(db.prepare('SELECT entry,area FROM student_area_choices WHERE student=?').all(id).map(c=>[c.entry,c.area]));
   for (const item of [...programs,...reports]) {
@@ -427,6 +429,7 @@ function read(db,user,op,q) {
     return listPrograms(db,user,true);
   }
   requireRole(user,'teacher');
+  if (op==='courses') return require('./courses').list(db,user);
   if (op==='program') return detail(db,user,q.get('id'));
   if (op==='roster') return annualRoster(db,user,q.get('room'));
   if (op==='history') return sectionHistory(db,user,q);
@@ -458,6 +461,11 @@ function write(db,user,op,data) {
     return enroll(db,user,{...data,action:'apply'});
   }
   requireRole(user,'teacher');
+  if(op==='course-grade')return require('./courses').gradeView(db,user,data);
+  if(op==='course-request')return require('./courses').request(db,user,data,create);
+  if(op==='course-evidence')return require('./courses').evidence(db,user,data);
+  if(op==='course-save')return require('./courses').save(db,user,data);
+  if(op==='course-export')return require('./courses').exportRows(db,user,data);
   if(op==='change-questions'||op==='schedule') return editProgram(db,user,op,data);
   if (op==='create') return create(db,user,data);
   if (op==='launch') return launch(db,user,data);

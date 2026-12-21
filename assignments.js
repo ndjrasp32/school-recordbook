@@ -161,7 +161,10 @@ async function download(db,user,id,res) {
   const f = db.prepare(`SELECT f.id,f.name,f.size,f.student,f.activity FROM assignment_files f
     JOIN active_activities a ON a.id=f.activity JOIN records r ON r.activity=f.activity AND r.student=f.student
     WHERE f.id=? AND f.linked=1 AND (f.student=? OR (?='teacher' AND r.status!='draft'))`).get(id,user.id,user.role);
-  if (f && user.id!==f.student) reportAccess(db,user,f.activity,f.student);
+  if (f && user.id!==f.student) {
+    const rights=reportAccess(db,user,f.activity,f.student);
+    if(rights.gradeRead&&!rights.manage)reject(403,'교과세특 첨부 원본은 담당 교사만 받을 수 있습니다.');
+  }
   if (!f) reject(404,'열 수 있는 첨부 파일이 없습니다.');
   const filename = encodeURIComponent(f.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
   res.writeHead(200, {'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename=\"assignment\"; filename*=UTF-8''"+filename,
