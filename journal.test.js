@@ -230,11 +230,26 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       assert.ok((await (await request('api/admin/summary',admin,{id:'first'})).json()).links>0);
     });
     const move = (id,previousRooms,rooms) => request('api/admin/rooms',admin,{id,previousRooms,rooms});
+    const rights=async cookie=>{
+      const response=await request('api/access-state',cookie);
+      assert.equal(response.status,200);
+      assert.match(response.headers.get('cache-control'),/no-store/);
+      const result=await response.json();
+      assert.deepEqual(Object.keys(result),['stamp']);
+      assert.ok(result.stamp);
+      assert.equal(result.stamp,(await get(cookie)).accessStamp);
+      return result.stamp;
+    };
+    assert.equal((await request('api/access-state')).status,401);
+    const beforeTeacher=await rights(t),beforeStudent=await rights(s);
     assert.equal((await move('teacher',['1학년 1반'],['1학년 2반'])).status,200);
+    assert.notEqual(await rights(t),beforeTeacher);
+    assert.equal(await rights(s),beforeStudent);
     assert.equal((await move('teacher',['1학년 1반'],['1학년 3반'])).status,409);
     assert.deepEqual((await get(t)).records,[]);
     assert.equal((await move('teacher',['1학년 2반'],['1학년 1반','1학년 2반'])).status,200);
     assert.equal((await move('first',['1학년 1반'],['1학년 2반'])).status,200);
+    assert.notEqual(await rights(s),beforeStudent);
     assert.deepEqual((await get(t)).records,[]);
     assert.deepEqual((await get(otherT)).records,[]);
     assert.equal((await get(s)).records[0].status,'approved');
@@ -243,6 +258,7 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     assert.equal((await request('api/review',t,{...review,version:5})).status,404);
     assert.equal((await move('admin',[],['1학년 1반'])).status,404);
     assert.equal((await request('api/logout',s,{})).status,200);
+    assert.equal((await request('api/access-state',s)).status,401);
     assert.equal((await request('api/workspace',s)).status,401);
     await context.test('교사 명단의 원자적 발급, 담당 반·교과목과 확정 기록 보존', async () => {
       const template = await request('api/teacher-template.csv');

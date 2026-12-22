@@ -1,6 +1,6 @@
 'use strict';
 
-const uiVersion='1.9.0';
+const uiVersion='1.9.1';
 let workspace;
 let selected = '';
 let studentFilter = '';
@@ -34,7 +34,7 @@ async function requestApi(route, data, options) {
     if (response.ok) throw new TypeError('응답을 확인할 수 없습니다.');
     return {error:response.status === 413 ? '요청 용량이 큽니다. 파일 크기를 확인해 주세요.' : '서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.'};
   });
-  if(response.status===401 && workspace && route!=='login') login();
+  if(response.status===401 && workspace && route!=='login' && route!=='access-state') login();
   if (!response.ok) throw Object.assign(new Error(result.error || '요청을 처리하지 못했습니다.'), { status: response.status });
   return result;
 }
@@ -56,50 +56,104 @@ window.addEventListener('beforeunload',event=>{
   if(schoolUI.hasEdits()) {event.preventDefault();event.returnValue=true;}
 });
 let sessionTimer,sessionDeadline=0,sessionEpoch=0;
-// Recheck only identity and authority. Do not reload drafts on a normal tab switch.
-let checking=null;
+// Keep student data hidden immediately. Only the explanation is delayed.
+const guard=document.createElement('dialog');
+guard.id='rights-guard';
+guard.setAttribute('aria-label','접근 권한 확인');
+guard.innerHTML='<div class="rights-progress" aria-hidden="true"></div><p role="status"></p><button type="button" id="rights-retry" class="btn btn-primary" hidden>다시 확인</button>';
+guard.addEventListener('cancel',event=>event.preventDefault());
+document.body.append(guard);
+const accessNote=guard.querySelector('p'), retryAccess=guard.querySelector('button');
+let checking=null,noticeTimer;
+function resetNotice() {
+  clearTimeout(noticeTimer);
+  accessNote.textContent='';
+  retryAccess.hidden=true;
+}
 function conceal() {
-  if(workspace?.accessStamp) document.documentElement.classList.add('rights-check');
+  if(!workspace?.accessStamp||guard.open) return;
+  guard.showModal();
+  document.documentElement.classList.add('rights-check');
+}
+function reveal() {
+  resetNotice();
+  document.documentElement.classList.remove('rights-check');
+  if(guard.open) guard.close();
+}
+function cancelCheck() {
+  checking?.abort();
+  checking=null;
+  resetNotice();
 }
 async function checkAccess(mask=false) {
-  const view=workspace;
-  if(!view?.accessStamp||document.hidden) return;
-  if(mask) conceal();
-  if(checking) return checking;
-  const epoch=sessionEpoch;
-  checking=(async()=>{
-    try {
-      const state=await api('access-state',null,7000);
-      if(epoch!==sessionEpoch||!workspace) return;
-      document.getElementById('rights-retry')?.remove();
-      if(state.stamp!==workspace.accessStamp) {
-        login();
-        notify('계정이나 담당 범위가 변경됐습니다. 다시 로그인하세요.');
-        return;
-      }
-      if(!document.hidden) document.documentElement.classList.remove('rights-check');
-    } catch(e) {
-      if(epoch!==sessionEpoch||!workspace) return;
-      if(e.status===401) {login();return;}
-      if(document.documentElement.classList.contains('rights-check')&&!document.getElementById('rights-retry')) {
-        const retry=document.createElement('button');
-        retry.className='btn btn-primary';retry.id='rights-retry';retry.textContent='연결을 확인한 후 권한 다시 확인';
-        retry.onclick=()=>checkAccess(true);document.body.append(retry);
-      }
-    } finally {checking=null;}
-  })();
-  return checking;
+  if(!workspace?.accessStamp||document.hidden) return;
+  // A poll started before returning to this tab cannot unlock it.
+  if(mask&&!guard.open) {
+    cancelCheck();
+    conceal();
+  }
+  if(checking) return;
+  // The next background check is due 30 seconds from this request, never
+  // immediately after a fresh foreground check. A tab return always checks.
+  if(mask) scheduleAccessPoll();
+  const request=new AbortController();
+  checking=request;
+  const timeout=setTimeout(()=>request.abort(),7000);
+  if(guard.open) {
+    resetNotice();
+    noticeTimer=setTimeout(()=>{accessNote.textContent='접근 권한을 확인하고 있습니다.';},2000);
+  }
+  try {
+    const state=await requestApi('access-state',null,{cache:'no-store',signal:request.signal});
+    if(checking!==request||document.hidden||!workspace) return;
+    checkSessionTime();
+    if(checking!==request) return;
+    if(request.signal.aborted) throw new Error('권한 확인 시간 초과');
+    if(state.stamp!==workspace.accessStamp) {
+      login();
+      notify('계정이나 담당 범위가 변경됐습니다. 다시 로그인하세요.');
+      return;
+    }
+    if(guard.open) reveal();
+  } catch(error) {
+    if(checking!==request||!workspace) return;
+    if(error.status===401||error.status===403) {login();return;}
+    if(guard.open) {
+      clearTimeout(noticeTimer);
+      accessNote.textContent='연결이 지연되고 있어요. 인터넷 연결을 확인해 주세요.';
+      retryAccess.hidden=false;
+    }
+  } finally {
+    clearTimeout(timeout);
+    if(checking===request) checking=null;
+  }
 }
-document.addEventListener('visibilitychange',()=>document.hidden?conceal():checkAccess(true));
-window.addEventListener('focus',()=>checkAccess(true));
-setInterval(()=>checkAccess(false),30000);
+retryAccess.onclick=()=>checkAccess(true);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden) {
+    cancelCheck();
+    conceal();
+  } else {
+    checkSessionTime();
+    checkAccess(true);
+  }
+});
+window.addEventListener('focus',()=>{
+  checkSessionTime();
+  checkAccess(true);
+});
+let accessPoll;
+function scheduleAccessPoll() {
+  clearInterval(accessPoll);
+  accessPoll=setInterval(()=>checkAccess(false),30000);
+}
+scheduleAccessPoll();
 function checkSessionTime(){
   if (workspace&&sessionDeadline&&Date.now()>=sessionDeadline) {
     login();
     notify('로그인 시간이 만료되었습니다. 다시 로그인하세요.');
   }
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden) checkSessionTime();});
 function login() {
   sessionEpoch++;
   plannerUI.reset();
@@ -108,8 +162,9 @@ function login() {
   document.querySelector('#modal-root').replaceChildren();
   document.querySelector('#toast').classList.remove('show');
   workspace = null;accountSummary=null;
-  document.documentElement.classList.remove('rights-check');
-  document.getElementById('rights-retry')?.remove();
+  cancelCheck();
+  document.querySelectorAll('body > dialog.q-modal').forEach(dialog=>dialog.remove());
+  reveal();
   issuedCredentials = []; resetTarget = ''; accountQuery = ''; accountOrder = 'class'; accountRole = ''; accountPage = 0;
   editingAccount = '';
   selected = '';
@@ -620,6 +675,7 @@ async function downloadUsagePdf(button) {
 }
 
 function render() {
+  if(document.hidden) conceal();
   if (workspace.passwordChangeRequired) {
     root.innerHTML = firstPasswordPage();
     return;
