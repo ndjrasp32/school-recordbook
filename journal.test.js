@@ -65,16 +65,41 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     }
     const page=await request('');
     assert.match(page.headers.get('cache-control'),/no-store/);
-    const assets=Array.from((await page.text()).matchAll(/(?:src|href)="([^"]+)"/g),m=>m[1]);
-    const release=require('./package.json').version;
-    for(const file of ['school-ui.js','entry.js','styles.css','ui-common.js']) assert.ok(assets.includes(file+'?v='+release));
-    for(const asset of assets) {
-      assert.ok(asset.endsWith('?v='+release));
-      assert.equal((await request(asset)).status,200);
+    const html=await page.text(),release=require('./package.json').version;
+    assert.match(page.headers.get('content-security-policy'),/script-src 'self';/);
+    assert.doesNotMatch(html,/<script>|<link rel="stylesheet"|src="entry.js/);
+    assert.ok(html.includes('<script src="start.js?v='+release+'" fetchpriority="high" defer></script>'));
+    assert.ok(!html.includes('data-session'));
+    assert.ok(html.includes('id="login" method="post"'));
+    assert.ok(html.includes('?v='+release));
+    assert.doesNotMatch(html,/accessStamp|admin-first-login|temporary-test-password/);
+    for (const asset of ['start.js','entry.js','ui-common.js','school-ui.js','annual-ui.js','styles.css','campus.svg']) {
+      const res=await request(asset+'?v='+release);
+      assert.equal(res.status,200);
+      assert.match(res.headers.get('cache-control'),/private, max-age=31536000, immutable/);
+      assert.doesNotMatch((await request(asset)).headers.get('cache-control'),/immutable/);
+      const old=await request(asset+'?v=0.0.1');
+      assert.equal(old.status,409);
+      assert.match(old.headers.get('cache-control'),/no-store/);
+    }
+    for(const name of ['api/year','api/workspace','api/access-state','api/school/planner','api/admin/accounts']) {
+      assert.match((await request(name+'?v='+release)).headers.get('cache-control'),/no-store/);
     }
     assert.equal((await request('api/workspace')).status,401);
     const t = await signin('teacher'), s = await signin('first'), peer = await signin('second');
     const otherT = await signin('otherTeacher'), other = await signin('other');
+    const signedPage=await request('',s);
+    assert.match(signedPage.headers.get('cache-control'),/no-store/);
+    const shell=await signedPage.text();
+    assert.ok(!shell.includes(s.split('=')[1]));
+    assert.match(shell,/<body data-session>/);
+    assert.doesNotMatch(shell,/accessStamp|temporary-test-password/);
+    for(const file of ['start.js','entry.js','styles.css']) {
+      const asset=file+'?v='+release;
+      assert.equal(await (await request(asset,s)).text(),await (await request(asset)).text());
+    }
+    assert.match((await request('api/access-state?v='+release,s)).headers.get('cache-control'),/no-store/);
+    assert.match((await request('api/workspace?view=dashboard',s)).headers.get('cache-control'),/no-store/);
     const pending = await signin('admin',initial);
     const create = {id:'web-teacher',name:'교사',role:'teacher',rooms:['1학년 1반','1학년 2반'],password:'testpass'};
     assert.equal((await (await request('api/workspace',pending)).json()).passwordChangeRequired,true);

@@ -1,3 +1,4 @@
+/* entry */
 :root {
   font-family: "DM Sans", "Noto Sans KR", sans-serif;
   color: #252c29;
@@ -23,11 +24,14 @@ body { margin: 0; min-width: 320px; background: var(--canvas); }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid #97c9ad; outline-offset: 2px; }
+/* end entry */
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 254px minmax(0, 1fr); }
 .sidebar { background: #fff; border-right: 1px solid var(--line); padding: 28px 18px 22px; display: flex; flex-direction: column; gap: 28px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .brand { display: flex; align-items: center; gap: 11px; padding: 0 11px; }
+/* entry */
 .brand-mark { width: 38px; height: 38px; background: #e5f1e8; border-radius: 13px; display: grid; place-items: center; color: var(--green); }
 .brand-mark svg { width: 23px; height: 23px; }
+/* end entry */
 .brand-name { font-size: 19px; font-weight: 800; letter-spacing: -.7px; }
 .brand-sub { font-size: 11px; color: #89938d; margin-top: 1px; }
 .role-wrap { background: #f6f8f5; padding: 12px; border-radius: 15px; }
@@ -68,10 +72,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .page-heading h1 { margin: 8px 0 0; font-size: clamp(25px, 3vw, 34px); letter-spacing: -1.2px; line-height: 1.25; }
 .page-heading p { color: var(--muted); font-size: 13px; margin: 8px 0 0; line-height: 1.65; }
 .heading-actions { display: flex; gap: 9px; flex-wrap: wrap; }
+/* entry */
 .btn { min-height: 43px; border-radius: 12px; border: 1px solid transparent; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; font-size: 12px; transition: transform .16s ease, background .16s ease, box-shadow .16s ease; }
 .btn:active { transform: translateY(1px) scale(.99); }
 .btn-primary { background: var(--green); color: white; box-shadow: 0 5px 13px rgba(46,118,89,.16); }
 .btn-primary:hover { background: var(--green-dark); }
+/* end entry */
 .btn-soft { color: var(--green-dark); background: var(--green-soft); }
 .btn-soft:hover { background: #dcefe2; }
 .btn-outline { background: white; color: #59665e; border-color: #e2e7df; }
@@ -125,11 +131,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .step-line { height: 1px; min-width: 18px; flex: 1; background: #e8ece6; }
 .prompt-note { background: #f5f8f3; border-radius: 12px; padding: 12px 14px; color: #56665a; font-size: 11px; line-height: 1.7; margin: 0 0 16px; }
 .prompt-note b { display: block; color: #46624f; margin-bottom: 3px; font-size: 11px; }
+/* entry */
 .field { margin-top: 15px; }
 .field label { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 800; margin-bottom: 8px; }
 .field label span { font-size: 10px; font-weight: 500; color: #98a19b; }
 .field textarea, .field input, .field select { width: 100%; border: 1px solid #e5e9e3; border-radius: 12px; padding: 13px 14px; background: #fcfdfa; color: var(--ink); font-size: 12px; line-height: 1.7; resize: vertical; transition: border .16s ease, box-shadow .16s ease; }
 .field textarea:focus, .field input:focus { border-color: #88b79a; outline: 0; box-shadow: 0 0 0 3px rgba(91,153,112,.1); }
+/* end entry */
 .field textarea { min-height: 105px; }
 .field textarea.large { min-height: 130px; }
 .char-count { text-align: right; font-size: 10px; color: #9aa39d; margin-top: 5px; }
@@ -321,6 +329,7 @@ td strong { color: #303a33; font-size: 11px; }
 .student-subject-label { font-size: 10px; color: #88948c; margin-top: 5px; }
 .roster-limit-note { padding: 10px; color: #7c877f; background: #f7f8f5; font-size: 10px; line-height: 1.5; }
 textarea[readonly] { background: #f6f7f4 !important; color: #5f6962 !important; cursor: default; }
+/* entry */
 button:disabled { opacity: .55; cursor: not-allowed; }
 .toast { position: fixed; left: 50%; bottom: 24px; z-index: 30; transform: translate(-50%, 12px); background: #26352c; color: white; padding: 12px 17px; border-radius: 12px; font-size: 12px; box-shadow: 0 10px 28px rgba(0,0,0,.15); opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease; max-width: calc(100vw - 32px); text-align: center; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -334,6 +343,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .login-intro { margin: 37px 0 20px; }
 .login-intro h1 { font-size: clamp(30px, 5vw, 43px); line-height: 1.23; letter-spacing: -1.7px; margin: 9px 0 11px; }
 .login-intro p { color: #748078; font-size: 13px; line-height: 1.75; max-width: 550px; margin: 0; }
+/* end entry */
 .demo-warning { border-radius: 12px; padding: 12px 14px; background: #fff5e9; color: #876747; font-size: 11px; line-height: 1.65; }
 .login-group { margin-top: 25px; }
 .login-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
@@ -429,9 +439,15 @@ button:disabled { opacity: .55; cursor: not-allowed; }
   .roster-bulk > div { width: 100%; }
   .roster-bulk .btn { flex: 1; padding: 0 6px; font-size: 10px; }
   .roster-selection-summary { align-items: flex-start; flex-direction: column; }
+}
+/* entry */
+@media(max-width:650px) {
   .login-page { padding: 14px 10px 30px; }
   .login-card { border-radius: 20px; padding: 21px 16px; }
   .login-intro { margin-top: 28px; }
+}
+/* end entry */
+@media(max-width:650px) {
   .login-group-head { align-items: flex-start; flex-direction: column; gap: 4px; }
   .account-grid { grid-template-columns: 1fr; }
   .student-search-control { flex-wrap: wrap; padding: 9px 10px; }
@@ -442,11 +458,13 @@ button:disabled { opacity: .55; cursor: not-allowed; }
   .grade-class-cards { grid-template-columns: 1fr; }
 }
 
+/* entry */
 .journal-login { place-items: center; }
 .journal-login .login-card { display: grid; grid-template-columns: 1fr 1fr; padding: 0; overflow: hidden; }
 .journal-cover { background: #e9e6d8 url('campus.svg') center / cover; }
 .journal-login-fields { padding: clamp(24px, 4vw, 48px); }
 .journal-login-fields .btn { width: 100%; }
+/* end entry */
 .journal-panel { padding: clamp(18px, 3vw, 32px); }
 .journal-panel h2 { margin: 0 0 16px; }
 .journal-text { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -478,6 +496,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .journal-room-fields button[hidden] { display: none; }
 
 /* Academic-year journal and class directory */
+/* entry */
 .journal-login { background: #edf1ec; padding: clamp(14px,4vw,58px); min-height: 100svh; }
 .journal-login .login-card { width: min(100%, 980px); max-width: none; border: 1px solid #d4ded6; border-radius: 18px; box-shadow: 0 18px 54px #233e3020; }
 .journal-cover { position: relative; min-width: 0; overflow: hidden; background: #faf0d8; }
@@ -498,6 +517,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .login-brand .brand-mark { background: #214b3d; color: white; }
 .login-brand .brand-mark svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
 .app-shell .login-brand b, .journal-login .login-brand b { font-size: 20px; white-space: nowrap; letter-spacing: -.045em; }
+/* end entry */
 .app-shell .nav-link { border: 0; background: transparent; text-align: left; }
 .app-shell .nav-link.active { background: #e5f0e9; color: #194c36; }
 .app-shell .signout-button { margin-top: 12px; }
@@ -529,10 +549,13 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .credential-list code { font-size: 15px; letter-spacing:.08em; user-select: all; }
 .issue-result:focus { outline: 2px solid #82a48c; }
 .sr-only { position: absolute; width:1px; height:1px; overflow:hidden; clip-path: inset(50%); }
+/* entry */
 a.btn { text-decoration:none; }
 .empty-state h2 { font-size: 19px; color: #345140; }
 button:disabled { opacity:.62; cursor: default; }
+/* end entry */
 @media(max-width:800px) { .import-layout { grid-template-columns:1fr; } }
+/* entry */
 @media(max-width:650px) {
   .journal-cover { height: 130px; }
   .journal-cover::before { inset: 0 0 0 42%; background-position: left 65%; }
@@ -541,6 +564,9 @@ button:disabled { opacity:.62; cursor: default; }
   .cover-caption strong { margin: 7px 0 4px; }
   .journal-login-fields { padding: 24px; }
   .journal-login-fields .login-intro { margin-top: 24px; }
+}
+/* end entry */
+@media(max-width:650px) {
   .directory-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .directory-filters label:first-child { grid-column:1/-1; }
   .roster-panel { padding: 12px; }
@@ -562,6 +588,7 @@ button:disabled { opacity:.62; cursor: default; }
 .assignment-list input[type="checkbox"] { width: auto; }
 
 /* 학교 활동기록장 — a single reading surface with compact roster rows. */
+/* entry */
 :root {font-family:Pretendard,"Noto Sans KR","Noto Sans CJK KR",system-ui,sans-serif;--ink:#202e40;--muted:#596979;--line:#dde3e8;--green:#73324c;--green-dark:#562139;--green-soft:#f5eaf0;--canvas:#f6f7f9;--shadow:none}
 .journal-login {display:grid;place-items:center;padding:clamp(22px,4vw,54px);background:radial-gradient(ellipse at 16% 24%,#553746,transparent 62%),#1d1b29;color:#223449}
 .journal-entry {width:min(100%,1100px);min-width:0}
@@ -586,6 +613,7 @@ button:disabled { opacity:.62; cursor: default; }
 .journal-entry .field label {color:var(--ink);font-size:14px}
 .journal-entry .field input {height:48px;background:#f8fafc;border:1px solid #ced7de;border-radius:7px;color:var(--ink);font-size:16px}
 .journal-entry form>.btn {width:100%;height:48px;font-size:16px}
+/* end entry */
 .app-shell .sidebar {padding:28px 18px;gap:24px;border-right:1px solid var(--line);background:white;overflow-y:auto}
 .app-shell .login-brand {padding:0 5px}
 .app-shell .login-brand small {font-size:9px;letter-spacing:.11em;color:#667481}
@@ -610,9 +638,11 @@ button:disabled { opacity:.62; cursor: default; }
 .app-shell .record-grid {display:block;background:white}
 .app-shell .journal-item {background:white;border-radius:0;border:0;border-bottom:1px solid var(--line);box-shadow:none}
 .app-shell .journal-item.selected {background:#f9f1f4;border-left:3px solid #85263e}
+/* entry */
 .app-shell .btn,.journal-entry .btn {border-radius:7px;font-weight:650;padding:9px 16px;min-height:39px}
 .app-shell .btn-primary,.journal-entry .btn-primary {color:white;background:#752b47;border:1px solid #752b47}
 .app-shell .btn-primary:hover,.journal-entry .btn-primary:hover {background:#571e35}
+/* end entry */
 .app-shell .btn-outline {color:#34495c;border-color:#cfd8df}
 .app-shell .tag-green {background:#e2f3e9;color:#176441}
 .app-shell .tag-blue {background:#e5efff;color:#204f91}
@@ -678,6 +708,7 @@ button:disabled { opacity:.62; cursor: default; }
 .sch-proof .sch-confirm input {width:18px;height:18px;margin:0;flex:none}
 .school-ui>.btn:first-child {margin-bottom:15px}
 .school-ui .sch-empty {padding:24px 0;margin:0;text-align:center}
+/* entry */
 @media(max-width:780px) {
  .journal-entry .login-card {grid-template-columns:1fr}
  .journal-entry .journal-cover {min-height:0;height:clamp(148px,42vw,240px);background-position:50% 64%}
@@ -689,6 +720,9 @@ button:disabled { opacity:.62; cursor: default; }
  .journal-entry .brand-mark {width:40px;height:40px}
  .journal-entry .journal-login-fields {padding:22px}
  .journal-entry .login-intro h1 {font-size:23px}
+}
+/* end entry */
+@media(max-width:780px) {
  .sch-pair,.sch-search {grid-template-columns:minmax(0,1fr)}
  .sch-search {gap:0}
  .sch-steps {gap:6px;font-size:12px}
@@ -1618,9 +1652,11 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 }
 
 /* Academic year administration */
+/* entry */
 .login-code {margin:0 0 14px;color:#556172;font-size:14px}
 .login-code summary,.year-block summary {cursor:pointer;line-height:1.65;font-weight:600}
 .login-code[open] summary {margin-bottom:10px}
+/* end entry */
 .year-block {margin-bottom:16px}
 .year-block .year-step {font-size:14px;color:#79415a;font-weight:600}
 .year-block .year-totals,.year-block .year-archive {display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center}
@@ -1684,7 +1720,20 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 @media(max-width:920px){ .cr .cr-split { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:600px){ .cr .cr-block { padding:16px; } .cr-tabs .btn { flex:1; padding-inline:8px; font-size:13px; } }
 
+/* entry */
+.entry-wait {min-height:100svh;display:grid;place-content:center;text-align:center;gap:16px;padding:24px;color:var(--ink)}
+.entry-wait p {margin:0}
+.entry-wait .btn {justify-self:center}
+.journal-login .entry-error {color:#872440;line-height:1.5;font-size:14px}
+.journal-login .entry-error:empty {display:none}
+.entry-loading {display:block;position:absolute;visibility:hidden;animation:entry-help 0s 4s forwards;font-size:13px}
+@keyframes entry-help {to {visibility:visible;position:static}}
+.app-shell [aria-busy=true] {cursor:progress}
+/* end entry */
+
+/* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}
 .app-shell .login-brand b,.journal-login .login-brand b {white-space:normal;overflow-wrap:anywhere;line-height:1.3}
 .app-shell .login-brand b {font-size:17px}
+/* end entry */

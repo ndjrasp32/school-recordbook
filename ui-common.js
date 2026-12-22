@@ -25,3 +25,5 @@ const icons = {
 };
 
 function escapeHtml(value = '') { return String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); }
+
+if(typeof module!=='undefined'&&module.exports)module.exports={icons,escapeHtml};

@@ -342,6 +342,7 @@ const courseUI=(()=>{
       if(op==='csv'){
         if(!confirm('학생 정보와 최근 저장본이 포함된 CSV를 내려받을까요?'))return;
         const {rows}=await post('course-export',{course:s.id});
+        await loadAsset('year-ui.js');
         if(current===s)yearUI.csv('교과세특-'+data().year+'-'+me().code,rows);
         return;
       }

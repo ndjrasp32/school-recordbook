@@ -4,6 +4,8 @@ const path = require('node:path');
 const identity = require('./identity');
 
 const root = __dirname;
+const entryPage=require('./entry-page');
+const siteInfo=identity;
 const {version:uiVersion}=require('./package.json');
 const base = '/recordbook';
 const port = Number(process.env.PORT || 4275);
@@ -18,7 +20,7 @@ if(shared&&fs.existsSync(path.join(pilotPath,'journal.sqlite'))){
   }catch{console.error('분리된 시험 공간을 열 수 없습니다. 운영본은 유지됩니다.');}
 }
 const files = new Map([
-  ['/', 'index.html'], ['/ui-common.js', 'ui-common.js'], ['/annual-ui.js','annual-ui.js'], ['/course-ui.js','course-ui.js'], ['/school-ui.js','school-ui.js'], ['/planner-ui.js','planner-ui.js'], ['/year-ui.js','year-ui.js'], ['/placement-ui.js','placement-ui.js'], ['/questions-ui.js','questions-ui.js'], ['/campus.svg','campus.svg'], ['/styles.css', 'styles.css'], ['/entry.js', 'journal-ui.js'],
+  ['/', 'index.html'], ['/start.js','start.js'], ['/ui-common.js', 'ui-common.js'], ['/annual-ui.js','annual-ui.js'], ['/course-ui.js','course-ui.js'], ['/school-ui.js','school-ui.js'], ['/planner-ui.js','planner-ui.js'], ['/year-ui.js','year-ui.js'], ['/placement-ui.js','placement-ui.js'], ['/questions-ui.js','questions-ui.js'], ['/campus.svg','campus.svg'], ['/styles.css', 'styles.css'], ['/entry.js', 'journal-ui.js'],
 
 ]);
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
@@ -76,6 +78,7 @@ const server = http.createServer((req, res) => {
   res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'");
   if (url.pathname.startsWith('/api/')) {
+    res.setHeader('Cache-Control','no-store');
     const part = url.pathname === '/api/files/part';
     const allowedType = part ? /^application\/octet-stream(?:;|$)/i : /^application\/json(?:;|$)/i;
     if (!['GET','POST'].includes(req.method)) return json(res,405,{error:'허용되지 않은 요청 방식입니다.'});
@@ -95,17 +98,30 @@ const server = http.createServer((req, res) => {
   }
   const file = files.get(url.pathname);
   if (!file) return json(res, 404, { error: '경로를 찾을 수 없습니다.' });
-  const filename = path.join(root, file);
-  fs.readFile(filename, (err, data) => {
-    if (err) { res.writeHead(404); return res.end('Not Found'); }
-    // A tab must load one release of the menu, navigation code and styles.
-    if (file==='index.html') {
-      data=data.toString('utf8').replace(/((?:src|href)="[\w-]+\.(?:js|css))"/g,'$1?v='+uiVersion+'"');
-    }
-    const cache=file==='index.html'?'no-store':'no-cache';
-    res.writeHead(200, { 'Content-Type': mime[path.extname(filename)] || 'application/octet-stream', 'Cache-Control': cache });
-    if (req.method === 'HEAD') return res.end();
-    res.end(data);
+  if(file==='index.html') {
+    // Cookie presence only chooses the loading screen. The normal workspace
+    // API always authenticates it and authorizes every protected operation.
+    const hasCookie=/(?:^|;\s*)recordbook_session=[a-f0-9]{64}(?:;|$)/.test(req.headers.cookie||'');
+    const html=entryPage.render((inPilot?pilot:shared).entryInfo(),hasCookie,siteInfo);
+    res.writeHead(200,{'Content-Type':mime['.html'],'Cache-Control':'no-store'});
+    return res.end(req.method==='HEAD'?undefined:html);
+  }
+  // Only allowlisted, release-specific static resources can be reused. Neither
+  // API responses nor per-installation settings pass through this branch.
+  const versioned=url.search==='?v='+uiVersion;
+  if(url.searchParams.has('v')&&!versioned) {
+    return json(res,409,{error:'새 버전이 있습니다. 화면을 새로고침해 주세요.'});
+  }
+  const cache=versioned?'private, max-age=31536000, immutable':'no-cache';
+  const send=data=>{
+    res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':cache});
+    res.end(req.method==='HEAD'?undefined:data);
+  };
+  if(file==='styles.css')return send(entryPage.css);
+  if(file==='start.js')return send(entryPage.code);
+  fs.readFile(path.join(root,file),(err,data)=>{
+    if(err)return json(res,404,{error:'파일을 찾을 수 없습니다.'});
+    send(data);
   });
 });
 

@@ -29,7 +29,10 @@ function createJournal(options={}) {
   // A restart always ends a pilot. Never reuse a trial login in a later run.
   let trialLocked=!!options.directory,trialGeneration=0;
   if(trialLocked)db.exec('DELETE FROM sessions');
-  const journal={handle,pilot:false,adminSession(key){
+  function entryInfo() {
+    return {...db.prepare('SELECT year FROM school_settings').get(),...(options.directory?{trial:true,restricted:trialLocked}:{})};
+  }
+  const journal={handle,entryInfo,pilot:false,adminSession(key){
     return db.prepare("SELECT s.expires FROM sessions s JOIN accounts a ON a.id=s.account WHERE digest=? AND expires>? AND a.role='admin' AND a.id='admin' AND a.must_change_password=0").get(key,Date.now());
   },logoutAdmin(key){db.prepare("DELETE FROM sessions WHERE digest=? AND account='admin'").run(key);}};
   const cycle=require('./year-cycle'),years=cycle.manager(db);
@@ -165,7 +168,7 @@ function createJournal(options={}) {
   async function handle(req, res, url, readBody, json, readBytes) {
     try {
       let route = url.pathname;
-      if (req.method === 'GET' && route === '/api/year') return json(res,200,{...db.prepare('SELECT year FROM school_settings').get(),...(options.directory?{trial:true,restricted:trialLocked}:{})});
+      if (req.method === 'GET' && route === '/api/year') return json(res,200,entryInfo());
       if (req.method === 'GET' && (route === '/api/student-template.csv' || route === '/api/teacher-template.csv')) {
         const teacher = route === '/api/teacher-template.csv';
         const filename = teacher ? 'school-teachers.csv' : 'school-students.csv';

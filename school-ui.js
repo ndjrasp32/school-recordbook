@@ -33,7 +33,9 @@ const schoolUI=(()=>{
   const shortRoom=r=>r.replace('학년 ','-').replace('반','');
   const empty=t=>`<p class="sch-empty">${h(t)}</p>`;
   const table=(head,body)=>`<div class="sch-scroll"><table><thead><tr>${head.map(t=>`<th>${t}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
-  const reset=()=>{state={};placementUI.reset();courseUI.reset();};
+  const reset=()=>{state={};
+    if(typeof placementUI!=='undefined')placementUI.reset();
+    if(typeof courseUI!=='undefined')courseUI.reset();};
   function dirty(includeEditor=true) {
     if(panel==='courses'&&courseUI.dirty())return true;
     if (root.querySelector('form[data-home-edit]:not([data-submitting]):not([data-busy])')) return true;
@@ -55,17 +57,17 @@ const schoolUI=(()=>{
     if (room) return loadRoster(room);
   }
   const roleName=()=>['활동교사',workspace.hasCourses?'교과교사':'',workspace.roles.home.length?'담임':'',workspace.roles.lead.length?'학년부장':''].filter(Boolean).join(' · ');
-  function tabs() {
-    if (workspace.user.role==='admin') return [['dashboard','대시보드','dashboard'],['accounts','계정 관리','users'],['placement','학년도 관리 · 입학·진급','book'],['courses','교과 수업반','book'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
+  function tabs(view=workspace) {
+    if (view.user.role==='admin') return [['dashboard','대시보드','dashboard'],['accounts','계정 관리','users'],['placement','학년도 관리 · 입학·진급','book'],['courses','교과 수업반','book'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
       ['import','학생 일괄 등록','note'],['import-teachers','교사 일괄 등록','users'],['issue','개별 계정 발급','plus'],['ai','학교 AI 설정','spark'],['audit','감사 기록','shield'],['profile','내 계정','person']];
     const calendar=['calendar','제출 캘린더','calendar'],notices=['notices','알림','bell'],profile=['profile','내 계정','person'];
-    if (workspace.user.role==='student') return [calendar,['activities','활동 기록 쓰기','note'],['discover','활동 신청','plus'],['records','내 기록 모아보기','book'],notices,profile];
+    if (view.user.role==='student') return [calendar,['activities','활동 기록 쓰기','note'],['discover','활동 신청','plus'],['records','내 기록 모아보기','book'],notices,profile];
     const tabs=[['programs','내 운영 활동','note'],['create','활동 개설','plus'],['courses','내 수업 · 교과세특','book'],calendar,notices];
-    const {home,lead}=workspace.roles;
+    const {home,lead}=view.roles;
     if (lead.length) tabs.unshift(['grade','학년 현황','users']);
     if (home.length) tabs.unshift(['annual','담임 학급','book']);
-    if (home.length||workspace.hasCourses||workspace.ai.personal) tabs.push(['ai','내 AI 설정','spark']);
-    if (workspace.rooms.length) tabs.push(['activities','학급 제출 검토','users'],['records','학급 확정 자료','download']);
+    if (home.length||view.hasCourses||view.ai.personal) tabs.push(['ai','내 AI 설정','spark']);
+    if (view.rooms.length) tabs.push(['activities','학급 제출 검토','users'],['records','학급 확정 자료','download']);
     tabs.push(profile);
     return tabs;
   }
@@ -100,7 +102,7 @@ const schoolUI=(()=>{
         (rows.length?table(['시각','작업자 ID','작업','대상 · 범위','수량','결과'],rows.slice(0,50).map(r=>`<tr><td>${h(localTime(r.at))}</td><td>${h(r.actor)}</td><td>${h(r.action)}</td><td>${h(r.target||'—')}</td><td>${r.amount}</td><td>${r.result<400?'완료':'거부·중단'}</td></tr>`).join('')):empty('아직 기록이 없습니다.'))+
         (rows.length>50?button('audit-older','이전 50건',rows[49].seq):''))}</div>`;
     }
-    const plan=plannerUI.view(id);
+    const plan=typeof plannerUI!=='undefined'&&plannerUI.view(id);
     if (plan) return plan;
     const screen={usage,structure,roles,ai,programs,discover,annual,grade:annual,create}[id];
     return screen?`<div class="school-ui">${state.report?review():screen()}</div>`:'';
@@ -493,7 +495,7 @@ const schoolUI=(()=>{
     if (state.editor&&!state.report) return state.editor.change(input);
     const f=input.form;
     if (!f) return;
-    reportQuestions.change(input);
+    if(typeof reportQuestions!=='undefined')reportQuestions.change(input);
     if (input.name==='responseRound') {
       state.focusRound=input.value;
       f.querySelector('a').href='api/school/responses.csv?'+qs({activity:input.value});
@@ -668,6 +670,8 @@ const schoolUI=(()=>{
         if (state===current) {await loadProgram(id);notify('명단이 확정되어 참여 학생에게 제출 일정을 공개했습니다.');}
       }
       if (op==='write') {
+        await loadMenu('activities');
+        if(state!==current||!b.isConnected)return;
         selected=workspace.activities.find(a=>a.program===id&&!workspace.records.some(r=>r.activity===a.id&&['submitted','approved'].includes(r.status)))?.id||workspace.activities.find(a=>a.program===id)?.id;
         panel='activities';reset();render();
       }

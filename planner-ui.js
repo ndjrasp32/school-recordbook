@@ -179,10 +179,13 @@ const plannerUI=(()=>{
       if (op==='open') {
         const item=workspace.planner.rows.find(r=>r.activity===id);
         if (!item) return;
+        await loadMenu(teacher()?'programs':'activities');
+        if(epoch!==sessionEpoch||!b.isConnected)return;
         await read([item]);
         if (epoch!==sessionEpoch||!b.isConnected) return;
         const latest=await api('workspace');
         if (epoch!==sessionEpoch||!b.isConnected) return;
+        if(latest.accessStamp!==workspace.accessStamp)return login();
         workspace=latest;
         if (latest.passwordChangeRequired) return render();
         if (!latest.planner.rows.some(r=>r.activity===id)) {render();return notify('일정이 바뀌었습니다. 목록을 다시 확인해 주세요.');}

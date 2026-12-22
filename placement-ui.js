@@ -1,7 +1,7 @@
 'use strict';
 const placementUI=(()=>{
   let mode='year',preview=null;
-  const reset=()=>{mode='year';preview=null;yearUI.reset();};
+  const reset=()=>{mode='year';preview=null;if(typeof yearUI!=='undefined')yearUI.reset();};
   const intake=['이름','반','번호','연락처'];
   const promote=['이전학년','이전반','이전번호','이름','새학년','새반','새번호'];
   const request=data=>api('admin/placement',data);

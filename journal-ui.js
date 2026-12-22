@@ -1,59 +1,14 @@
 'use strict';
 
-const uiVersion='1.9.1';
-let workspace;
 let selected = '';
 let studentFilter = '';
 let editingAccount = '';
 let panel = '';
-const root = document.querySelector('#app');
-const h = escapeHtml;
 const states = { missing: '미입력', draft: '작성 중', submitted: '검토 대기', returned: '보완 요청', approved: '확정' };
 
-async function api(route, data, timeoutMs) {
-  const options = { cache:'no-store' };
-  if (timeoutMs) {
-    const controller = new AbortController();
-    options.signal = controller.signal;
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try { return await requestApi(route, data, options); }
-    finally { clearTimeout(timer); }
-  }
-  return requestApi(route, data, options);
-}
 
-async function requestApi(route, data, options) {
-  if (data) {
-    const binary = data instanceof Blob;
-    options.method = 'POST';
-    options.headers = {'Content-Type':binary ? 'application/octet-stream' : 'application/json'};
-    options.body = binary ? data : JSON.stringify(data);
-  }
-  const response = await fetch('api/' + route, options);
-  const result = await response.json().catch(() => {
-    if (response.ok) throw new TypeError('응답을 확인할 수 없습니다.');
-    return {error:response.status === 413 ? '요청 용량이 큽니다. 파일 크기를 확인해 주세요.' : '서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.'};
-  });
-  if(response.status===401 && workspace && route!=='login' && route!=='access-state') login();
-  if (!response.ok) throw Object.assign(new Error(result.error || '요청을 처리하지 못했습니다.'), { status: response.status });
-  return result;
-}
-
-function notify(message) {
-  const el = document.querySelector('#toast');
-  el.textContent = message;
-  el.classList.add('show');
-  clearTimeout(notify.timer);
-  notify.timer = setTimeout(() => el.classList.remove('show'), 2500);
-}
-
-const brand = '<div class="login-brand"><span class="brand-mark">' + (recordbookSite.logo?'<img class="school-logo" alt="" src="data:image/png;base64,'+recordbookSite.logo+'">':icons.bookOpen) + '</span><span><b>'+h(recordbookSite.title)+'</b><small>STUDENT JOURNAL</small></span></div>';
-
-const sessionChanges=typeof BroadcastChannel==='function'?new BroadcastChannel('recordbook-session'+(location.pathname.endsWith('/trial/')?'-trial':'')):null;
-if(sessionChanges) sessionChanges.onmessage=()=>{if(workspace) login();};
-window.addEventListener('pageshow',event=>{if(event.persisted) location.reload();});
 window.addEventListener('beforeunload',event=>{
-  if(schoolUI.hasEdits()) {event.preventDefault();event.returnValue=true;}
+  if(workspace&&schoolUI.hasEdits()) {event.preventDefault();event.returnValue=true;}
 });
 let sessionTimer,sessionDeadline=0,sessionEpoch=0;
 // Keep student data hidden immediately. Only the explanation is delayed.
@@ -156,11 +111,12 @@ function checkSessionTime(){
 }
 function login() {
   sessionEpoch++;
-  plannerUI.reset();
+  if(typeof plannerUI!=='undefined')plannerUI.reset();
   sessionDeadline=0;
   clearTimeout(sessionTimer);
   document.querySelector('#modal-root').replaceChildren();
   document.querySelector('#toast').classList.remove('show');
+  document.querySelector('#toast').textContent='';
   workspace = null;accountSummary=null;
   cancelCheck();
   document.querySelectorAll('body > dialog.q-modal').forEach(dialog=>dialog.remove());
@@ -171,30 +127,7 @@ function login() {
   studentFilter = '';
   panel = '';
   schoolUI.reset();
-  root.innerHTML = `<main class="login-page journal-login"><div class="journal-entry"><header>${brand}</header><section class="login-card">
-    <div class="journal-cover"><div class="cover-caption"><strong>나의 활동 기록</strong><small>한 해의 경험을 기록하고 돌아봅니다.</small></div></div>
-    <div class="journal-login-fields">
-      <div class="login-intro"><h1>로그인</h1><p>학교에서 발급받은 계정으로 로그인하세요.</p></div>
-      <form id="login"><div class="field"><label for="account">로그인 아이디</label><input id="account" name="username" autocomplete="username" maxlength="64" required></div>
-      <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required></div>
-      <details class="login-code"><summary>개인별 최초 인증코드를 받은 경우</summary>
-      <div class="field"><label for="login-code">최초 인증코드</label><input id="login-code" name="code" type="password" maxlength="12" autocomplete="one-time-code" placeholder="12자리 · 첫 로그인에만 사용"></div></details>
-      <button class="btn btn-primary">로그인</button></form>
-      <details class="login-help"><summary>비밀번호를 잊으셨나요?</summary><p>학생과 교사는 학교 관리자에게 이름과 아이디를 알려 주세요. 본인 확인 후 해당 계정의 임시 비밀번호를 받을 수 있습니다.</p></details>
-    </div></section><footer><span>${h(recordbookSite.school)}</span><span><span data-school-year></span> · v${uiVersion}</span></footer></div></main>`;
-  const year=root.querySelector('[data-school-year]');
-  api('year').then(data=>{
-    if(!year.isConnected)return;
-    year.textContent=data.year+'학년도'+(data.trial?' 시험':'');
-    if(data.trial){
-      root.querySelector('.login-intro h1').textContent=data.year+'학년도 시험 공간';
-      root.querySelector('.login-intro p').textContent=data.restricted?'운영 화면에서 관리자로 로그인한 다음 시험 공간을 열어 주세요.':'공통 임시 비밀번호와 개인별 최초 인증코드는 첫 로그인에만 사용합니다.';
-      if(data.restricted){
-        root.querySelector('#login').remove();
-        root.querySelector('.login-help').outerHTML='<a class="btn btn-primary" href="../">운영 화면으로</a>';
-      }else root.querySelector('.login-code').open=true;
-    }
-  }).catch(()=>{});
+  showSignIn();
 }
 
 function tag(status = 'missing') {
@@ -696,7 +629,7 @@ function render() {
     <span><b>${h(workspace.user.name)}</b><small>${admin ? '관리자 · v'+uiVersion : teacher ? schoolUI.roleName() : '학생'}</small></span></div>
     <button id="logout" class="btn btn-outline signout-button">로그아웃</button></div>
     <nav class="nav-list">${tabs.map(([id,label,icon]) => `<button data-panel="${id}" class="nav-link ${panel === id ? 'active' : ''}"><span class="nav-icon">${icons[icon]}</span>${label}</button>`).join('')}</nav>
-    </aside><button type="button" class="nav-dismiss" aria-label="메뉴 닫기"></button><main class="main-area"><header class="topbar"><div class="topbar-left"><button class="mobile-menu" id="menu" aria-label="메뉴 열기">${icons.menu}</button><span class="crumb">${h(recordbookSite.title)} / ${title}</span></div>
+    </aside><button type="button" class="nav-dismiss" aria-label="메뉴 닫기"></button><main class="main-area"><header class="topbar"><div class="topbar-left"><button class="mobile-menu" id="menu" aria-label="메뉴 열기">${icons.menu}</button><span class="crumb">${h(document.title)} / ${title}</span></div>
     ${admin?'':plannerUI.bell()}<span class="year-pill">${workspace.school.year}학년도</span><button type="button" id="return-home" class="return-home" aria-label="시작 화면으로 돌아가기" title="시작 화면으로 돌아가기">${icons.home}<span>시작 화면</span></button></header><div class="main-content">
     ${workspace.trial?'<div class="year-banner">시험 공간 · 운영 자료와 분리됨 <a href="../">운영 화면으로</a></div>':''}
     ${admin&&workspace.yearPending&&panel!=='placement'?'<div class="year-banner">새 학년도 명단을 등록할 차례입니다. <button class="ed-link" data-panel="placement">학년도 시작</button></div>':''}
@@ -705,10 +638,11 @@ function render() {
     </div></main></div>`;
 }
 
-let refreshVersion=0;
+let refreshVersion=0,menuVersion=0;
 async function refresh(goHome=false) {
   const epoch=sessionEpoch,version=++refreshVersion;
   const overview=goHome||!panel||panel==='dashboard';
+  const requestedAt=Date.now();
   const result=await api(overview?'workspace?view=dashboard':panel==='usage'?'workspace?view=usage':'workspace');
   if (epoch!==sessionEpoch||version!==refreshVersion) return;
   // A data refresh alone leaves a pre-deployment tab executing its old menu.
@@ -720,6 +654,12 @@ async function refresh(goHome=false) {
       location.replace(target.href);
       return;
     }
+  }
+  if(!result.passwordChangeRequired) {
+    const tabs=schoolUI.tabs(result);
+    const target=goHome||!tabs.some(([id])=>id===panel)?tabs[0][0]:panel;
+    await Promise.all([loadMenu(target),result.user.role==='admin'?null:loadAsset('planner-ui.js')]);
+    if(epoch!==sessionEpoch||version!==refreshVersion)return;
   }
   if(!goHome&&panel==='courses'&&!result.passwordChangeRequired&&!result.yearPending){
     result.courseData=result.user.role==='admin'?await api('admin/courses',{op:'list'}):await api('school/courses');
@@ -745,14 +685,19 @@ async function refresh(goHome=false) {
     result.yearInfo=await api('admin/year',{op:'status'});
     if(epoch!==sessionEpoch||panel!=='placement')return;
   }
-  if (version!==refreshVersion) return;
+  if (epoch!==sessionEpoch||version!==refreshVersion) return;
+  // Fetching a menu on a slow network must never extend the server's session.
+  if(Number.isFinite(result.expiresInMs)) {
+    result.expiresInMs-=Math.max(0,Date.now()-requestedAt);
+    if(result.expiresInMs<=0) {login();return;}
+  }
   if(workspace?.accessStamp&&workspace.accessStamp!==result.accessStamp) {
     if (!overview&&result.user.role==='admin') return refresh(true);
     schoolUI.reset();selected='';studentFilter='';panel='';editingAccount='';issuedCredentials=[];resetTarget='';
   }
   workspace=result;accountSummary=null;
   if (goHome) {
-    schoolUI.reset();plannerUI.reset();
+    schoolUI.reset();if(typeof plannerUI!=='undefined')plannerUI.reset();
     panel=''; selected=''; studentFilter=''; editingAccount=''; resetTarget=''; issuedCredentials=[];
     accountQuery=''; accountOrder='class'; accountRole=''; accountPage=0;
   }
@@ -804,10 +749,7 @@ root.addEventListener('submit', async event => {
   form.dataset.submitting="true";
   controls.forEach(el => el.disabled = true);
   try {
-    if (form.id === 'login') {
-      await api('login',{ id: data.username, password: data.password,code:data.code });
-      sessionChanges?.postMessage('login');
-    } else if (form.id === 'first-password') {
+    if (form.id === 'first-password') {
       if (data.password !== data.confirmation) throw new Error('두 비밀번호가 일치하지 않습니다.');
       await api('first-password', { password: data.password });
       login();
@@ -857,7 +799,7 @@ root.addEventListener('submit', async event => {
       await api('review',payload);
     }
     await refresh();
-    if (form.id !== 'login') notify('서버에 저장했습니다.');
+    notify('서버에 저장했습니다.');
   } catch (error) {
     const message = form.querySelector('.form-message');
     if (message) message.textContent = error.message;
@@ -945,6 +887,7 @@ root.addEventListener('click',async event => {
     if (button.dataset.placement) return await placementUI.action(button.dataset.placement);
     if (button.dataset.plan) return await plannerUI.action(button);
     if (button.id==='return-home') {
+      menuVersion++;
       if (root.querySelector('form[data-submitting],form[data-busy]')) return notify('저장 중입니다. 잠시 후 다시 시도하세요.');
       if (issuedCredentials.length && !confirm('임시 비밀번호는 다시 볼 수 없습니다. 보관을 마치고 시작 화면으로 이동할까요?')) return;
       const edited=root.querySelector('form[data-home-edit],form[data-school="add"] [data-do="unpick"]');
@@ -1002,6 +945,11 @@ root.addEventListener('click',async event => {
     }
     else if (button.dataset.panel) {
       if (issuedCredentials.length && !confirm('임시 비밀번호를 다시 볼 수 없습니다. 전달을 마치고 이동할까요?')) return;
+      const intent=++menuVersion,epoch=sessionEpoch;
+      button.setAttribute('aria-busy','true');
+      try {await loadMenu(button.dataset.panel);}
+      finally {button.removeAttribute('aria-busy');}
+      if(intent!==menuVersion||epoch!==sessionEpoch||!button.isConnected)return;
       schoolUI.reset(); selected=''; issuedCredentials = []; resetTarget = ''; editingAccount = '';
       if (panel==='dashboard'&&button.dataset.panel==='accounts') {
         accountQuery=''; accountRole=button.dataset.filter||''; accountPage=0;
@@ -1021,9 +969,4 @@ root.addEventListener('click',async event => {
       document.querySelector('.journal-review')?.setAttribute('open','');
     }
   } catch (error) { failed(error); }
-});
-
-refresh().catch(error => {
-  login();
-  if (error.status !== 401) notify(error.message);
 });
