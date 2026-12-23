@@ -68,6 +68,7 @@ def schedule(blob):
     check(cols and len(set(cols.values()))==len(cols),'시간표 학반 열을 확인하세요.')
     before={g:min(c for c,(k,_) in cols.items() if k==g)-1 for g,_ in cols.values()}
     found=defaultdict(list)
+    periods=set()
     day=''
     for r in sorted(grid):
         if r<=header:continue
@@ -75,11 +76,15 @@ def schedule(blob):
         if re.fullmatch('[월화수목금토일](요일)?',row.get(1,'')):day=row[1][0]
         if not day or not re.fullmatch(r'\d{1,2}(?:\.0+)?',row.get(2,'')):continue
         slot=day+str(number(row[2]))
+        check(slot not in periods and 1<=number(row[2])<=20,'시간표에 동일하거나 잘못된 교시가 있습니다.')
+        periods.add(slot)
         for c,(g,room) in cols.items():
-            band=compact(row.get(before[g],'')).upper()
-            if before[g]<=2 or before[g] in cols or not band:continue
-            found[g,band,room].append((slot,row.get(c,''),grid[r+1].get(c,'')))
-    check(found,'학년별 그룹과 교시를 확인하세요. 학년 첫 반 앞 열에 그룹 기호가 필요합니다.')
+            band=compact(row.get(before[g],'')).upper() if before[g]>2 and before[g] not in cols else ''
+            subject=row.get(c,'')
+            if not band and compact(subject) in ('','창체','창의적체험활동','공강','자습','점심','종례','조회','-'):continue
+            check(1<=g<=12 and 1<=room<=99 and len(subject)<=80 and len(band)<=20,'학반·과목명·그룹 기호를 확인하세요.')
+            found[g,band,room].append((slot,subject,grid[r+1].get(c,'')))
+    check(found,'시간표에서 과목과 교시를 찾지 못했습니다.')
     return int(year[1]),int(term[1]),found
 
 def members(blob,filename):
@@ -145,7 +150,36 @@ def parse(files):
         out.append(dict(grade=g,subject=sub,code=b+d,location=f'{g}-{room}' if room else '',
                         slots=' '.join(x[0] for x in hits),rawTeacher=' / '.join(teachers),
                         rawSubject=' / '.join(actual),matched=bool(ok),rows=rows))
-    return dict(year=year,term=term,classes=out,duplicates=duplicates)
+    # Grouped cells belong to the enrollment file. Never infer a group
+    # roster from a room number, even when the user omits the ZIP.
+    claimed={(g,b,r) for g,_,b,_,r,_ in sections if r}
+    bands={(g,b) for g,b,_ in claimed}
+    skipped=defaultdict(set)
+    homes={}
+    for (g,b,room),hits in slots.items():
+        if (g,b,room) in claimed:continue
+        for slot,subject,teacher in hits:
+            if compact(subject) in ('','창체','창의적체험활동','공강','자습','점심','종례','조회','-'):continue
+            if b and (g,b) not in bands:
+                skipped[g,b].add(room)
+                continue
+            # Some groups run only in part of a grade. Such rooms always
+            # require explicit review before including any home students.
+            loc=f'{g}-{room}'
+            key=(g,room,compact(subject))
+            row=homes.setdefault(key,dict(grade=g,subject=subject,code='원반'+loc,location=loc,
+                homeRoom=room,rows=[],rawSubject=subject,teachers=set(),times=[],groups=set()))
+            row['teachers'].add(teacher)
+            row['times'].append(slot)
+            if b:row['groups'].add(b)
+    for row in homes.values():
+        teachers=sorted(row.pop('teachers'))
+        row.update(rawTeacher=' / '.join(teachers),matched=len(teachers)==1 and bool(teachers[0]),
+                   slots=' '.join(row.pop('times')),groups=sorted(row['groups']))
+        out.append(row)
+    check(len(out)<=500,'수업반이 500개를 넘습니다. 학년별로 나누어 주세요.')
+    return dict(year=year,term=term,classes=out,duplicates=duplicates,
+                skipped=[dict(grade=g,band=b,count=len(rooms)) for (g,b),rooms in sorted(skipped.items())])
 
 if __name__=='__main__':
     resource.setrlimit(resource.RLIMIT_AS,(384*1024**2,384*1024**2))
@@ -155,7 +189,7 @@ if __name__=='__main__':
         while (size:=sys.stdin.buffer.read(4)):
             n=int.from_bytes(size,'big');check(0<n<=8388608 and len(files)<13)
             files.append(sys.stdin.buffer.read(n))
-        check(len(files)>=2)
+        check(len(files)>=1)
         print(json.dumps(parse(files),ensure_ascii=False))
     except ValueError as e:
         print(json.dumps({'error':str(e) if str(e).startswith(('학','시','분','반','압','한','수','전','엑','ZIP')) else '파일의 숫자와 표 형식을 확인하세요.'}))

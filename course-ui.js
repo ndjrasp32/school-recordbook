@@ -36,6 +36,7 @@ const courseUI=(()=>{
     rows.forEach((c,i)=>{
       if(!teachers.has(c.teacher))problems[i].add('교사 확인');
       if(!c.location||!c.slots)problems[i].add('장소·교시 확인');
+      if(c.candidate)problems[i].add(c.groups.length?'혼합 교시 확인':'원반 명단 변경');
       if(!c.students.length)problems[i].add('명단 없음');
       if(c.missing?.length)problems[i].add('미연결 '+c.missing.length+'명');
       detect([c.grade,c.subject.replace(/\s/g,''),c.code.toUpperCase()],i,'분반 중복');
@@ -51,12 +52,14 @@ const courseUI=(()=>{
     const d=data(),rows=sections(),checks=validate(rows),count=checks.filter(x=>x.size).length;
     const staff=new Map(d.teachers.map(a=>[a.id,a.name]));
     const top=s.plan?box(`<h2>${term()}학기 적용 전 검토</h2><p>${d.duplicates?'동일한 명단 '+d.duplicates+'개를 중복에서 제외했습니다. ':''}파일에 없는 기존 수업반도 유지됩니다. 수업반·담당 교사와 수강 인원을 확인하세요.</p>
+      <p class="year-totals"><b>원반 · 확인 대상 포함 ${rows.filter(c=>c.homeRoom).length}개</b><b>이동수업 ${rows.filter(c=>c.source&&!c.homeRoom).length}개</b><span>기존 유지 ${rows.filter(c=>!c.source&&c.id).length}개</span></p>
+      ${d.skipped?.length?'<p class="cr-warn">명단이 없어 새로 배정하지 않은 그룹 · '+d.skipped.map(a=>h(a.grade+'학년 '+a.band+' ('+a.count+'개 교실)')).join(', ')+'<br>이동수업을 배정하려면 해당 그룹의 분반 ZIP도 함께 올리세요.</p>':''}
       <p>담당 교사를 바꾸면 이 수업반의 기존 보고서와 교과세특 열람 권한도 넘어갑니다. 제출 기록이 있는 학생은 제외할 수 없습니다.</p>
       ${line(btn('discard','검토 취소')+`<button type="button" class="btn btn-primary" data-course="apply" ${count?'disabled':''}>검토한 ${rows.length}개 반 적용</button>`)}`):
-      box(`<h2>시간표와 수강 명단 불러오기</h2><p>수업 장소는 시간표에서, 수강생은 분반 명단에서 가져옵니다. 학생의 소속 학급과 담임 배정은 유지됩니다.</p>
+      box(`<h2>시간표와 수강 명단 불러오기</h2><p>원반은 시간표의 학반과 현재 학급 명단을 연결합니다. 이동수업은 분반 ZIP의 명단만 사용합니다. 소속 학급과 담임은 바뀌지 않습니다.</p>
       <form data-course-form="import"><div class="sch-pair"><label>전체 학반 시간표 · XLSX<input name="table" type="file" accept=".xlsx" required></label>
-      <label>분반별 명단 · ZIP 여러 개 가능<input name="lists" type="file" accept=".zip" multiple required></label></div>
-      <details><summary>파일 형식과 연결 기준</summary><p>시간표 첫 시트에 학년도·학기, 학반 행과 학년-반 열, 학년별 그룹 기호가 있어야 합니다. 교시별 과목 바로 아래에 교사 이름을 넣으세요.</p>
+      <label>이동수업 명단 · ZIP 선택 (여러 개 가능)<input name="lists" type="file" accept=".zip" multiple></label></div>
+      <details><summary>파일 형식과 연결 기준</summary><p>시간표 첫 시트에 학년도·학기, 학반 행과 학년-반 열을 넣으세요. 이동수업은 학년 첫 반 앞 열에 그룹 기호가 필요합니다. 그룹이 비어 있는 교시는 원반으로 읽습니다. 창체·공강 등은 제외합니다. 교시별 과목 바로 아래에 교사 이름을 넣으세요.</p>
       <p>ZIP에는 과목명과 그룹, 분반, 수업 장소로 이름 붙인 XLSX를 담습니다. 예를 들어 기하A1_7.xlsx는 A그룹 1분반, 7반 교실입니다. 첫 행에는 학년도, 학년, 반, 번호, 성명이 필요합니다. 반과 번호는 학생의 소속 학급 기준입니다.</p>
       <p>파일당 8MB, 합계 24MB까지 가능합니다. 일치하는 이름이 여러 개이거나 시간표와 과목명이 다르면 직접 연결하세요.</p></details>
       ${line(save('자동 매칭 미리보기')+msg)}</form>`);
@@ -65,7 +68,7 @@ const courseUI=(()=>{
       <div class="cr-tools"><input type="search" aria-label="수업반 검색" data-cr-find placeholder="과목·교사·분반·장소 검색">
       <label class="cr-check"><input type="checkbox" data-cr-issues> 확인 필요 ${count}개만 보기</label></div>
       ${rows.length?wrap(['과목 · 분반','담당 교사','수업 장소','교시','수강생','확인','수정'],rows.map((c,i)=>`<tr data-cr-row>
-      <td><b>${h(c.subject)} ${h(c.code)}</b><br>${c.grade}학년 · ${c.source?'파일':c.id?'기존':'신규'}</td>
+      <td><b>${h(c.subject)} ${h(c.code)}</b><br>${c.grade}학년 · ${c.homeRoom?'원반':c.source?'이동수업':c.id?'기존':'신규'}</td>
       <td>${h(staff.get(c.teacher)||c.rawTeacher||'미배정')}</td><td>${h(c.location||'미지정')}</td><td>${h(c.slots||'—')}</td><td>${c.students.length}명</td>
       <td>${checks[i].size?`<span class="cr-warn">${h([...checks[i]].join(' · '))}</span>`:'<span class="cr-ok">확인됨</span>'}</td><td>${btn('edit','편집',i)}</td></tr>`).join('')):'<p class="sch-empty">시간표와 명단을 올리거나 수업반을 직접 추가하세요.</p>'}`);
   }
@@ -84,6 +87,9 @@ const courseUI=(()=>{
       ${input('수업 장소','location',60)}${input('교시 · 예시 월1 수3','slots',150)}
       <label>담당 교사<select name="teacher" required>${option('','교사 선택',c.teacher)+d.teachers.map(t=>option(t.id,t.name+' ('+t.id+')',c.teacher)).join('')}</select></label></div>
       ${c.source?`<p>시간표 원문　${h(c.rawSubject||'과목 미확인')} · ${h(c.rawTeacher||'교사 미확인')}</p>`:''}
+      ${c.candidate?`<div class="cr-proof"><b>${c.groups.length?h(c.groups.join(', '))+'그룹 시간에 분반 명단이 없는 교실입니다.':'기존 수강생과 현재 학급 명단이 다릅니다.'}</b>
+      <p>실제 원반 수업인지 확인하세요. 이동수업이라면 명단을 추가하거나 이 수업반을 제외하고 ZIP을 다시 올리세요.</p>
+      ${btn('use-home',c.location+' 원반 '+c.candidate.length+'명 불러오기')}</div>`:''}
       <h3>수강생 ${c.students.length}명</h3><p>학생 옆의 학급은 소속 학급입니다. 수업 장소를 바꿔도 명단은 바뀌지 않습니다.</p>
       ${(c.missing||[]).map((m,i)=>`<div class="cr-missing">${h(m.room+'반 '+m.number+'번 '+m.name)} · 미연결
         ${btn('resolve','대상 찾기',i)}${btn('exclude','이 행 제외',i)}</div>`).join('')}
@@ -238,7 +244,7 @@ const courseUI=(()=>{
     current.busy=true;
     try{
       if(op==='import'){
-        const result=await transfer('files',[v.table,...f.getAll('lists')],note);
+        const result=await transfer('files',[v.table,...f.getAll('lists').filter(file=>file.size||file.name)],note);
         if(current!==s)return;
         s.plan={...result,removed:[]};s.term=result.term;
         redraw(true);
@@ -246,6 +252,8 @@ const courseUI=(()=>{
       if(op==='edit'){
         syncEdit(form);
         plan();
+        if(s.editor.candidate&&!s.editor.students.length)throw Error('수강 명단을 확인하거나 수업반을 제외하세요.');
+        delete s.editor.candidate;
         if(s.index===-1)s.plan.incoming.push(s.editor);
         else s.plan.incoming[s.index]=s.editor;
         s.editor=null;redraw(true);
@@ -295,6 +303,15 @@ const courseUI=(()=>{
         s.index=+id;s.resolve=null;
         s.editor=+id===-1?{grade:1,term:term(),subject:'',code:'',location:'',slots:'',teacher:'',students:[],missing:[]}:structuredClone(sections()[+id]);
         return redraw(true);
+      }
+      if(op==='use-home'){
+        const c=s.editor;
+        if(+b.form.elements.grade.value!==c.grade||c.location!==b.form.elements.location.value.trim()||c.location!==c.grade+'-'+c.homeRoom)
+          throw Error('가져올 명단의 원래 학년과 반을 확인하세요.');
+        if(c.students.length&&!confirm('현재 편집 중인 수강생을 원반 명단으로 교체할까요?'))return;
+        syncEdit(b.form);
+        c.students=[...c.candidate];delete c.candidate;
+        return redraw();
       }
       if(op==='cancel-edit'){s.editor=null;return redraw(true);}
       if(op==='discard'){

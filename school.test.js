@@ -33,7 +33,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       if(retry&&(o.body.includes('첫 응답만 있는 문구')||o.body.includes('후속 실패')))throw Error();
       const content=retry&&!o.body.includes('두 번 초과')?'관찰 근거로 설계를 개선함.':
         o.body.includes('긴 문장 예시')?'가'.repeat(161)+'함.':o.body.includes('평가 분리')?'설계함.\n\n교사 평가: 근거를 찾음.':'가'.repeat(510)+'첫 응답만 있는 문구';
-      return Response.json({choices:[{message:{content}}]});
+      return Response.json({choices:[{message:{content}}],usage:{prompt_tokens:100,prompt_tokens_details:{cached_tokens:10},completion_tokens:30}});
     }
     if (o.redirect!=='error'|| /s001|010-0000|무관한|미확정/.test(o.body)||!o.body.includes('설계')) throw Error();
     if(url==='https://api.upstage.ai/v1/chat/completions'&&o.headers.Authorization==='Bearer mock-school-key'&&body.messages)
@@ -630,6 +630,13 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       }
       assert.fail('보정 응답 시간 초과');
     };
+    const usage=async()=>{const stats=await school('admin','ai-usage');
+      assert(!/s001|mock-school-key|분량 검사|첫 응답만|강제 실패|관찰 근거/.test(JSON.stringify(stats)));
+      const list=stats.rows.filter(r=>r.id==='home'&&r.shared===1&&r.provider==='solar');
+      return ['calls','revisions','failed','input','output','cached','nanos','unpriced'].map(k=>list.reduce((n,r)=>n+r[k],0));
+    };
+    for(const id of ['home','lead','owner','s001'])await school(id,'ai-usage',undefined,403);
+    const prior=await usage();
     const first=await run('수동',false);
     assert(first.text.endsWith('첫 응답만 있는 문구'));assert(!first.revised);
     const good=await run('자동',true);
@@ -640,6 +647,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       const kept=await run(mode,true);assert(kept.review);assert.equal(kept.text,first.text);
     }
     assert.deepEqual((await school('home','annual',{student})).sections,before);
+    assert.deepEqual((await usage()).map((n,i)=>n-prior[i]),[11,5,1,1000,300,100,318000,1]);
   });
   await t.test('저장 이력은 담당 교사만 조회하고 낡은 버전과 초과 본문은 이력을 만들지 않는다',async()=>{
     const student='s001',params={student,area};
@@ -1075,7 +1083,7 @@ test('기존 6형식의 저장 문장을 보존하면서 배정·이력·일정 
       INSERT INTO student_sections VALUES('child','자율활동','기존 문장','staff','2027-03-01T01:00:00Z',4);`);
     const prior=db.prepare('SELECT * FROM student_sections').get();
     db.close();db=openDatabase();
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version,13);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version,14);
     assert.deepEqual(db.prepare('SELECT * FROM student_sections').get(),prior);
     assert.equal(db.prepare('SELECT count(*) n FROM section_history').get().n,0);
     require('./programs').write(db,{role:'teacher',id:'staff'},'section',{student:'child',area:'자율활동',body:'새 문장',version:4});
@@ -1125,7 +1133,7 @@ test('7형식에서 기존 보고서는 유지하고 미시작 모집의 자동 
   const learner={id:'pupil',role:'student'};
   assert.deepEqual(require('./planner').snapshot(db,learner).rows.map(r=>r.program),['running']);
   db.close();db=openDatabase();
-  assert.equal(db.pragma('user_version',{simple:true}),13);
+  assert.equal(db.pragma('user_version',{simple:true}),14);
   assert.deepEqual(db.pragma('foreign_key_check'),[]);
   assert.deepEqual(require('./programs').listPrograms(db,learner).map(p=>p.id),['running']);
 });
@@ -1312,7 +1320,12 @@ def book(rows):
             return ''.join('<c t="inlineStr" r="%s%s"><is><t>%s</t></is></c>'%(chr(65+j),i,escape(str(t))) for j,t in enumerate(row) if t!='')
         f.writestr('xl/worksheets/sheet1.xml','<worksheet><sheetData>'+''.join('<row>'+cells(i,row)+'</row>' for i,row in enumerate(rows,1))+'</sheetData></worksheet>')
     return b.getvalue()
-schedule=book([[str(year)+'학년도 2학기 시간표'],[],['학반','','1-1','','2-1'],['월',1,'','L','기하1'],['','','','','예시교사'],['수',3,'','L','기하1'],['','','','','예시교사']])
+schedule=book([[str(year)+'학년도 2학기 시간표'],[],['학반','','1-1','','2-1','2-3','2-5'],
+    ['월',1,'창체','L','기하1','','공강'],['','','','','예시교사'],
+    ['수',3,'','L','기하1'],['','','','','예시교사'],
+    ['목',2,'','','과학','문학'],['','','','','home','lead'],
+    ['금',1,'','','과학','문학'],['','','','','home','lead'],
+    ['금',2,'','','체육'],['','','','','교사미등록']])
 roster=book([['학년도','학년','반','번호','성명'],[year,2,3,1,'가상일'],[year,2,5,1,'가상이'],[year,2,'','','']])
 bundle=io.BytesIO()
 with zipfile.ZipFile(bundle,'w') as z:
@@ -1332,7 +1345,21 @@ print(json.dumps([base64.b64encode(b).decode() for b in [schedule,bundle.getvalu
   const list=()=>admin({op:'list'});
   await call('lead','admin/courses',{op:'list'},403);
   await school('s001','courses',undefined,403);
+  const alone=await upload('files',files.slice(0,1));
+  assert.deepEqual(alone.skipped,[{grade:2,band:'L',count:1}]);
+  assert.equal(alone.incoming.length,3);
+  const science=alone.incoming.find(c=>c.code==='원반2-1'&&c.subject==='과학');
+  assert.deepEqual(science.students,['s003']);
+  assert.equal(science.slots,'목2 금1');
+  assert.equal(science.teacher,'home');
+  assert.equal(alone.incoming.find(c=>c.subject==='체육').teacher,'');
+  const mixed=require('./courses').match(db,{role:'admin'},{year,term:2,classes:[
+    {...science,id:undefined,matched:true,rawTeacher:'home',rows:[],groups:['L']}]});
+  assert.deepEqual(mixed.incoming[0].candidate,['s003']);
+  assert.deepEqual(mixed.incoming[0].students,[]);
   const plan=await upload('files',files);
+  assert.equal(plan.incoming.length,4);
+  assert.deepEqual(plan.incoming.find(c=>c.code==='원반2-3').students,['s001']);
   assert.equal(plan.duplicates,1);
   const [item]=plan.incoming;
   assert.equal(item.location,'2-1');
@@ -1541,4 +1568,39 @@ test('시험 로그인과 외부 AI를 따로 허용하고 운영 키·세션과
   await toggle(true,true);await stop();await start();
   assert.equal((await call('year')).restricted,true);
   assert.equal((await call('year')).trialAI,false);
+});
+
+test('AI 사용량은 입력·캐시·추론을 구분하고 단가 변경 전의 추정액과 삭제 계정의 합계를 보존한다',t=>{
+  const tmp=mkdtempSync(join(tmpdir(),'ai-meter-'));
+  process.env.RECORDBOOK_DATA_DIR=join(tmp,'data');
+  process.env.RECORDBOOK_DB_KEY_FILE=join(tmp,'vault','database.key');
+  require('./storage').init();
+  const db=openDatabase(),meter=require('./ai-usage'),admin={role:'admin'};
+  t.after(()=>{db.close();rmSync(tmp,{recursive:true,force:true});});
+  db.exec("INSERT INTO accounts VALUES ('a_teacher','시연 교사','teacher','unused',0)");
+  const send=(provider,model,usage,date,shared=0)=>{
+    const finish=meter.start(db,'a_teacher',{shared,provider,model},false,date);
+    finish(true,usage);finish(false,null);
+  };
+  const yr=Date.UTC(2027,0,1);
+  const gemini={usageMetadata:{promptTokenCount:100,cachedContentTokenCount:20,candidatesTokenCount:30,thoughtsTokenCount:10,totalTokenCount:140}};
+  send('gemini','gemini-3.6-flash',gemini,yr-1000);
+  send('gemini','gemini-3.6-flash',gemini,yr,1);
+  send('openai','gpt-5-mini',{usage:{input_tokens:80,output_tokens:40,input_tokens_details:{cached_tokens:20},output_tokens_details:{reasoning_tokens:10}}},yr);
+  send('gemini','unpriced',gemini,yr-86400000);
+  send('solar','solar-pro-4',{usage:{prompt_tokens:-1,completion_tokens:22}},yr);
+  const {rows}=meter.report(db,admin);
+  assert.equal(rows.length,5);
+  const g=rows.find(r=>r.provider==='gemini'&&r.model!=='unpriced'&&!r.shared);
+  assert.deepEqual([g.month,g.input,g.cached,g.output,g.nanos],['2027-01',100,20,40,211500]);
+  assert.equal(rows.find(r=>r.shared).nanos,423000);
+  assert.equal(rows.find(r=>r.provider==='openai').nanos,95500);
+  assert.equal(rows.find(r=>r.provider==='solar').unknown,1);
+  assert.equal(rows.find(r=>r.model==='unpriced').unpriced,1);
+  assert.equal(rows.find(r=>r.model==='unpriced').input,100);
+  assert(!require('./access-control').summary(db,'a_teacher').counts.ai_calls);
+  db.exec("DELETE FROM accounts WHERE id='a_teacher'");
+  assert(meter.report(db,admin).rows.every(r=>r.id===null&&r.name===null));
+  db.exec('UPDATE school_settings SET year=year+1');
+  assert.deepEqual(meter.report(db,admin).rows,[]);
 });

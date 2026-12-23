@@ -54,7 +54,7 @@ const yearUI=(()=>{
     if(!workspace.trial||d.pending||!d.opened||!d.students)return '';
     const label=d.trialLocked?'시험 로그인 열기':'시험 로그인 중지';
     return section(`<div class="place-row"><h2>시험 공간 로그인</h2><b>${d.trialLocked?'관리자만 접속 가능':d.trialAI?'교사·학생 접속 가능 · 외부 AI 허용':'교사·학생 접속 가능 · 외부 AI 꺼짐'}</b></div>
-      <p>공통 임시 비밀번호를 쓰는 경우 첫 로그인에 개인별 인증코드가 필요합니다. 각자에게 본인 정보만 전달하세요. 중지하거나 서버를 재시작하면 시험 참여자는 로그아웃됩니다. 계정과 기록은 유지됩니다.</p>
+      <p>공통 임시 비밀번호는 항상 개인별 최초 인증코드와 함께 사용합니다. 각자에게 본인 정보만 전달하세요. 중지하거나 서버를 재시작하면 시험 참여자는 로그아웃됩니다. 계정과 기록은 유지됩니다.</p>
       <details><summary>${label}</summary><form data-year-action="pilot-access">
       ${d.trialLocked?'<label class="year-check"><input type="checkbox" name="externalAI"> 이번 시험에서 외부 AI 사용 허용</label><p>시험용 API 키가 필요합니다. 교사가 확인한 글은 외부 제공사에 전송되며 비용이 발생할 수 있습니다. 가상 자료만 사용하세요.</p>':''}
       <label>확인 문구　${d.year} ${label}<input required autocomplete="off" name="confirm"></label>

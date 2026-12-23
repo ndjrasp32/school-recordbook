@@ -880,7 +880,7 @@ root.addEventListener('input', event => {
     }
   }
   if (event.target.id==='teacher-search') return schoolUI.filterTeachers();
-  if (event.target.id==='ed-body') return schoolUI.input(event.target);
+  if (event.target.id==='ed-body'||event.target.dataset.meter) return schoolUI.input(event.target);
   if (event.target.hasAttribute('data-find-student')) {
     schoolUI.rememberSearch(event.target.value);
     const term=event.target.value.trim().toLowerCase();

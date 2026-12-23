@@ -44,9 +44,9 @@ function manager(db){
     if(data.op==='begin'){
       const {sizes,kind}=data;
       if(!Array.isArray(sizes)||!['files','save'].includes(kind)||
-        (kind==='files'?(sizes.length<2||sizes.length>13):sizes.length!==1)||
+        (kind==='files'?(sizes.length<1||sizes.length>13):sizes.length!==1)||
         sizes.some(s=>!Number.isInteger(s)||s<1||s>8*1024**2)||sizes.reduce((a,b)=>a+b,0)>24*1024**2)
-        reject(400,'파일당 8MB, 전체 24MB 이내로 시간표와 분반 ZIP을 선택하세요.');
+        reject(400,'파일당 8MB, 전체 24MB 이내로 시간표를 선택하세요. 이동수업은 명단 ZIP도 필요합니다.');
       for(const [id,row] of jobs)if(row.session===session)clear(id);
       if(jobs.size+active>=3)reject(429,'다른 업로드를 마친 후 다시 시도하세요.');
       const job=randomUUID();

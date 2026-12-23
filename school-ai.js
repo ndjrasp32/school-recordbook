@@ -138,7 +138,7 @@ function preview(db,user,data) {
   return {row,public:{prompt,retryInstruction,limit,hash,provider:row.provider,model:row.model,activities:countActivities(reports),reports:reports.length,notes:notes.length,documents:documents.length}};
 }
 
-async function generate(db,row,prompt,signal) {
+async function generate(db,row,prompt,signal,teacher,revision=false) {
   const key=unseal(db,row), model=row.model;
   let url,body,extract;
   const headers={'Content-Type':'application/json'};
@@ -158,13 +158,21 @@ async function generate(db,row,prompt,signal) {
     body={model,input:prompt,store:false,max_output_tokens:3000};
     extract=r=>r.status==='completed'&&r.output?.flatMap(o=>o.content||[]).filter(p=>p.type==='output_text').map(p=>p.text).join('');
   } else throw Error();
-  const res=await fetch(url,{method:'POST',redirect:'error',headers,body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(90000)])});
-  if (!res.ok) throw Error();
-  const response=await res.json();
-  if(response.choices?.[0]?.finish_reason==='length'||response.candidates?.[0]?.finishReason==='MAX_TOKENS')throw Error();
-  const text=extract(response);
-  if (typeof text!=='string'||!text.trim()||text.length>6000) throw Error();
-  return text.trim().replace(/\r\n?/g,'\n');
+  signal.throwIfAborted();
+  const finish=require('./ai-usage').start(db,teacher,row,revision);
+  let response,success=false;
+  try {
+    const res=await fetch(url,{method:'POST',redirect:'error',headers,body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(90000)])});
+    response=await res.json();
+    if(!res.ok||response.choices?.[0]?.finish_reason==='length'||response.candidates?.[0]?.finishReason==='MAX_TOKENS')throw Error();
+    const text=extract(response);
+    if (typeof text!=='string'||!text.trim()||text.length>6000) throw Error();
+    success=true;
+    return text.trim().replace(/\r\n?/g,'\n');
+  }finally{
+    // Keep an incomplete entry if finalizing fails, without losing a paid response.
+    try{finish(success,response);}catch{console.error('AI 사용량 결과를 기록하지 못했습니다.');}
+  }
 }
 
 // A batch is one student, one connection and one to three distinct areas.
@@ -209,7 +217,7 @@ function createJobs(db) {
   }
   async function compose(user,request,job,proof,allowRevision) {
     const {signal}=job.controller;
-    const first=await generate(db,proof.row,proof.prompt,signal);
+    const first=await generate(db,proof.row,proof.prompt,signal,user.id);
     const original={text:first};
     if(!allowRevision||!problems(first,proof.limit))return original;
     // Recheck the exact preview and permissions before a second billed call.
@@ -218,7 +226,7 @@ function createJobs(db) {
       reject(403,'이번 요청은 종료됐습니다.');
     const next=check(user,request);
     try{
-      const text=await generate(db,next.row,next.prompt+'\n\n'+next.retryInstruction,signal);
+      const text=await generate(db,next.row,next.prompt+'\n\n'+next.retryInstruction,signal,user.id,true);
       if(!problems(text,next.limit))return {text,original:first,revised:true};
     }catch(err){if(signal.aborted)throw err;}
     return {...original,review:true};

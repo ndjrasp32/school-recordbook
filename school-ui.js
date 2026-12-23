@@ -206,7 +206,71 @@ const schoolUI=(()=>{
       </nav>
     </div>`;
   }
+  function aiUsageView(){
+    const {year,rows}=state.aiUsage;
+    const months=[...new Set(rows.map(r=>r.month))];
+    return `<section class="usage-page teacher-usage ai-meter">
+      <div class="ed-row u-top"><h2>${year}학년도 · 교사별 AI 사용량</h2><div class="usage-actions">${button('usage-overview','전체 통계로 돌아가기')}</div></div>
+      ${workspace.trial?'<p class="ed-warning">시험 공간 전용 집계입니다. 외부 AI 사용료는 실제로 발생할 수 있습니다.</p>':''}
+      <div class="meter-tools">
+        <label>사용 기간<select data-meter="month"><option value="">학년도 누적</option>${opts(months,'')}</select></label>
+        <label>비용 구분<select data-meter="scope"><option value="">전체 키</option><option value="1">학교 공용 키</option><option value="0">교사 개인 키</option></select></label>
+        <label>교사 찾기<input data-meter="name" type="search" placeholder="이름 또는 아이디"></label>
+        <label>환산 기준 (원 / USD)<input data-meter="rate" type="number" min="1" max="100000" step="0.01" value="1400"></label>
+      </div>
+      <div data-meter-result>${meterRows(rows,1400)}</div>
+      <details><summary>집계 기준과 요금 안내</summary>
+      <p>이 기능 적용 후 실제로 요청한 호출만 셉니다. 영역별 요청과 다시 쓰기는 각각 한 건입니다. 외부 AI가 반환한 입력·출력 토큰에 표준 유료 단가를 적용했습니다. 입력에는 캐시가, 출력에는 제공사가 보고한 추론 토큰이 포함됩니다.</p>
+      <p>100만 토큰당 입력 / 캐시 / 출력 순 USD 기준입니다. Solar Pro 4는 0.15 / 0.03 / 0.60, GPT-5 mini는 0.25 / 0.025 / 2입니다. Gemini 3.6 Flash는 2026년까지 0.75 / 0.075 / 3.75, 2027년부터 1.50 / 0.15 / 7.50입니다 (UTC 기준).</p>
+      <p>단가가 없는 모델과 토큰 미확인 호출은 비용에서 제외합니다. 환산 기준은 화면에서만 변경됩니다. 무료 한도, 할인, 세금과 실제 환율에 따라 청구액이 달라질 수 있습니다. 정확한 금액은 제공사 청구서를 확인하세요.</p>
+      <p>이 통계에는 학생 정보, 입력문, 응답 원문, 키 값을 저장하지 않습니다. 교사별 내역은 관리자만 확인하며 교육청 보고 PDF에 넣지 않습니다.</p></details>
+    </section>`;
+  }
+  function meterRows(rows,rate){
+    const fmt=n=>n.toLocaleString('ko-KR');
+    const sum=(list,key)=>list.reduce((n,r)=>n+r[key],0);
+    const cost=list=>{
+      if(!list.length||sum(list,'calls')===sum(list,'unpriced'))return '—';
+      const usd=sum(list,'nanos')/1e9;
+      return (rate?(usd>0&&usd*rate<.01?'0.01원 미만':(usd*rate).toLocaleString('ko-KR',{maximumFractionDigits:2})+'원'):'')+
+        '<small>'+(usd>0&&usd<.000001?'$0.000001 미만':'$'+usd.toFixed(6))+'</small>';
+    };
+    const teachers=new Map(),groups=new Map();
+    for(const r of rows){
+      if(!teachers.has(r.id))teachers.set(r.id,[]);
+      teachers.get(r.id).push(r);
+      const key=[r.provider,r.model,r.shared].join('/');
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(r);
+    }
+    const line=(name,list)=>{
+      const unknown=sum(list,'unknown'),unpriced=sum(list,'unpriced');
+      const quantity=n=>unknown===sum(list,'calls')?'—':fmt(n);
+      return `<tr><td>${name}</td><td>${fmt(sum(list,'calls'))}<small>재작성 ${fmt(sum(list,'revisions'))}</small></td>
+        <td>${quantity(sum(list,'input'))}<small>캐시 ${quantity(sum(list,'cached'))}</small></td><td>${quantity(sum(list,'output'))}</td>
+        <td><b>${quantity(sum(list,'input')+sum(list,'output'))}</b></td><td>${cost(list)}</td><td>${unpriced?fmt(unpriced)+'건':'—'}</td></tr>`;
+    };
+    const grid=(label,content)=>table([label,'호출','입력','출력','합계 토큰','예상 비용','비용 미산정'],content);
+    const scope=r=>r.shared?'학교 공용':'교사 개인';
+    const title=r=>h(providers[r.provider])+' · '+scope(r)+'<small>'+h(r.model)+'</small>';
+    const staff=[...teachers.values()].sort((a,b)=>sum(b,'nanos')-sum(a,'nanos')||sum(b,'calls')-sum(a,'calls'));
+    return `<p role="status">선택 범위 합계 · 호출 ${fmt(sum(rows,'calls'))}건 (실패 ${fmt(sum(rows,'failed'))}건, 진행·결과 미확인 ${fmt(sum(rows,'pending'))}건) · 토큰 미확인 ${fmt(sum(rows,'unknown'))}건 · 비용 미산정 ${fmt(sum(rows,'unpriced'))}건</p>
+      ${rows.length?grid('구분',line('전체',rows)+[1,0].map(v=>{const list=rows.filter(r=>r.shared===v);return list.length?line(scope(list[0]),list):'';}).join(''))+
+      '<h2>교사별 누적</h2>'+grid('교사',staff.map(list=>{
+        const r=list[0],keys=[...new Set(list.map(scope))].join(' · ');
+        return line((r.id?h(r.name)+' · '+h(r.id):'삭제된 계정')+'<small>'+keys+'</small>',list);
+      }).join(''))+'<h2>모델별 사용량</h2>'+grid('제공사 · 키',[...groups.values()].map(list=>line(title(list[0]),list)).join('')):
+      empty('선택한 범위에 집계된 AI 호출이 없습니다. 적용 전 사용량은 포함되지 않습니다.')}`;
+  }
+  function filterMeter(){
+    const get=k=>root.querySelector('[data-meter="'+k+'"]').value;
+    const q=get('name').trim().toLowerCase(),m=get('month'),scope=get('scope'),rate=Number(get('rate'));
+    const rows=state.aiUsage.rows.filter(r=>(!m||r.month===m)&&(!scope||String(r.shared)===scope)&&
+      (!q||(r.id&&[r.name,r.id].join(' ').toLowerCase().includes(q))));
+    root.querySelector('[data-meter-result]').innerHTML=meterRows(rows,rate>=1&&rate<=100000?rate:0);
+  }
   function usage() {
+    if(state.aiUsage)return aiUsageView();
     if(state.teacherUsage) return teacherUsageView();
     const stats=state.stats;
     if (!stats) return empty('사용 통계를 집계하고 있습니다.');
@@ -219,7 +283,7 @@ const schoolUI=(()=>{
     return `<section class="usage-page">
       ${stats.trial?'<p class="ed-warning">시험 공간 집계입니다. 시연 자료가 포함될 수 있어 교육청 실적 보고에 사용할 수 없습니다.</p>':''}
       <div class="ed-row u-top"><div><strong>${year}학년도</strong><span>3월 ~ 다음 해 2월　·　${h(asOf)} 기준</span></div>
-        <div class="usage-actions">${button('usage-teachers','교사별 활동')}${usagePdfButton(true)}</div></div>
+        <div class="usage-actions">${button('usage-ai','AI 사용량·비용')}${button('usage-teachers','교사별 활동')}${usagePdfButton(true)}</div></div>
       <div class="u-summary">
       ${metric('제출 학생',t.active,'명','등록 '+fmt(t.students)+'명 중 '+pct(t.active,t.students))}
       ${metric('활용 교사',t.staff,'명','등록 '+fmt(t.teachers)+'명 중 '+pct(t.staff,t.teachers))}
@@ -303,7 +367,7 @@ const schoolUI=(()=>{
     return box(`<h2>${shared?'학교 공용':'내 개인'} API 키</h2>
       ${workspace.trial?'<p class="ed-warning">이 키는 시험 공간에서만 사용합니다. 외부 AI에 보낼 때는 가상 자료만 선택하세요. 시험이 끝나면 등록한 키를 삭제해 주세요.</p>':''}
       <div class="prompt-note">학교 공용 · ${connection(common)}${shared?'':'<br>내 개인 · '+connection(personal)}</div>
-      <p>${shared?'담임은 담당 학급에서, 교과교사는 배정된 수업반에서 초안을 만들 때 사용할 수 있습니다.':'초안마다 사용할 키를 선택합니다. 개인 키는 본인만 사용할 수 있습니다.'} API 사용료는 선택한 키의 소유자에게 청구될 수 있습니다.</p>
+      <p>${shared?'담임은 담당 학급에서, 교과교사는 배정된 수업반에서 초안을 만들 때 사용할 수 있습니다.':'초안마다 사용할 키를 선택합니다. 개인 키는 본인만 사용할 수 있습니다. 관리자는 키 종류별 호출 수, 토큰과 예상 비용을 확인할 수 있습니다.'} API 사용료는 선택한 키의 소유자에게 청구될 수 있습니다.</p>
       ${shared||workspace.hasCourses||workspace.roles.home.length?`<form data-school="key" autocomplete="off"><div class="sch-pair"><label>제공사<select name="provider">${Object.keys(providers).map(k=>opt(k,providers[k],provider)).join('')}</select></label>
       <label>모델 ID<input name="model" value="${h(key?.model||models[provider])}" maxlength="100" required></label></div>
       <label>새 API 키<input type="password" autocomplete="new-password" placeholder="제공사에서 발급한 API 키" name="key" minlength="8" maxlength="512" required></label>
@@ -493,9 +557,10 @@ const schoolUI=(()=>{
     }
     return box(toolbar+summary+body,'annual-sheet '+(all?'grade-table':'class-table'));
   }
-  function input(el) {state.editor?.input(el);}
+  function input(el) {if(el.dataset.meter)return filterMeter();state.editor?.input(el);}
   function change(input) {
     if(input.closest('.cr'))return;
+    if(input.dataset.meter)return filterMeter();
     if(input.id==='teacher-sort') return filterTeachers();
     if (state.editor&&!state.report) return state.editor.change(input);
     const f=input.form;
@@ -589,11 +654,18 @@ const schoolUI=(()=>{
   const matched=()=> (state.roster||[]).filter(s=>searchText(s).toLowerCase().includes((state.search||'').trim().toLowerCase()));
   const loadRoster=room=>load('roster',{room},roster=>Object.assign(state,{search:!state.room||room===state.room?state.search:'',room,roster,annual:null,report:null,editor:null}));
   function context() {
+    if(panel==='usage'&&state.aiUsage)return {panel,meter:[...root.querySelectorAll('[data-meter]')].map(el=>[el.dataset.meter,el.value])};
     return {room:state.room,search:state.search,scroll:state.listTop,student:state.annual?.student.id,program:state.detail?.program.id,
       round:state.focusRound,report:state.report?.current,panel,kind:state.createKind};
   }
   async function restore(c) {
     if(c.panel!==panel) return;
+    if(c.meter&&workspace.user.role==='admin'){
+      await load('ai-usage',{},report=>{state.aiUsage=report;});
+      if(!state.aiUsage||c.panel!==panel)return;
+      for(const [k,v] of c.meter)root.querySelector('[data-meter="'+k+'"]').value=v;
+      filterMeter();return;
+    }
     if(c.kind) {state.createKind=c.kind;render();}
     if(c.room) {state.room=c.room;state.search=c.search;state.listTop=c.scroll;await loadRoster(c.room);}
     if(c.student) await loadStudent(c.student);
@@ -646,8 +718,9 @@ const schoolUI=(()=>{
         if (current===state) window.scrollTo(0,0);
         return;
       }
+      if (op==='usage-ai') {await load('ai-usage',{},report=>{state.aiUsage=report;});return;}
       if (op==='usage-teachers') {await load('teacher-usage',{},rows=>{state.teacherUsage=rows;});return;}
-      if (op==='usage-overview') {state.teacherUsage=null;state.gradeWork=false;render();window.scrollTo(0,0);return;}
+      if (op==='usage-overview') {state.aiUsage=null;state.teacherUsage=null;state.gradeWork=false;render();window.scrollTo(0,0);return;}
       if (op==='teacher') {if(!canLeave()) return;state.teacher=id;render();window.scrollTo(0,0);}
       if (op==='delete-key'&&confirm('저장한 API 키를 삭제할까요?')) {await post('key',{remove:true});await refresh();}
       if (op==='step') showPage(f,+id);

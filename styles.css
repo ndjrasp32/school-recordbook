@@ -1760,6 +1760,17 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
   .app-shell #account-state .work-confirm label,.work-confirm button {max-width:none;width:100%}
 }
 
+/* Administrator-only API accounting */
+.meter-tools {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}
+.meter-tools :is(select,input) {display:block;width:100%;min-width:0;height:44px;margin-top:7px}
+.ai-meter .sch-scroll {margin:12px 0 26px;background:white;border:1px solid var(--line);border-radius:10px}
+.ai-meter .sch-scroll td {white-space:nowrap}
+.ai-meter .sch-scroll small {display:block;color:#52677c;font-size:12px;margin-top:4px}
+.ai-meter .sch-scroll td:first-child {white-space:normal;min-width:132px;overflow-wrap:anywhere}
+.ai-meter summary {cursor:pointer;font-weight:600}
+@media(max-width:940px){.meter-tools{grid-template-columns:1fr 1fr}}
+@media(max-width:480px){.meter-tools{grid-template-columns:1fr}}
+
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

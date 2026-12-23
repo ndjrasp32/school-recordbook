@@ -112,6 +112,18 @@ function match(db,user,parsed) {
     if(prev&&!seen.has(prev.id)){c.id=prev.id;seen.add(prev.id);}
     const teacher=matched?byName.get(clean(rawTeacher)):'';
     const students=[],missing=[];
+    if(c.homeRoom){
+      const home=base.students.filter(a=>a.grade===c.grade&&a.room===c.homeRoom).map(a=>a.id);
+      const grouped=c.groups.length>0;
+      if(grouped)c.candidate=home;
+      else students.push(...home);
+      // Keep a manually corrected roster in view, require an explicit
+      // decision before replacing it with the current class membership.
+      if(prev&&(grouped||!same(sortIds(prev.students),sortIds(home)))){
+        c.candidate=home;
+        students.splice(0,students.length,...prev.students);
+      }
+    }
     for(const [room,number,name] of rows){
       const id=index.get([c.grade,room,number,clean(name)].join('/'));
       if(id&&!students.includes(id))students.push(id);
@@ -119,7 +131,7 @@ function match(db,user,parsed) {
     }
     return {...c,teacher:teacher||'',students,missing,rawTeacher,rawSubject,matched,source:true};
   });
-  return {...base,term:parsed.term,duplicates:parsed.duplicates,incoming:[...incoming,...currentClasses.filter(c=>!seen.has(c.id))]};
+  return {...base,term:parsed.term,duplicates:parsed.duplicates,skipped:parsed.skipped,incoming:[...incoming,...currentClasses.filter(c=>!seen.has(c.id))]};
 }
 function compactSuffix(raw,sub){
   const r=raw.replace(/\s/g,''),s=sub.replace(/\s/g,'');

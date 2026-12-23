@@ -31,7 +31,7 @@ function openDatabase(dir=dataDirectory()) {
   db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
   try {
     const { user_version: version } = db.prepare('PRAGMA user_version').get();
-    if (version > 13) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
+    if (version > 14) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
     if (version === 0) {
       db.exec(`CREATE TABLE accounts_next (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
@@ -162,6 +162,7 @@ function openDatabase(dir=dataDirectory()) {
     if (version < 11) require('./access-control').migrate(db);
     if (version < 12) require('./year-cycle').migrate(db);
     if (version < 13) require('./courses').migrate(db);
+    if (version < 14) require('./ai-usage').migrate(db);
     db.exec('COMMIT; PRAGMA foreign_keys=ON');
     return db;
   } catch (error) {

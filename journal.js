@@ -26,9 +26,10 @@ function csvValue(value) {
 
 function createJournal(options={}) {
   const db = openDatabase(options.directory);
-  // A restart always ends a pilot. Never reuse a trial login in a later run.
+  // Never reuse a trial login in a later run.
   let trialLocked=!!options.directory,trialGeneration=0,trialAI=false;
-  if(trialLocked)db.exec('DELETE FROM sessions');
+
+  if(options.directory)db.exec('DELETE FROM sessions');
   function entryInfo() {
     return {...db.prepare('SELECT year FROM school_settings').get(),...(options.directory?{trial:true,restricted:trialLocked,trialAI}:{})};
   }
@@ -198,13 +199,17 @@ function createJournal(options={}) {
           failures.set(key, entry);
         }
         const stored = row?.hash || dummySalt + ':' + '00'.repeat(64);
-        if (!await matchesPassword(data.password, stored) || !row || generation!==trialGeneration || (options.parent&&row.role==='admin') || !cycle.loginAllowed(db,id,data.code) || ((trialLocked||cycle.waiting(db)) && row.role!=='admin')) reject(401, '아이디와 비밀번호를 확인해 주세요.');
+        const valid=await matchesPassword(data.password, stored);
+
+        if (!valid || !row || generation!==trialGeneration || (options.parent&&row.role==='admin') || !cycle.loginAllowed(db,id,data.code) || ((trialLocked||cycle.waiting(db)) && row.role!=='admin')) reject(401, '아이디와 비밀번호를 확인해 주세요.');
+        let expires=now+lifetime;
+
         failures.delete(keys[1]);
         if (failures.has(keys[0])) failures.get(keys[0]).count--;
         db.prepare('DELETE FROM sessions WHERE expires<=? OR digest=?').run(now, digest(token));
         const fresh = crypto.randomBytes(32).toString('hex');
         const issued = db.prepare('INSERT INTO sessions(digest,account,expires) SELECT ?,id,? FROM accounts WHERE id=? AND hash=? AND id NOT IN (SELECT student FROM graduates) AND id NOT IN (SELECT account FROM account_holds)')
-          .run(digest(fresh), now + lifetime, id, stored);
+          .run(digest(fresh), expires, id, stored);
         if (!issued.changes) reject(401, '다시 로그인해 주세요.');
         res.setHeader('Set-Cookie', cookie(fresh, lifetime / 1000));
         return json(res, 200, { ok: true });
@@ -269,6 +274,8 @@ function createJournal(options={}) {
         const grade=targets.length===1 && /^[1-9]\d?$/.test(targets[0]) ? Number(targets[0]) : 0;
         return json(res,200,require('./usage').teacherUsage(db,user,grade));
       }
+      if (req.method==='GET' && route==='/api/school/ai-usage')
+        return json(res,200,require('./ai-usage').report(db,user));
       if (req.method==='GET' && route==='/api/school/teacher-usage') {
         return json(res,200,require('./usage').teacherUsage(db,user));
       }
@@ -418,6 +425,7 @@ function createJournal(options={}) {
             const enableAI=open&&data.externalAI===true;
             db.transaction(()=>{
               db.exec('DELETE FROM sessions');
+
               access.audit(db,user.id,enableAI?'시험 로그인 열기 · 외부 AI 허용':open?'시험 로그인 열기':'시험 로그인 중지',String(d.year));
             }).immediate();
             trialGeneration++;trialLocked=!open;trialAI=enableAI;

@@ -253,7 +253,7 @@ function erase(db,user,data){
     for(const [table,kind] of [['trashed_classwork','activity'],['activities','activity'],['trashed_programs','program'],['programs','program'],['observations','observation']])
       db.prepare('DELETE FROM '+table+' WHERE id IN ('+ids(kind)+')').run(year);
     db.prepare('DELETE FROM student_area_choices WHERE entry IN (SELECT id FROM closed_entries WHERE year=?)').run(year);
-    for(const table of ['archived_sections','class_history','duty_history','year_names','closed_entries'])
+    for(const table of ['ai_calls','archived_sections','class_history','duty_history','year_names','closed_entries'])
       db.prepare('DELETE FROM '+table+' WHERE year=?').run(year);
     db.prepare('INSERT INTO year_reviews VALUES(?,?,?)').run(year,now(),user.id);
     audit(db,user.id,'종료 학년도 자료 파기',String(year),row.students);

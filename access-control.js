@@ -53,7 +53,7 @@ function links(db,id) {
     WHERE t.type='table' AND f."table"='accounts'`).all();
 
   for (const {tbl,col} of refs) {
-    if(transient.includes(tbl)) continue;
+    if(transient.includes(tbl)||tbl==='ai_calls') continue;  // Teacher link is anonymized on deletion.
     if(!/^\w+$/.test(tbl)||!/^\w+$/.test(col)) fail(409,'연결 자료를 확인해 주세요.');
     const count=db.prepare(`SELECT count(*) n FROM "${tbl}" WHERE "${col}"=?`).get(id).n;
     if(count)counts[tbl]=(counts[tbl]||0)+count;
