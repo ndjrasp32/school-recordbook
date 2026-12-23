@@ -464,10 +464,13 @@ function createJournal(options={}) {
           track('개별 계정 등록',data.id);
           return json(res, 201, { ok: true });
         }
+        let summary;
         db.exec('BEGIN IMMEDIATE');
         try {
           if(route==='/api/admin/lifecycle') {
+            checkAdmin();
             access.lifecycle(db,user.id,data);
+            if(data.action!=='delete')summary=access.summary(db,data.id);
             if(data.action==='pause') jobs.clearOwner(data.id);
           }
           else {
@@ -479,7 +482,7 @@ function createJournal(options={}) {
           db.exec('ROLLBACK');
           throw error;
         }
-        return json(res, 200, { ok: true });
+        return json(res, 200, { ok: true, summary });
       }
       if (req.method === 'GET' && route === '/api/workspace') {
         const session=adminBridge()||db.prepare('SELECT expires FROM sessions WHERE digest=?').get(digest(token));

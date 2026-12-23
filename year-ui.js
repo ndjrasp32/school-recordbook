@@ -24,6 +24,8 @@ const yearUI=(()=>{
   }
   function previewPanel(d){
     const ts=d.rows.filter(r=>r.role==='teacher'),ss=d.rows.filter(r=>r.role==='student');
+    const teacherState=r=>!r.id?'확인 필요':r.fresh?'신규':r.candidates.some(c=>c.id===r.id&&c.held)?'사용 재개':'유지';
+    const departing=d.absent.filter(a=>a.role==='teacher');
     const candidates=d.rows.filter(r=>r.candidates.length).sort((a,b)=>Number(b.ambiguous)-Number(a.ambiguous));
     const missing=d.rows.filter(r=>!r.id).length;
     return section(`<div class="place-row"><h2>${d.year}학년도 명단 검토</h2><span class="year-step">2 / 3　인원과 권한 확인</span></div>
@@ -35,9 +37,12 @@ const yearUI=(()=>{
       <select name="${r.key}" required><option value="">이전 계정 선택</option>${r.candidates.map(c=>`<option value="${h(c.id)}" ${c.id===r.id?'selected':''}>${h([c.id,c.room,c.number?c.number+'번':'',c.held?'중지됨':''].filter(Boolean).join(' · '))}</option>`).join('')}
       <option value="+" ${r.fresh?'selected':''}>새 아이디 발급</option></select></label>`).join('')}</div>
       ${message}${submitButton('연결 선택 반영하기')}</details></form>`:''}
-      <details open><summary>교사별 과목과 권한</summary>${table(['이름','아이디','교과','배정'],ts.map(s=>[s.name,s.id||'확인 필요',s.subject,duties(s)]))}</details>
+      <h3>교사 명단 변경</h3>
+      <p class="year-totals">${['유지','신규','사용 재개','확인 필요'].map(kind=>'<b>'+kind+' '+ts.filter(t=>teacherState(t)===kind).length+'명</b>').join('')}<b>사용 중지 예정 ${departing.length}명</b></p>
+      <p>같은 이름의 전임자가 있으면 아이디를 확인하세요. 다른 사람이면 기존 계정 연결에서 새 아이디 발급을 선택하세요.</p>
+      <details open><summary>교사별 과목과 권한</summary>${table(['이름','아이디','교과','배정','구분'],ts.map(s=>[s.name,s.id||'확인 필요',s.subject,duties(s),teacherState(s)]))}</details>
       <details><summary>학급별 학생 명단과 아이디</summary>${table(['학급 · 번호','이름','로그인 아이디','구분'],ss.sort((a,b)=>a.grade-b.grade||a.room-b.room||a.number-b.number).map(s=>[seat(s),s.name,s.id||'확인 필요',s.fresh?'신규':s.id?'유지':'확인 필요']))}</details>
-      ${d.absent.length?`<details open><summary>명단에서 빠진 기존 계정 ${d.absent.length}명 · 사용 중지 예정</summary>${table(['이름','아이디','이전 학급'],d.absent.map(s=>[s.name,s.id,s.room]))}</details>`:''}
+      ${d.absent.length?`<details open><summary>명단에서 빠진 기존 계정 ${d.absent.length}명 · 사용 중지 예정</summary>${table(['구분','이름','아이디','이전 학급'],d.absent.map(s=>[s.role==='teacher'?'교사':'학생',s.name,s.id,s.room||'—']))}</details>`:''}
       ${actionButton('cancel','파일 다시 선택')}`)+(!missing?section(`<form data-year-action="start"><div class="place-row"><h2>최종 확인</h2><span class="year-step">3 / 3　학년도 시작</span></div>
       <p>기존에 비밀번호를 변경한 계정은 비밀번호를 유지합니다. 신규·첫 로그인 전 계정은 개인별 임시 비밀번호를 발급합니다. 공통 비밀번호를 지정할 경우 개인별 인증코드도 필요합니다.</p>
       <div class="sch-pair"><label>공통 임시 비밀번호 (선택)<input type="password" name="password" minlength="8" maxlength="256" autocomplete="new-password" placeholder="비워 두면 개인별로 발급"></label>
@@ -60,6 +65,7 @@ const yearUI=(()=>{
     return section(`<div class="place-row"><h2>${d.year}학년도 · ${d.pending?'시작 준비':d.opened||d.students?'운영 중':'명단 등록 전'}</h2>
       ${d.tickets?actionButton('tickets','초기 발급표 다운로드 · '+d.tickets+'명'):''}</div>
       <p class="year-totals"><b>학생 ${d.students}명</b><b>교사 ${d.teachers}명</b><span>제출 기록 ${d.reports}건</span><span>학생부 ${d.sections}건</span></p>
+      <p><b>교사 명단 교체</b>　학년도 종료 후 새 학생 명단과 업무분장표를 올리세요. 기존 계정을 연결해 새 담당 반과 보직을 적용하고, 명단에서 빠진 교사는 사용을 중지해 이전 기록을 보존합니다.</p>
       ${d.tickets?'<p>첫 비밀번호 변경 전인 계정만 발급표에 포함됩니다. 관리자가 개별 전달한 뒤 내려받은 파일을 삭제하세요.</p>':''}
       ${d.pending?'<p>지난 학년도는 마감했습니다. 전체 명단을 확정하면 학생과 교사가 다시 로그인할 수 있습니다.</p>':''}
       ${d.trialAvailable?'<a class="btn btn-outline" href="trial/">분리된 시험 공간 열기</a>':''}`)+
@@ -138,7 +144,7 @@ const yearUI=(()=>{
           await new Promise(r=>setTimeout(r,1200));if(!active())return;
           const result=await send('progress',{job});if(!active())return;
           if(!result.done)continue;
-          reset();await refresh();notify(result.created+'명 발급 · '+result.linked+'명 기존 계정 유지');return;
+          reset();await refresh();notify(result.created+'명 발급 · '+result.linked+'명 기존 계정 연결 · '+result.paused+'명 사용 중지');return;
         }
         throw Error('처리 상태를 확인하려면 새로고침하세요.');
       }

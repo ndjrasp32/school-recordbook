@@ -1731,6 +1731,35 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 .app-shell [aria-busy=true] {cursor:progress}
 /* end entry */
 
+/* 관리자 계정과 활동 정리 */
+#account-state {scroll-margin-top:88px}
+#account-state .form-message:not(:empty) {color:#962834}
+.work-heading,.work-confirm {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.work-heading h2,.work-line>span,.work-confirm>* {min-width:0;overflow-wrap:anywhere}
+.work-heading h2 {margin:0}
+.roster-year {padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+.roster-year small,.work-line small {display:block;margin-top:4px;line-height:1.55;color:#53677c}
+#account-state p,.work-list {line-height:1.65;font-size:14px;color:#465971;word-break:keep-all;overflow-wrap:anywhere}
+#account-state h3 {font-size:17px;color:#193c50;margin:0 0 10px}
+.work-list,.work-transfer {margin:20px 0 0;border-top:1px solid var(--line);padding:18px 0 0}
+.work-transfer summary {font-size:15px;font-weight:700;cursor:pointer}
+.app-shell #account-state .work-line {grid-template-columns:20px minmax(0,1fr) minmax(105px,30%);align-items:center;gap:12px;margin:0;padding:14px 8px;border-bottom:1px solid var(--line)}
+.work-line:has(input) {cursor:pointer}
+.work-line:has(input:checked) {background:#edf7f4}
+.work-line input[type=checkbox] {width:18px;height:18px;margin:0;accent-color:#176655}
+.work-state {color:#166151;font-weight:650;text-align:right;font-size:13px}
+.work-state.protected {color:#88500c}
+#account-state .work-protected {padding:12px 14px;background:#f3f6fa;border-radius:8px}
+.work-confirm {align-items:end;justify-content:start}
+.app-shell #account-state .work-confirm label {margin:0;flex:1 1 230px;max-width:380px;font-size:13px}
+#account-state .work-confirm button {min-height:44px}
+#account-state .btn-danger {background:#fff2f1;color:#972832;border:1px solid #dcb4b1}
+@media(max-width:650px){
+  .app-shell #account-state .work-line {grid-template-columns:18px minmax(0,1fr);gap:5px 10px}
+  .work-state {grid-column:2;text-align:left}
+  .app-shell #account-state .work-confirm label,.work-confirm button {max-width:none;width:100%}
+}
+
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

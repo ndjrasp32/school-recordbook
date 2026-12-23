@@ -459,7 +459,9 @@ function studentCode(room,number) {
 
 function accountRows() {
   const q = accountQuery.trim().normalize().toLowerCase();
-  const matchesRole=a=>accountRole==='incomplete'
+  const matchesRole=a=>accountRole==='teacher-active'?a.role==='teacher'&&!a.paused
+    :accountRole==='teacher-held'?a.role==='teacher'&&a.paused
+    :accountRole==='incomplete'
     ? a.role==='student'&&(!a.number||!workspace.school.rooms.some(r=>a.rooms.includes(r.room)))
     : !accountRole||a.role===accountRole;
   const all = workspace.accounts.filter(a => matchesRole(a) &&
@@ -481,7 +483,7 @@ function accountRows() {
     const n = classPosition(a)[2];
     return `<tr><th scope="row">${h(a.name)}<small>${a.role === 'teacher' ? '교사' : '학생'}${a.paused?' · 사용 중지':''}</small></th><td>${h(a.id)}</td><td>${a.rooms.map(h).join(' · ')}${a.role === 'student' && Number.isFinite(n) ? ' '+n+'번' : ''}${a.subjects?.length ? `<small class="roster-subjects">${a.subjects.map(h).join(' · ')}</small>` : ''}</td>
       <td><button class="btn btn-outline btn-small" data-edit-rooms="${h(a.id)}">정보 수정</button>
-      ${!a.paused ? `<button class="btn btn-outline btn-small" data-reset="${h(a.id)}">비밀번호 초기화</button>` : ''}<button class="btn btn-outline btn-small" data-manage="${h(a.id)}">${a.paused?'중지됨 · 재개 / 삭제':'중지·삭제 관리'}</button></td></tr>`;
+      ${!a.paused ? `<button class="btn btn-outline btn-small" data-reset="${h(a.id)}">비밀번호 초기화</button>` : ''}<button class="btn btn-outline btn-small" data-manage="${h(a.id)}">${a.paused?'중지됨 · 자료 정리':'중지·삭제 관리'}</button></td></tr>`;
   }).join('')}</tbody></table></div><div class="page-controls"><small>총 ${all.length}명 중 ${offset+1}–${Math.min(offset+pageSize,all.length)}명</small>
   ${all.length > pageSize ? `<button class="btn btn-outline btn-small" data-step="-1" ${accountPage ? '' : 'disabled'}>이전</button><button class="btn btn-outline btn-small" data-step="1" ${offset+pageSize >= all.length ? 'disabled' : ''}>다음</button>` : ''}</div>`;
 }
@@ -518,21 +520,54 @@ function importPage(teacher) {
 }
 
 let accountSummary=null;
+function focusAccount() {
+  const form=root.querySelector('#account-state');
+  form?.focus({preventScroll:true});
+  form?.scrollIntoView({block:'start'});
+}
+function linkedWork(a) {
+  const labels={records:'보고·검토 기록',assignment_files:'과제물',class_reviewers:'공동 검토',participants:'신청·참여',
+    observations:'관찰 기록',student_sections:'학생부',section_history:'학생부 이력',report_edits:'수정 이력',
+    student_area_choices:'영역 배정',courses:'교과 수업반',course_members:'수업반 등록',course_notes:'교과세특',course_drafts:'교과 초안',
+    year_names:'학년도 보관 명단',archived_sections:'보관 학생부',duty_history:'이전 보직',class_history:'이전 학급',ai_keys:'AI 설정'};
+  const previous=(a.counts.activities||0)+(a.counts.programs||0)-a.work.reduce((sum,w)=>sum+w.rounds+Number(w.kind==='program'),0);
+  const other=Object.entries(a.counts).filter(([name])=>!['activities','programs'].includes(name))
+    .map(([name,n])=>(labels[name]||'기타 연결 이력')+' '+n+'건');
+  if(previous>0)other.push('이전 활동·회차 '+previous+'건');
+  const eligible=a.work.filter(w=>!w.reasons.length).length;
+  const rows=a.work.map(w=>{
+    const canSelect=a.paused&&!w.reasons.length;
+    return `<label class="work-line">
+      ${canSelect?`<input type="checkbox" name="emptyWork" value="${h(w.key)}">`:'<span aria-hidden="true"></span>'}
+      <span><strong>${h(w.title)}</strong><small>${h(w.day)} · ${w.kind==='class'?'학급 활동':'운영 활동 '+w.rounds+'회'} · ${h(w.scope)} · ${h(w.category)}${w.trashed?' · 휴지통':''}</small>
+      <small>제출·검토 ${w.submitted}건　임시 저장 ${w.drafts}건　첨부 ${w.files}개</small></span>
+      <span class="work-state ${w.reasons.length?'protected':''}">${w.reasons.length?'보존 · '+h(w.reasons.join(' · ')):a.paused?'정리 가능':'중지 후 정리 가능'}</span></label>`;
+  }).join('');
+  return `${rows?`<section class="work-list"><h3>이번 학년도 활동 ${a.work.length}개</h3>${rows}
+    ${a.paused&&eligible?`<p>선택한 활동의 모든 회차와 질문이 영구 삭제됩니다. 계정은 그대로 남습니다.</p>
+      <div class="work-confirm"><label>확인용 교사 아이디<input name="cleanupId" autocomplete="off" placeholder="${h(a.id)}"></label>
+      <button type="submit" value="cleanup" class="btn btn-danger">선택한 빈 활동 영구 삭제</button></div>`:''}</section>`:''}
+    ${other.length?`<p class="work-protected">보존 중인 연결 자료 · ${h(other.join(' · '))}</p>`:''}`;
+}
 function lifecyclePanel(a) {
   const duties=a.duties.map(d=>d.kind==='home'?d.scope+' 담임':d.scope+'학년 부장');
   const peers=workspace.accounts.filter(p=>p.role==='teacher'&&!p.paused&&p.id!==a.id);
-  return `<form id="account-state" class="panel journal-panel"><h2>${h(a.name)} · ${h(a.id)}</h2>
-    <p>${a.paused?'사용 중지됨':'사용 중'} · 연결 자료 ${a.links}건 · ${h([...a.rooms,...duties].join(' / ')||'배정 없음')}</p>
-    ${!a.paused?`<p>모든 기기에서 로그아웃하고 새 로그인을 차단합니다. 기록과 배정은 보존됩니다.</p>
-    <button class="btn btn-primary" value="pause">사용 중지</button>`:`<p>현재 배정을 확인한 뒤 다시 활성화하세요.</p>
-    <button class="btn btn-primary" value="resume">사용 재개</button>
-    ${a.programs+a.classes?`<h3>활동 인계</h3><p>이번 학년도 일반 활동 ${a.programs}개와 학급 활동 ${a.classes}개를 휴지통 포함 인계합니다. 담임·학년부장 권한과 기존 작성 이력은 유지됩니다.</p>
-    <label>인계받을 교사<select name="to"><option value="">교사 선택</option>${peers.map(p=>`<option value="${h(p.id)}">${h(p.name)} · ${h(p.id)}</option>`).join('')}</select></label>
-    <button class="btn btn-outline" value="handover">활동 인계</button>`:''}
-    <hr>${a.links?'<p>보존할 연결 자료가 있어 이 계정은 삭제할 수 없습니다.</p>':
-    `<label>오등록 계정 영구 삭제 · 확인을 위해 아이디 입력<input name="erase" autocomplete="off"></label>
-    <button class="btn btn-outline" value="delete">계정 영구 삭제</button>`}`}
-    <button class="btn btn-outline" type="button" data-panel="accounts">목록으로</button><p class="form-message" role="status"></p></form>`;
+  return `<form id="account-state" class="panel journal-panel" tabindex="-1">
+    <button type="submit" hidden disabled></button>
+    <div class="work-heading"><h2>${h(a.name)} · ${h(a.id)}</h2><button class="btn btn-outline" type="button" data-panel="accounts">목록으로</button></div>
+    <p>${a.paused?'사용 중지됨':'사용 중'} · ${h([...a.rooms,...duties].join(' / ')||'배정 없음')}</p>
+    ${!a.paused?`<p>사용을 중지하면 모든 기기에서 로그아웃하고 기록과 배정은 보존합니다.</p>
+    <button class="btn btn-primary" value="pause">사용 중지</button>`:'<button class="btn btn-outline" value="resume">사용 재개</button>'}
+    ${linkedWork(a)}
+    ${a.paused&&a.work.length?`<details class="work-transfer"><summary>다른 교사에게 활동 인계</summary>
+    <p>이번 학년도 운영 활동 ${a.programs}개와 학급 활동 ${a.classes}개를 휴지통까지 포함해 인계합니다. 먼저 후임에게 같은 학급을 배정하고 교과 수업반 담당자를 변경하세요. 보직과 작성 이력은 유지됩니다.</p>
+    ${peers.length?`<div class="work-confirm"><label>인계받을 교사<select name="to"><option value="">교사 선택</option>${peers.map(p=>`<option value="${h(p.id)}">${h(p.name)} · ${h(p.id)}</option>`).join('')}</select></label>
+    <button class="btn btn-outline" value="handover">활동 인계</button></div>`:'<p>인계받을 수 있는 활성 교사 계정이 없습니다.</p>'}</details>`:''}
+    ${a.paused?'<hr>'+(a.links?'<p>연결 자료가 남아 있어 계정을 삭제할 수 없습니다. 보존할 기록이 있으면 사용 중지 상태를 유지하세요.</p>':
+    `<h3>계정 영구 삭제</h3><p>보존할 연결 자료가 없습니다. 이 계정과 배정 정보는 삭제 후 복구할 수 없습니다.</p>
+    <div class="work-confirm"><label>확인용 아이디<input name="erase" autocomplete="off" placeholder="${h(a.id)}"></label>
+    <button class="btn btn-danger" value="delete">계정 영구 삭제</button></div>`):''}
+    <p class="form-message" role="status"></p></form>`;
 }
 function accountsPage() {
   if (issuedCredentials.length) return issuedPanel(workspace.accounts.some(a=>a.id===issuedCredentials[0].id&&a.role==='teacher'));
@@ -549,8 +584,11 @@ function accountsPage() {
     <div class="footer-actions"><button type="button" data-panel="accounts" class="btn btn-outline">취소</button><button class="btn btn-primary">저장</button></div></form>`;
   const start=!workspace.accounts.length?`<section class="next-work"><div><strong>새 학년도 준비</strong><small>학급 구성 → 교사 등록과 권한 지정 → 신입생 명단 등록</small></div>
     <button class="btn btn-outline" data-panel="structure">학년·학급 설정</button><button class="btn btn-outline" data-panel="placement">입학·진급</button></section>`:'';
-  return start+`<section class="panel journal-panel roster-panel"><div class="directory-filters"><label>이름 · 학번 · 아이디 검색<input id="account-search" type="search" value="${h(accountQuery)}" placeholder="이름, 학번 또는 아이디"></label>
-    <label>계정 유형<select id="role-filter">${[['','전체'],['student','학생'],['teacher','교사'],['incomplete','학급·번호 미배정']].map(([v,t])=>`<option value="${v}" ${v===accountRole?'selected':''}>${t}</option>`).join('')}</select></label>
+  return start+`<section class="panel journal-panel roster-panel">
+    <div class="work-heading roster-year"><div><b>${workspace.school.year}학년도 교사 명단</b><small>사용 중 ${workspace.accounts.filter(a=>a.role==='teacher'&&!a.paused).length}명 · 중지 ${workspace.accounts.filter(a=>a.role==='teacher'&&a.paused).length}명</small></div>
+    <button type="button" class="btn btn-outline" data-panel="placement">새 학년도 명단 교체</button></div>
+    <div class="directory-filters"><label>이름 · 학번 · 아이디 검색<input id="account-search" type="search" value="${h(accountQuery)}" placeholder="이름, 학번 또는 아이디"></label>
+    <label>계정 유형<select id="role-filter">${[['','전체'],['student','학생'],['teacher','교사 전체'],['teacher-active','교사 · 사용 중'],['teacher-held','교사 · 사용 중지'],['incomplete','학급·번호 미배정']].map(([v,t])=>`<option value="${v}" ${v===accountRole?'selected':''}>${t}</option>`).join('')}</select></label>
     <label>정렬<select id="account-order">${[['class','학년 · 반 · 번호순'],['name','이름순'],['id','학번 · 아이디순']].map(([v,t])=>`<option value="${v}" ${v===accountOrder?'selected':''}>${t}</option>`).join('')}</select></label></div>
     <div id="account-results">${accountRows()}</div></section>`;
 }
@@ -757,12 +795,30 @@ root.addEventListener('submit', async event => {
       return;
     } else if(form.id==='account-state') {
       const a=accountSummary;
-      if(!['pause','resume','delete','handover'].includes(status)) return;
-      if(status==='delete'&&data.erase!==a.id) throw Error('삭제할 계정의 아이디를 정확히 입력하세요.');
+      if(!['pause','resume','delete','handover','cleanup'].includes(status)) return;
+      const keys=values.getAll('emptyWork');
+      const confirmId=status==='cleanup'?data.cleanupId:status==='delete'?data.erase:a.id;
+      if(status==='cleanup'&&!keys.length)throw Error('정리할 빈 활동을 먼저 선택하세요.');
+      if(confirmId!==a.id) throw Error('대상 계정의 아이디를 정확히 입력하세요.');
       if(status==='handover'&&!data.to) throw Error('인계받을 교사를 선택하세요.');
-      if(!confirm(a.name+' ('+a.id+') · '+event.submitter.textContent+(status==='handover'?' → '+data.to:'')+'을 진행할까요?'+(status==='delete'?' 복구할 수 없습니다.':''))) return;
-      await api('admin/lifecycle',{action:status,id:a.id,expected:a,confirm:status==='delete'?data.erase:a.id,to:data.to});
+      const detail=status==='cleanup'?'선택한 활동 '+keys.length+'개와 회차·질문을 영구 삭제할까요?\n'+
+        a.work.filter(w=>keys.includes(w.key)).map(w=>'• '+w.title+' ('+w.day+')').join('\n')+'\n계정은 유지됩니다. 삭제한 활동은 복구할 수 없습니다.':
+        status==='delete'?'계정을 영구 삭제할까요? 복구할 수 없습니다.':
+        status==='handover'?data.to+' 교사에게 이번 학년도 활동 전체를 인계할까요?':(status==='pause'?'이 계정의 사용을 중지할까요?':'이 계정의 사용을 재개할까요?');
+      if(!confirm(a.name+' ('+a.id+')\n'+detail)) return;
+      const intent=menuVersion,epoch=sessionEpoch;
+      const result=await api('admin/lifecycle',{action:status,id:a.id,revision:a.revision,confirm:confirmId,to:data.to,keys:status==='cleanup'?keys:undefined});
+      if(!form.isConnected||accountSummary!==a)return;
       accountSummary=null;
+      await refresh();
+      if(epoch!==sessionEpoch||intent!==menuVersion||panel!=='accounts'||workspace?.user.role!=='admin')return;
+      if(result.summary){
+        accountSummary=result.summary;
+        render();
+        focusAccount();
+      }
+      notify({cleanup:'빈 활동 '+keys.length+'개를 삭제했습니다. 계정은 사용 중지 상태입니다.',delete:'계정을 삭제했습니다.',pause:'계정 사용을 중지했습니다.',resume:'계정 사용을 재개했습니다.',handover:'활동을 인계했습니다.'}[status]);
+      return;
     } else if(form.id==='class-reviewers'){
       const a=workspace.activities.find(a=>a.id===form.dataset.activity);
       await api('school/reviewers',{activity:a.id,teachers:values.getAll('reviewer'),previous:a.reviewers});
@@ -803,12 +859,26 @@ root.addEventListener('submit', async event => {
   } catch (error) {
     const message = form.querySelector('.form-message');
     if (message) message.textContent = error.message;
+    if(form.id==='account-state'&&error.status===409&&form.isConnected){
+      const prior=accountSummary;
+      try {
+        const fresh=await api('admin/summary',{id:prior.id});
+        if(form.isConnected&&accountSummary===prior){accountSummary=fresh;render();focusAccount();}
+      } catch { if(form.isConnected) await refresh().catch(failed); }
+    }
     failed(error);
   }
   finally { delete form.dataset.submitting; issuing = false; controls.forEach(el => el.disabled = false); }
 });
 
 root.addEventListener('input', event => {
+  if(event.target.form?.id==='account-state'){
+    const message=event.target.form.querySelector('.form-message');
+    if(message.textContent) {
+      message.textContent='';
+      document.querySelector('#toast')?.classList.remove('show');
+    }
+  }
   if (event.target.id==='teacher-search') return schoolUI.filterTeachers();
   if (event.target.id==='ed-body') return schoolUI.input(event.target);
   if (event.target.hasAttribute('data-find-student')) {
@@ -936,7 +1006,7 @@ root.addEventListener('click',async event => {
     else if (button.hasAttribute('data-remove-room')) button.closest('.journal-room-input').remove();
     else if (button.dataset.manage) {
       const a=await api('admin/summary',{id:button.dataset.manage});
-      if(button.isConnected){accountSummary=a;render();}
+      if(button.isConnected){accountSummary=a;render();focusAccount();}
     }
     else if (button.dataset.editRooms) {
       const a=workspace.accounts.find(a=>a.id===button.dataset.editRooms);
