@@ -27,10 +27,10 @@ function csvValue(value) {
 function createJournal(options={}) {
   const db = openDatabase(options.directory);
   // A restart always ends a pilot. Never reuse a trial login in a later run.
-  let trialLocked=!!options.directory,trialGeneration=0;
+  let trialLocked=!!options.directory,trialGeneration=0,trialAI=false;
   if(trialLocked)db.exec('DELETE FROM sessions');
   function entryInfo() {
-    return {...db.prepare('SELECT year FROM school_settings').get(),...(options.directory?{trial:true,restricted:trialLocked}:{})};
+    return {...db.prepare('SELECT year FROM school_settings').get(),...(options.directory?{trial:true,restricted:trialLocked,trialAI}:{})};
   }
   const journal={handle,entryInfo,pilot:false,adminSession(key){
     return db.prepare("SELECT s.expires FROM sessions s JOIN accounts a ON a.id=s.account WHERE digest=? AND expires>? AND a.role='admin' AND a.id='admin' AND a.must_change_password=0").get(key,Date.now());
@@ -52,11 +52,14 @@ function createJournal(options={}) {
   function workspace(user, studentFilter = null, view = null) {
     const school=structure(db);
 
-    const base={user,school,accessStamp:access.stamp(db,user),trial:!!options.directory};
+    const base={user,school,accessStamp:access.stamp(db,user),trial:!!options.directory,trialAI};
     if(user.role==='admin')base.yearPending=cycle.waiting(db);
     if (view==='usage' && user.role==='admin') return base;
     if (view==='dashboard' && user.role==='admin') return {...base,dashboard:require('./usage').dashboard(db,user,school)};
     const common={...base,ai:ai.settings(db,user)};
+    if(options.directory&&!trialAI&&user.role==='teacher'){
+      common.ai.shared=null;common.ai.personal=null;
+    }
     if (user.role === 'admin') {
       const accounts=managedAccounts(db);
       return {...common,recordRules:programs.recordRulesFor(school.year),accounts,staff:Object.fromEntries(accounts.filter(a=>a.role==='teacher').map(a=>[a.id,roles(db,a.id)]))};
@@ -218,8 +221,8 @@ function createJournal(options={}) {
         WHERE s.digest=? AND s.expires>? AND a.id NOT IN (SELECT account FROM account_holds)`).get(digest(token),Date.now());
       const user = sessionUser();
       if (!user) reject(401, '로그인이 필요합니다.');
-      if(options.directory&&['/api/school/key','/api/school/generate','/api/school/generate-batch','/api/school/preview','/api/school/preview-batch'].includes(route))
-        reject(403,'시험 공간에서는 외부 AI 전송을 사용하지 않습니다.');
+      if(options.directory&&!trialAI&&['/api/school/generate','/api/school/generate-batch','/api/school/preview','/api/school/preview-batch'].includes(route))
+        reject(403,'이번 시험은 외부 AI가 꺼져 있습니다. 관리자에게 문의하세요.');
       if(options.directory&&user.role==='admin'&&route==='/api/change-password')reject(403,'운영 화면에서 비밀번호를 변경하세요.');
       let log;
       const track=(action,target='',amount=1)=>{log={action,target,amount};};
@@ -340,6 +343,8 @@ function createJournal(options={}) {
         const data=await readBody(req,96*1024);
         const active=sessionUser();
         if (!active || active.must_change_password) reject(401,'다시 로그인해 주세요.');
+        if(options.directory&&!trialAI&&op==='key'&&data.remove!==true)
+          reject(403,'시험 로그인을 열 때 외부 AI를 허용해야 키를 등록할 수 있습니다.');
         if (op==='report-text') {
           const current=()=>{
             const now=sessionUser();
@@ -410,20 +415,22 @@ function createJournal(options={}) {
                 data.confirm!==d.year+(open?' 시험 로그인 열기':' 시험 로그인 중지')||
                 (open&&(!d.opened||!d.students||d.pending)))
               reject(409,'시험 학년도와 현재 로그인 상태를 다시 확인하세요.');
+            const enableAI=open&&data.externalAI===true;
             db.transaction(()=>{
               db.exec('DELETE FROM sessions');
-              access.audit(db,user.id,open?'시험 로그인 열기':'시험 로그인 중지',String(d.year));
+              access.audit(db,user.id,enableAI?'시험 로그인 열기 · 외부 AI 허용':open?'시험 로그인 열기':'시험 로그인 중지',String(d.year));
             }).immediate();
-            trialGeneration++;trialLocked=!open;
-            return json(res,200,{trialLocked});
+            trialGeneration++;trialLocked=!open;trialAI=enableAI;
+            jobs.clear();require('./report-text').clear(db);
+            return json(res,200,{trialLocked,trialAI});
           }
           const result=await years(user,data,checkAdmin,digest(token));
           if(data.op==='status'){
             result.trialAvailable=journal.pilot;
-            if(options.directory)result.trialLocked=trialLocked;
+            if(options.directory)Object.assign(result,{trialLocked,trialAI});
           }
           if(data.op==='end'){
-            if(options.directory){trialGeneration++;trialLocked=true;}
+            if(options.directory){trialGeneration++;trialLocked=true;trialAI=false;}
             options.parent?.logoutAdmin(digest(token));
             jobs.clear();require('./report-text').clear(db);
             res.setHeader('Set-Cookie',cookie('',0));
@@ -433,7 +440,7 @@ function createJournal(options={}) {
         if (route === '/api/admin/placement') {
           const result=await require('./placements').processPlacement(db,user,data,checkAdmin);
           if (data.op==='close') {
-            if(options.directory){trialGeneration++;trialLocked=true;}
+            if(options.directory){trialGeneration++;trialLocked=true;trialAI=false;}
             jobs.clear();
             require('./report-text').clear(db);
             res.setHeader('Set-Cookie',cookie('',0));

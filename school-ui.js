@@ -295,8 +295,12 @@ const schoolUI=(()=>{
     const shared=workspace.user.role==='admin';
     const {shared:common,personal,models}=workspace.ai;
     const key=shared?common:personal;
+    if(workspace.trial&&!workspace.trialAI)return box(`<h2>시험 공간 AI 설정</h2>
+      <p>외부 AI 사용이 꺼져 있습니다. 관리자가 학년도 관리에서 시험 로그인을 열 때 외부 AI 사용을 허용할 수 있습니다.</p>
+      ${key?button('delete-key',shared?'학교 공용 키 삭제':'내 개인 키 삭제'):''}`);
     const provider=key?.provider||'solar';
     return box(`<h2>${shared?'학교 공용':'내 개인'} API 키</h2>
+      ${workspace.trial?'<p class="ed-warning">이 키는 시험 공간에서만 사용합니다. 외부 AI에 보낼 때는 가상 자료만 선택하세요. 시험이 끝나면 등록한 키를 삭제해 주세요.</p>':''}
       <div class="prompt-note">학교 공용 · ${connection(common)}${shared?'':'<br>내 개인 · '+connection(personal)}</div>
       <p>${shared?'담임은 담당 학급에서, 교과교사는 배정된 수업반에서 초안을 만들 때 사용할 수 있습니다.':'초안마다 사용할 키를 선택합니다. 개인 키는 본인만 사용할 수 있습니다.'} API 사용료는 선택한 키의 소유자에게 청구될 수 있습니다.</p>
       ${shared||workspace.hasCourses||workspace.roles.home.length?`<form data-school="key" autocomplete="off"><div class="sch-pair"><label>제공사<select name="provider">${Object.keys(providers).map(k=>opt(k,providers[k],provider)).join('')}</select></label>

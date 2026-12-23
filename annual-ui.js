@@ -479,6 +479,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       ${proof.items.map((r,i)=>`<section class="batch-preview"><h3>${h(r.area)}</h3><small>활동 ${r.activities}개 · 보고서 ${r.reports}건 · 첨부 본문 ${r.documents}개 · 관찰 ${r.notes}건 · 전송할 글 ${r.prompt.length.toLocaleString('ko-KR')}자</small>
         <div class="draft-sources">선택 근거　${h(sourceTitles(params.items[i]))}</div>
         <pre tabindex="0">${h(r.prompt)}</pre></section>`).join('')}
+      ${workspace.trial?'<p class="ed-warning">시험 중 실제 외부 AI를 사용합니다. 가상 기록만 선택하세요. 영역별로 비용이 발생할 수 있습니다.</p>':''}
       <p class="ed-warning">위에 표시된 글과 직접 선택한 첨부 본문만 외부 AI에 보냅니다. 첨부 원본과 기존 학생부 문장은 보내지 않습니다. 이름·연락처 등이 남아 있으면 취소한 뒤 해당 구간을 제외하세요.</p>
       <label class="inline-check"><input type="checkbox" name="confirm">모든 영역의 전송 내용과 개인정보를 확인했습니다.</label>
       <p class="form-message" role="alert"></p>

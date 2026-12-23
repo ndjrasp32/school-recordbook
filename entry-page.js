@@ -19,7 +19,7 @@ function signIn(data,site) {
   return `<main class="login-page journal-login"><div class="journal-entry"><header>${brand}</header><section class="login-card">
     <div class="journal-cover"><div class="cover-caption"><strong>나의 활동 기록</strong><small>한 해의 경험을 기록하고 돌아봅니다.</small></div></div>
     <div class="journal-login-fields">
-      <div class="login-intro"><h1>${data.trial?h(data.year)+'학년도 시험 공간':'로그인'}</h1><p>${data.restricted?'운영 화면에서 관리자로 로그인한 다음 시험 공간을 열어 주세요.':data.trial?'공통 임시 비밀번호와 개인별 최초 인증코드는 첫 로그인에만 사용합니다.':'학교에서 발급받은 계정으로 로그인하세요.'}</p></div>
+      <div class="login-intro"><h1>${data.trial?h(data.year)+'학년도 시험 공간':'로그인'}</h1><p>${data.restricted?'운영 화면에서 관리자로 로그인한 다음 시험 공간을 열어 주세요.':data.trial?'처음에는 아이디, 임시 비밀번호, 개인별 최초 인증코드를 입력하세요. 비밀번호를 바꾼 뒤 다시 로그인해 주세요.':'학교에서 발급받은 계정으로 로그인하세요.'}</p></div>
       ${data.restricted?'<a class="btn btn-primary" href="../">운영 화면으로</a>':`<form id="login" method="post"><div class="field"><label for="account">로그인 아이디</label><input id="account" name="username" autocomplete="username" maxlength="64" required></div>
       <div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required></div>
       <details class="login-code"${data.trial?" open":""}><summary>개인별 최초 인증코드를 받은 경우</summary>

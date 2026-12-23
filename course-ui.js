@@ -171,13 +171,13 @@ const courseUI=(()=>{
   function writer(c){
     const {student:a,reports,history,draft}=s.info,keys=['personal','shared'].filter(k=>workspace.ai[k]);
     const proof=s.preview;
-    const ai=workspace.trial?'<p>시험 공간에서는 외부 AI 전송이 꺼져 있습니다.</p>':!keys.length?
+    const ai=workspace.trial&&!workspace.trialAI?'<p>시험 공간에서는 외부 AI 전송이 꺼져 있습니다.</p>':!keys.length?
       '<p>학교 공용 키 또는 내 AI 설정에서 등록한 키가 있으면 초안을 만들 수 있습니다.</p>':
       `<label class="cr-check"><input type="checkbox" data-cr-extra ${s.extra?'checked':''}>추가 질문과 답변 포함</label>
       <label>AI 연결<select data-cr-source>${keys.map(k=>option(k,(k==='shared'?'학교 공용':'내 키')+' · '+workspace.ai[k].model,s.source)).join('')}</select></label>
       ${btn('preview','AI 전송 내용 확인','',true)}
       ${proof?`<div class="cr-proof"><h3>전송 전 확인 · ${h(proof.model)}</h3><p>보고서 ${proof.reports}건 · 첨부 ${proof.documents}개</p>
-      <pre>${h(proof.prompt)}</pre><p>개인정보가 남아 있는지 확인하세요. 원본 파일은 보내지 않습니다. 최근 AI 초안은 담당 학년부장도 볼 수 있습니다.</p>
+      <pre>${h(proof.prompt)}</pre>${workspace.trial?'<p class="ed-warning">시험 중 실제 외부 AI를 사용합니다. 가상 기록만 선택하세요. 요청 비용이 발생할 수 있습니다.</p>':''}<p>개인정보가 남아 있는지 확인하세요. 원본 파일은 보내지 않습니다. 최근 AI 초안은 담당 학년부장도 볼 수 있습니다.</p>
       <label class="cr-check"><input type="checkbox" data-cr-confirm>위 내용을 선택한 외부 AI에 보내는 데 동의합니다.</label>
       ${btn('generate','교과세특 초안 만들기','',true)}</div>`:''}`;
     return box(`<div class="cr-head"><h2>${h(a.name)} · ${h(c.subject+' '+c.code)}</h2>${btn('back','수업반으로')}</div>

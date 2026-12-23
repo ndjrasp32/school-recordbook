@@ -11,8 +11,9 @@ const {selectedText}=require('./report-text');
 
 const models={solar:'solar-pro-4',gemini:'gemini-3.6-flash',openai:'gpt-5-mini'};
 
-function master(create=false) {
-  const file=path.join(process.env.RECORDBOOK_DATA_DIR||path.join(__dirname,'data'),'school-ai.key');
+function master(db,create=false) {
+  // Trial and active databases never share the key that protects API keys.
+  const file=path.join(path.dirname(path.resolve(db.name)),'school-ai.key');
   if (!fs.existsSync(file) && create)
     fs.writeFileSync(file,crypto.randomBytes(32),{flag:'wx',mode:0o600});
   return fs.readFileSync(file);
@@ -22,13 +23,13 @@ function context(row) {
 }
 function seal(db,row,key) {
   const iv=crypto.randomBytes(12);
-  const cipher=crypto.createCipheriv('aes-256-gcm',master(!db.prepare('SELECT 1 FROM ai_keys LIMIT 1').get()),iv);
+  const cipher=crypto.createCipheriv('aes-256-gcm',master(db,!db.prepare('SELECT 1 FROM ai_keys LIMIT 1').get()),iv);
   cipher.setAAD(context(row));
   return Buffer.concat([iv,cipher.update(key,'utf8'),cipher.final(),cipher.getAuthTag()]).toString('base64');
 }
-function unseal(row) {
+function unseal(db,row) {
   const buf=Buffer.from(row.encrypted,'base64');
-  const cipher=crypto.createDecipheriv('aes-256-gcm',master(),buf.subarray(0,12));
+  const cipher=crypto.createDecipheriv('aes-256-gcm',master(db),buf.subarray(0,12));
   cipher.setAAD(context(row));
   cipher.setAuthTag(buf.subarray(-16));
   return Buffer.concat([cipher.update(buf.subarray(12,-16)),cipher.final()]).toString();
@@ -62,7 +63,7 @@ function redactEvidence(db,student,text) {
   const identifiers=new Set([student.name,student.id]);
   for (const row of db.prepare("SELECT id,name,role FROM accounts WHERE role IN ('student','teacher')").iterate()) {
     if (row.name.length>=2) identifiers.add(row.name);
-    if (row.role==='student' && row.id.length>=4) identifiers.add(row.id);
+    if (row.id.length>=4) identifiers.add(row.id);
   }
   const literal=s=>s.normalize('NFKC').replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const pattern=[...identifiers].filter(Boolean).sort((a,b)=>b.length-a.length).map(literal).join('|');
@@ -133,8 +134,8 @@ function preview(db,user,data) {
   return {row,public:{prompt,hash,provider:row.provider,model:row.model,activities:countActivities(reports),reports:reports.length,notes:notes.length,documents:documents.length}};
 }
 
-async function generate(row,prompt) {
-  const key=unseal(row), model=row.model;
+async function generate(db,row,prompt,signal) {
+  const key=unseal(db,row), model=row.model;
   let url,body,extract;
   const headers={'Content-Type':'application/json'};
   if (row.provider==='gemini') {
@@ -153,7 +154,7 @@ async function generate(row,prompt) {
     body={model,input:prompt,store:false,max_output_tokens:3000};
     extract=r=>r.status==='completed'&&r.output?.flatMap(o=>o.content||[]).filter(p=>p.type==='output_text').map(p=>p.text).join('');
   } else throw Error();
-  const res=await fetch(url,{method:'POST',redirect:'error',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(90000)});
+  const res=await fetch(url,{method:'POST',redirect:'error',headers,body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(90000)])});
   if (!res.ok) throw Error();
   const text=extract(await res.json());
   if (typeof text!=='string'||!text.trim()||text.length>6000) throw Error();
@@ -185,7 +186,7 @@ function createJobs(db) {
   function reserve(user,student) {
     const active=[...jobs.values()].filter(j=>j.state==='running');
     if (active.length>=6 || active.some(j=>j.owner===user.id)) reject(429,'이미 처리 중입니다. 잠시 후 다시 시도하세요.');
-    const job={owner:user.id,student,state:'running'};
+    const job={owner:user.id,student,state:'running',controller:new AbortController()};
     const id=crypto.randomUUID();
     jobs.set(id,job);
     setTimeout(()=>jobs.delete(id),600000).unref();
@@ -204,7 +205,8 @@ function createJobs(db) {
       job.course=data.course;
       job.revision=require('./courses').own(db,user,data.course,job.student).revision;
     }
-    generate(row,prompt).then(text=>{
+    generate(db,row,prompt,job.controller.signal).then(text=>{
+      if(!jobs.has(id))return;
       if(job.course)require('./courses').rememberDraft(db,user,job,text);
       Object.assign(job,{state:'done',text});
     }).catch(()=>{job.state='failed';});
@@ -226,7 +228,7 @@ function createJobs(db) {
             reject(403,'계정의 사용이 중지되었습니다.');
           const {row,prompt}=check(user,request);
           item.state='running';
-          item.text=await generate(row,prompt);
+          item.text=await generate(db,row,prompt,job.controller.signal);
           item.state='done';
         } catch (err) {
           item.state='failed';
@@ -244,8 +246,12 @@ function createJobs(db) {
     if(job.course)require('./courses').own(db,user,job.course,job.student);
     return job.items?{state:job.state,items:job.items}:{state:job.state,text:job.text};
   }
-  function clearOwner(owner) { for(const [key,job] of jobs) if(job.owner===owner) jobs.delete(key); }
-  return {begin,beginBatch,get,clearOwner,clear:()=>jobs.clear()};
+  function clearOwner(owner) {
+    for(const [key,job] of jobs) if(owner===undefined||job.owner===owner) {
+      jobs.delete(key);job.controller.abort();
+    }
+  }
+  return {begin,beginBatch,get,clearOwner,clear:()=>clearOwner()};
 }
 module.exports={settings,setKey,preview,previewBatch,createJobs,redactEvidence};
 

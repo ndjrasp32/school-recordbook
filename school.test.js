@@ -1388,3 +1388,103 @@ print(json.dumps([base64.b64encode(b).decode() for b in [schedule,bundle.getvalu
   assert.ok(archive.rows.some(r=>r.kind==='교과세특'&&r.body===body));
   assert.equal(db.pragma('foreign_key_check').length,0);
 });
+
+test('시험 로그인과 외부 AI를 따로 허용하고 운영 키·세션과 분리한다',async t=>{
+  const fs=require('node:fs'),store=require('./storage');
+  const dir=mkdtempSync(join(tmpdir(),'trial-ai-')),data=join(dir,'data'),trial=join(data,'pilot');
+  const prev={...process.env};
+  let server,db,school;
+  async function stop(){
+    if(server&&server.exitCode===null){const done=once(server,'exit');server.kill();await done;}
+  }
+  t.after(async()=>{
+    await stop();db?.close();school?.close();
+    for(const k of ['RECORDBOOK_DATA_DIR','RECORDBOOK_DB_KEY_FILE']) {
+      if(prev[k]===undefined)delete process.env[k];else process.env[k]=prev[k];
+    }
+    rmSync(dir,{recursive:true,force:true});
+  });
+  process.env.RECORDBOOK_DATA_DIR=data;process.env.RECORDBOOK_DB_KEY_FILE=join(dir,'vault','key');
+  store.init();school=openDatabase();
+  fs.mkdirSync(trial,{mode:0o700});
+  store.withKey(k=>store.openKeyed(join(trial,'journal.sqlite'),k,{create:true}).close());
+  db=openDatabase(trial);
+  const password='local-test-only',changed='replaced-for-test';
+  const insert="INSERT INTO accounts VALUES ('admin','관리자','admin',?,0)";
+  for(const instance of [school,db])instance.prepare(insert).run(await passwordHash(password));
+  const year=db.prepare('SELECT year FROM school_settings').get().year;
+  db.prepare("INSERT OR REPLACE INTO yearly_setup VALUES(?,?,?)").run(year,new Date().toISOString(),'admin');
+  await addAccount(db,'staff99','가상담임','teacher',[],password,true);
+  await addAccount(db,'pupil99','가상학생','student',['1학년 1반'],password,true);
+  db.exec("INSERT INTO staff_roles VALUES ('staff99','home','1학년 1반')");
+  const codes={staff99:'ABCDEF000001',pupil99:'ABCDEF000002'};
+  for(const [id,code] of Object.entries(codes))db.prepare("INSERT INTO year_tickets VALUES(?,?,'code')").run(id,code);
+  const oid=randomUUID(),area='자율활동';
+  db.prepare('INSERT INTO observations VALUES(?,?,?,?,?,?,?)').run(oid,'pupil99','staff99',area,year+'-05-10','가상학생 pupil99 가상담임 staff99 010-4422-6688 모의 관찰 근거',new Date().toISOString());
+  const mock=String.raw`globalThis.fetch=async(url,o)=>{
+    if(url!=='https://api.openai.com/v1/responses'||o.headers.Authorization!=='Bearer simulated-trial-only'||o.redirect!=='error'||JSON.parse(o.body).store!==false||
+       /pupil99|staff99|가상학생|가상담임|4422/.test(o.body)||!o.body.includes('모의 관찰 근거'))throw Error();
+    return Response.json({status:'completed',output:[{content:[{type:'output_text',text:'교사 검토용 문장'}]}]});
+  }`;
+  let base;
+  async function start(){
+    server=spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(mock),'server.js'],{
+      cwd:__dirname,env:{...process.env,RECORDBOOK_MODE:'shared',PORT:'0'},stdio:['ignore','pipe','inherit']});
+    const [data]=await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('시험 서버 기동 실패');})]);
+    base=data.toString().match(/http:\/\/[^\s]+/)[0];
+  }
+  async function call(path,token='',body,expect=200,main=false){
+    const response=await fetch(base+(main?'':'trial/')+'api/'+path,{headers:{cookie:token,'content-type':'application/json'},...(body?{method:'POST',body:JSON.stringify(body)}:{})});
+    const payload=await response.json();
+    assert.equal(response.status,expect,path+' '+(payload.error||''));
+    return path==='login'?response.headers.get('set-cookie')?.split(';')[0]:payload;
+  }
+  await start();
+  const admin=await call('login','',{id:'admin',password},200,true);
+  const toggle=async(open,externalAI=false)=>{
+    const {token}=await call('admin/year',admin,{op:'status'});
+    return call('admin/year',admin,{op:'pilot-access',open,externalAI,token,confirm:year+(open?' 시험 로그인 열기':' 시험 로그인 중지')});
+  };
+  const key={provider:'openai',key:'simulated-trial-only'};
+  await call('school/key',admin,{...key,key:'simulated-production-only'},200,true);
+  assert.equal((await call('year')).restricted,true);
+  await call('login','',{id:'staff99',password,code:codes.staff99},403);
+  await toggle(true);
+  await call('school/key',admin,key,403);
+  await call('login','',{id:'staff99',password},401);
+  for(const [id,code] of Object.entries(codes)){
+    const who=await call('login','',{id,password,code});
+    assert.equal((await call('workspace',who)).passwordChangeRequired,true);
+    await call('first-password',who,{password:changed});
+    await call('workspace',who,undefined,401);
+  }
+  const old=await call('login','',{id:'staff99',password:changed});
+  await call('school/preview-batch',old,{},403);
+  await toggle(false);await call('workspace',old,undefined,401);
+  await toggle(true,true);
+  assert.equal((await call('year')).trialAI,true);
+  const home=await call('login','',{id:'staff99',password:changed});
+  const pupil=await call('login','',{id:'pupil99',password:changed});
+  assert.equal((await call('workspace',home)).ai.shared,null);
+  await call('school/key',pupil,key,403);
+  await call('school/key',admin,key);
+  assert(!fs.readFileSync(join(data,'school-ai.key')).equals(fs.readFileSync(join(trial,'school-ai.key'))));
+  const request={student:'pupil99',source:'shared',items:[{area,reportIds:[],observationIds:[oid]}]};
+  await call('school/preview-batch',pupil,request,403);
+  const proof=await call('school/preview-batch',home,request);
+  assert.doesNotMatch(proof.items[0].prompt,/pupil99|staff99|가상학생|가상담임|4422/);
+  request.items[0].hash=proof.items[0].hash;
+  await call('school/generate-batch',home,request,409);
+  const job=await call('school/generate-batch',home,{...request,confirm:true},202);
+  const result=await call('school/job',home,{id:job.id});
+  assert.equal(result.items[0].text,'교사 검토용 문장');
+  await call('school/key',home,key);
+  assert.equal(db.prepare('SELECT count(*) n FROM ai_keys').get().n,2);
+  assert.equal(school.prepare('SELECT count(*) n FROM ai_keys').get().n,1);
+  await toggle(false);
+  await call('workspace',home,undefined,401);await call('workspace',pupil,undefined,401);
+  assert.equal((await call('year')).trialAI,false);
+  await toggle(true,true);await stop();await start();
+  assert.equal((await call('year')).restricted,true);
+  assert.equal((await call('year')).trialAI,false);
+});
