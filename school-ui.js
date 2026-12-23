@@ -217,6 +217,7 @@ const schoolUI=(()=>{
     const max=Math.max(1,...months.map(m=>m.reports));
     const gradeRows=grades.map(g=>`<tr><td>${g.grade?g.grade+'학년':'미배정'}</td><td>${fmt(g.students)}</td><td>${fmt(g.active)}</td><td>${pct(g.active,g.students)}</td><td>${fmt(g.reports)}</td><td>${fmt(g.approved)}</td><td>${fmt(g.sections)}</td><td>${fmt(g.complete)}</td></tr>`).join('');
     return `<section class="usage-page">
+      ${stats.trial?'<p class="ed-warning">시험 공간 집계입니다. 시연 자료가 포함될 수 있어 교육청 실적 보고에 사용할 수 없습니다.</p>':''}
       <div class="ed-row u-top"><div><strong>${year}학년도</strong><span>3월 ~ 다음 해 2월　·　${h(asOf)} 기준</span></div>
         <div class="usage-actions">${button('usage-teachers','교사별 활동')}${usagePdfButton(true)}</div></div>
       <div class="u-summary">

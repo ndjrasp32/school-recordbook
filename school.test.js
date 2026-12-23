@@ -28,7 +28,14 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
   const mock=String.raw`globalThis.fetch=async(url,o)=>{
     const body=JSON.parse(o.body);
     if (o.body.includes('강제 실패 예시')) throw Error();
-    if (o.redirect!=='error'|| /s001|010-9000|무관한|미확정/.test(o.body)||!o.body.includes('설계')) throw Error();
+    if(body.messages&&o.body.includes('분량 검사 설계')){
+      const retry=o.body.includes('더 짧게 다시 작성하세요.');
+      if(retry&&(o.body.includes('첫 응답만 있는 문구')||o.body.includes('후속 실패')))throw Error();
+      const content=retry&&!o.body.includes('두 번 초과')?'관찰 근거로 설계를 개선함.':
+        o.body.includes('긴 문장 예시')?'가'.repeat(161)+'함.':o.body.includes('평가 분리')?'설계함.\n\n교사 평가: 근거를 찾음.':'가'.repeat(510)+'첫 응답만 있는 문구';
+      return Response.json({choices:[{message:{content}}]});
+    }
+    if (o.redirect!=='error'|| /s001|010-0000|무관한|미확정/.test(o.body)||!o.body.includes('설계')) throw Error();
     if(url==='https://api.upstage.ai/v1/chat/completions'&&o.headers.Authorization==='Bearer mock-school-key'&&body.messages)
       return Response.json({choices:[{message:{content:'solar'}}]});
     if(url==='https://api.openai.com/v1/responses'&&o.headers.Authorization==='Bearer personal-openai'&&body.store===false)
@@ -214,7 +221,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     db.prepare(`INSERT INTO assignment_files VALUES (?,?,'s001','자료.pdf',3,'application/pdf',3,?,1,?)`)
       .run(file,task,require('node:crypto').createHash('sha256').update('abc').digest('hex'),Date.now());
     db.prepare('INSERT INTO assignment_chunks VALUES (?,0,?)').run(file,Buffer.from('abc'));
-    const report={...target,doing:'설계 학생s001 010-9000-1234',learning:'관찰',next:'',attachments:[file]};
+    const report={...target,doing:'설계 학생s001 010-0000-0000',learning:'관찰',next:'',attachments:[file]};
     await call('s001','record',{...report,version:0,status:'draft'});
     await call('lead','files/'+file,undefined,404);
     assert.equal((await school('home','annual?student=s001')).reports.length,0);
@@ -343,7 +350,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     const w=await overview('admin');
     assert.equal(w.uiVersion,require('./package.json').version);
     assert.ok(!w.accounts&&!w.staff&&!w.ai);
-    assert.doesNotMatch(JSON.stringify(w.dashboard),/s001|학생|010-9000|관찰함|설계|자료.pdf|owner|mock-school|추가근거/);
+    assert.doesNotMatch(JSON.stringify(w.dashboard),/s001|학생|010-0000|관찰함|설계|자료.pdf|owner|mock-school|추가근거/);
     const sum=await school('admin','usage');
     for (const k of ['students','teachers','activities','organizers','reports','active','submitted'])
       assert.equal(w.dashboard.totals[k],sum.totals[k],k);
@@ -381,7 +388,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       await school(id,'usage.pdf',undefined,403);
     }
     const sum=await school('admin','usage');
-    assert.doesNotMatch(JSON.stringify(sum),/s001|학생|010-9000|관찰함|설계|자료.pdf|owner|mock-school|추가근거/);
+    assert.doesNotMatch(JSON.stringify(sum),/s001|학생|010-0000|관찰함|설계|자료.pdf|owner|mock-school|추가근거/);
     const n=sql=>db.prepare(sql).get().n;
     assert.equal(sum.totals.students,3);
     assert.equal(sum.totals.activities,n('SELECT count(*) n FROM programs'));
@@ -415,7 +422,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     assert.ok(items.some(a=>a.rounds>1));
     for(const key of ['reports','approved','participants'])
       assert.equal(items.reduce((sum,a)=>sum+a[key],0),stats.totals[key==='participants'?'participations':key]);
-    assert.doesNotMatch(JSON.stringify(teachers),/s001|010-9000|관찰함|자료.pdf|mock-school|추가근거/);
+    assert.doesNotMatch(JSON.stringify(teachers),/s001|010-0000|관찰함|자료.pdf|mock-school|추가근거/);
   });
   await t.test('학년부장은 담당 학년 참여와 담임의 집계만 조회하며 권한 회수가 즉시 적용된다',async()=>{
     const scoped='grade-usage?grade=1';
@@ -429,7 +436,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     assert.equal(report.grade,1);
     assert.ok(group.some(a=>a.title==='우리 학년 대상 모집 전'&&a.participants===0));
     assert.ok(group.some(a=>a.title==='모형 제작'&&a.rounds===2&&a.participants===1&&a.reports===1&&a.approved===1));
-    assert.doesNotMatch(JSON.stringify(report),/타학년|s001|s002|s003|학생s|010-9000|관찰함|무관한 관찰|자료.pdf|mock-school|추가근거/);
+    assert.doesNotMatch(JSON.stringify(report),/타학년|s001|s002|s003|학생s|010-0000|관찰함|무관한 관찰|자료.pdf|mock-school|추가근거/);
     assert.equal(report.homerooms.length,1);
     const tutor=report.homerooms[0];
     assert.deepEqual([tutor.id,tutor.observations,tutor.observed,tutor.students,tutor.sections],['home',2,1,1,0]);
@@ -604,6 +611,35 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     data.items[1].observationIds=[observation.id];
     assert.deepEqual((await run(await check(data))).map(x=>x.state),['done','failed','done']);
     assert.equal(JSON.stringify((await school('home','annual',{student})).sections),before);
+  });
+  await t.test('초안 보정은 동의한 영역만 한 차례 수행하며 초과 원문과 저장본을 보존한다',async()=>{
+    const student='s001',area='진로활동';
+    const before=(await school('home','annual',{student})).sections;
+    const run=async (kind,allowRevision,batch=true)=>{
+      const {observation}=await school('home','observation',{student,area,day,body:'분량 검사 설계 '+kind});
+      const item={area,reportIds:[],observationIds:[observation.id]};
+      const base={student,source:'shared'},proof=await school('home','preview',{...base,...item});
+      assert.equal(proof.limit,1500);
+      assert.match(proof.retryInstruction,/더 짧게/);
+      item.hash=proof.hash;
+      const {id}=await school('home',batch?'generate-batch':'generate',{...base,...(batch?{items:[item]}:item),confirm:true,allowRevision},202);
+      for(let i=0;i<80;i++){
+        const result=await school('home','job',{id});
+        if(result.state==='done')return batch?result.items[0]:result;
+        await new Promise(r=>setTimeout(r,10));
+      }
+      assert.fail('보정 응답 시간 초과');
+    };
+    const first=await run('수동',false);
+    assert(first.text.endsWith('첫 응답만 있는 문구'));assert(!first.revised);
+    const good=await run('자동',true);
+    assert.equal(good.original,first.text);assert.equal(good.text,'관찰 근거로 설계를 개선함.');assert(good.revised);
+    const labels=await run('평가 분리',true,false);assert.match(labels.original,/교사 평가/);assert(labels.revised);
+    assert((await run('긴 문장 예시',true)).revised);
+    for(const mode of ['두 번 초과','후속 실패']){
+      const kept=await run(mode,true);assert(kept.review);assert.equal(kept.text,first.text);
+    }
+    assert.deepEqual((await school('home','annual',{student})).sections,before);
   });
   await t.test('저장 이력은 담당 교사만 조회하고 낡은 버전과 초과 본문은 이력을 만들지 않는다',async()=>{
     const student='s001',params={student,area};
@@ -781,7 +817,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       if (provider!=='solar') await school('home','key',{key:'personal-'+provider,provider});
       const params={student:'s001',area,reportIds:[task],observationIds:[],source:provider==='solar'?'shared':'personal'};
       const proof=await school('home','preview',params);
-      assert.doesNotMatch(JSON.stringify(proof),/s001|010-9000|무관한|mock-school|personal-/);
+      assert.doesNotMatch(JSON.stringify(proof),/s001|010-0000|무관한|mock-school|personal-/);
       await school('lead','preview',params,403);
       await school('home','generate',{...params,hash:proof.hash},409);
       await school('home','generate',{...params,hash:'stale',confirm:true},409);
@@ -838,7 +874,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
 from reportlab.pdfgen.canvas import Canvas
 import sys
 c=Canvas(sys.stdout.buffer)
-c.drawString(80,650,'sensor trial 01 010-1234-5678')
+c.drawString(80,650,'sensor trial 01 010-0000-0000')
 c.showPage()
 c.drawString(80,650,'excluded result on second page')
 c.save()`]);
@@ -848,7 +884,7 @@ buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w') as z:
     z.writestr('mimetype','application/hwp+zip')
     z.writestr('Preview/PrvText.txt','무관한 미리보기')
-    for n,text in [(1,'최종 검증'),(0,'센서 설계 학생s001 학번 10101 010-9000-1234')]:
+    for n,text in [(1,'최종 검증'),(0,'센서 설계 학생s001 학번 10101 010-0000-0000')]:
         z.writestr('Contents/section%d.xml'%n,('<hs:sec xmlns:hs="urn:sec" xmlns:hp="urn:hp"><hp:p><hp:run><hp:t>'+text+'</hp:t></hp:run></hp:p></hs:sec>').encode())
 sys.stdout.buffer.write(buf.getvalue())`]);
     const [{activity:plain}]=await open('none',[activity.steps[1]]);
@@ -876,14 +912,14 @@ sys.stdout.buffer.write(buf.getvalue())`]);
     assert.equal((await copy(doc)).proof,result.proof);
     assert.match(result.chunks[0].text,/센서 설계/);
     assert.match(result.chunks[1].text,/최종 검증/);
-    assert.doesNotMatch(JSON.stringify(result),/s001|010-9000|10101|무관한/);
+    assert.doesNotMatch(JSON.stringify(result),/s001|010-0000|10101|무관한/);
     const selection={id:doc,proof:result.proof,parts:[0,1]};
     const item={area,reportIds:[last,mid],observationIds:[],documents:[selection]};
     const params={source,student,items:[item]};
     const proof=(await school('home','preview-batch',params)).items[0];
     assert.equal(proof.documents,1);
     assert.match(proof.prompt,/초기 가설.*실험 조건 변경.*센서 설계.*최종 검증/s);
-    assert.doesNotMatch(proof.prompt,/s001|010-9000|10101|이름을노출|무관한/);
+    assert.doesNotMatch(proof.prompt,/s001|010-0000|10101|이름을노출|무관한/);
     const preview=(extra,status)=>school('home','preview',{source,student,...item,...extra},status);
     await preview({documents:[],reportIds:[last]},409);
     await preview({reportIds:[mid]},409);
@@ -907,7 +943,7 @@ sys.stdout.buffer.write(buf.getvalue())`]);
     await approve(single.activity);
     const extracted=await copy(singleId);
     assert.equal(extracted.chunks.length,2);
-    assert.doesNotMatch(extracted.chunks[0].text,/010-1234/);
+    assert.doesNotMatch(extracted.chunks[0].text,/010-0000/);
     const pdfProof=await preview({reportIds:[single.activity],documents:[{id:singleId,proof:extracted.proof,parts:[0]}]},200);
     assert.match(pdfProof.prompt,/sensor trial/);
     assert.doesNotMatch(pdfProof.prompt,/excluded result/);
@@ -1159,7 +1195,7 @@ test('학년도 시작·종료, 최초 코드, 동명이인 연결, 3년 보관�
   const act=cycle.manager(db),func=()=>{};
   await assert.rejects(act(user,{op:'tickets'},func,'s'),{status:403});
   const plan=cycle.plan(db,first);
-  assert.deepEqual(plan.rows.map(r=>[r.id,r.number]),[['t2027001',undefined],['2027001',1],['2027002',2],['2025001',8]]);
+  assert.deepEqual(plan.rows.map(r=>[r.id,r.number]),[['t2027001',undefined],['2027001',1],['2027002',2],[String(first.year-2)+'001',8]]);
   const start={confirm:'2027학년도 시작',token:plan.token,password:randomUUID()};
   await assert.rejects(cycle.apply(db,admin,first,{...start,token:'changed'},func),{status:409});
   await assert.rejects(cycle.apply(db,admin,first,start,()=>{throw Error('expired')}),/expired/);
@@ -1239,7 +1275,7 @@ test('교과 수업반의 독립 명단, 학년 조회, 교과세특 작성과 �
   const mock=String.raw`globalThis.fetch=async(url,o)=>{
     const body=JSON.parse(o.body);
     if (o.body.includes('강제 실패 예시')) throw Error();
-    if (o.redirect!=='error'|| /s001|010-9000|무관한|미확정/.test(o.body)||!o.body.includes('설계')) throw Error();
+    if (o.redirect!=='error'|| /s001|010-0000|무관한|미확정/.test(o.body)||!o.body.includes('설계')) throw Error();
     if(url==='https://api.upstage.ai/v1/chat/completions'&&o.headers.Authorization==='Bearer mock-school-key'&&body.messages)
       return Response.json({choices:[{message:{content:'solar'}}]});
     throw Error();
@@ -1356,6 +1392,23 @@ print(json.dumps([base64.b64encode(b).decode() for b in [schedule,bundle.getvalu
   const preview=await school('owner','preview',request);
   assert.equal(preview.activities,2);
   assert.match(preview.prompt,/교과세특/);
+  assert.equal(preview.limit,1500);
+  await school('owner','course-save',{...scope,revision:c.revision,version:0,body:'가'.repeat(500)+'a'},400);
+  assert.equal((await school('owner','course-evidence',scope)).history.length,0);
+  // Exercise the paired limit under a rollback without changing the import fixture.
+  db.exec('SAVEPOINT paired');
+  try{
+    const lessons=require('./courses'),staff={role:'teacher',id:'owner'};
+    db.prepare("UPDATE courses SET subject='공통수학2' WHERE id=?").run(c.id);
+    db.prepare("INSERT INTO courses VALUES('paired-one',?,1,2,'공통수학 1','A','2-3','화1','home',1)").run(year);
+    db.prepare("INSERT INTO course_members VALUES('paired-one','s001')").run();
+    const old={course:'paired-one',student:scope.student,revision:1};
+    lessons.save(db,{id:'home',role:'teacher'},{...old,version:0,body:'이전 학기'});
+    lessons.save(db,{id:'home',role:'teacher'},{...old,version:1,body:'가'.repeat(300)});
+    assert.deepEqual(lessons.evidence(db,staff,scope).budget,{used:900,limit:600,paired:true});
+    assert.throws(()=>lessons.save(db,staff,{...scope,revision:c.revision,version:0,body:'나'.repeat(201)}),/3바이트를 줄여/);
+    assert.equal(lessons.save(db,staff,{...scope,revision:c.revision,version:0,body:'나'.repeat(200)}).version,1);
+  }finally{db.exec('ROLLBACK TO paired; RELEASE paired');}
   const body='교사가 검토한 내용',record={...scope,revision:c.revision,body,version:0};
   await school('owner','course-save',record);
   await school('owner','course-save',record,409);
@@ -1420,10 +1473,10 @@ test('시험 로그인과 외부 AI를 따로 허용하고 운영 키·세션과
   const codes={staff99:'ABCDEF000001',pupil99:'ABCDEF000002'};
   for(const [id,code] of Object.entries(codes))db.prepare("INSERT INTO year_tickets VALUES(?,?,'code')").run(id,code);
   const oid=randomUUID(),area='자율활동';
-  db.prepare('INSERT INTO observations VALUES(?,?,?,?,?,?,?)').run(oid,'pupil99','staff99',area,year+'-05-10','가상학생 pupil99 가상담임 staff99 010-4422-6688 모의 관찰 근거',new Date().toISOString());
+  db.prepare('INSERT INTO observations VALUES(?,?,?,?,?,?,?)').run(oid,'pupil99','staff99',area,year+'-05-10','가상학생 pupil99 가상담임 staff99 010-0000-0000 모의 관찰 근거',new Date().toISOString());
   const mock=String.raw`globalThis.fetch=async(url,o)=>{
     if(url!=='https://api.openai.com/v1/responses'||o.headers.Authorization!=='Bearer simulated-trial-only'||o.redirect!=='error'||JSON.parse(o.body).store!==false||
-       /pupil99|staff99|가상학생|가상담임|4422/.test(o.body)||!o.body.includes('모의 관찰 근거'))throw Error();
+       /pupil99|staff99|가상학생|가상담임|010-0000/.test(o.body)||!o.body.includes('모의 관찰 근거'))throw Error();
     return Response.json({status:'completed',output:[{content:[{type:'output_text',text:'교사 검토용 문장'}]}]});
   }`;
   let base;
@@ -1471,8 +1524,9 @@ test('시험 로그인과 외부 AI를 따로 허용하고 운영 키·세션과
   assert(!fs.readFileSync(join(data,'school-ai.key')).equals(fs.readFileSync(join(trial,'school-ai.key'))));
   const request={student:'pupil99',source:'shared',items:[{area,reportIds:[],observationIds:[oid]}]};
   await call('school/preview-batch',pupil,request,403);
+  assert.equal((await call('school/usage',admin)).trial,true);
   const proof=await call('school/preview-batch',home,request);
-  assert.doesNotMatch(proof.items[0].prompt,/pupil99|staff99|가상학생|가상담임|4422/);
+  assert.doesNotMatch(proof.items[0].prompt,/pupil99|staff99|가상학생|가상담임|010-0000/);
   request.items[0].hash=proof.items[0].hash;
   await call('school/generate-batch',home,request,409);
   const job=await call('school/generate-batch',home,{...request,confirm:true},202);

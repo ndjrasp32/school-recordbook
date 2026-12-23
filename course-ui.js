@@ -168,6 +168,11 @@ const courseUI=(()=>{
         ${d.skipped?'<p>처리 한도로 일부 내용을 생략했습니다.</p>':''}</details>`;
     }).join('');
   }
+  function budgetText(text){
+    const n=new TextEncoder().encode(text.replace(/\r\n?/g,'\n')).length,max=s.info.budget.limit;
+    return `${n.toLocaleString('ko-KR')} / ${max.toLocaleString('ko-KR')}바이트`+
+      (n>max?' · '+(n-max)+'바이트 초과':'');
+  }
   function writer(c){
     const {student:a,reports,history,draft}=s.info,keys=['personal','shared'].filter(k=>workspace.ai[k]);
     const proof=s.preview;
@@ -178,6 +183,9 @@ const courseUI=(()=>{
       ${btn('preview','AI 전송 내용 확인','',true)}
       ${proof?`<div class="cr-proof"><h3>전송 전 확인 · ${h(proof.model)}</h3><p>보고서 ${proof.reports}건 · 첨부 ${proof.documents}개</p>
       <pre>${h(proof.prompt)}</pre>${workspace.trial?'<p class="ed-warning">시험 중 실제 외부 AI를 사용합니다. 가상 기록만 선택하세요. 요청 비용이 발생할 수 있습니다.</p>':''}<p>개인정보가 남아 있는지 확인하세요. 원본 파일은 보내지 않습니다. 최근 AI 초안은 담당 학년부장도 볼 수 있습니다.</p>
+      <details><summary>분량·형식 보정 시 추가 지시문</summary><p>${h(proof.retryInstruction)}</p></details>
+      <label class="cr-check"><input type="checkbox" data-cr-revise checked>한도 초과, 160자 초과 문장, 별도 문단·평가 제목이 있으면 같은 근거로 한 번 더 작성</label>
+      <small>선택하면 최대 1회 추가 비용이 발생합니다. 첫 응답은 다시 전송하지 않습니다.</small>
       <label class="cr-check"><input type="checkbox" data-cr-confirm>위 내용을 선택한 외부 AI에 보내는 데 동의합니다.</label>
       ${btn('generate','교과세특 초안 만들기','',true)}</div>`:''}`;
     return box(`<div class="cr-head"><h2>${h(a.name)} · ${h(c.subject+' '+c.code)}</h2>${btn('back','수업반으로')}</div>
@@ -187,11 +195,14 @@ const courseUI=(()=>{
         ${line(btn('pick','모두 선택')+btn('clear','선택 해제'))}
         ${reports.map(r=>`<div class="cr-item"><div><input type="checkbox" aria-label="${h(r.title)} 선택" data-cr-pick="${h(r.activity)}" ${s.picked.has(r.activity)?'checked':''}>${report(r)}</div>${documentParts(r)}</div>`).join('')}${ai}`:
         '<p>확정된 보고서가 없습니다. 제출 검토에서 보고서를 확정하면 AI 근거로 선택할 수 있습니다.</p>'}`)}
-      ${box(`<h2>교과세특 작성</h2>${draft?`<div class="cr-draft"><h3>최근 AI 초안 · 미검토 원문</h3><p>${h(draft.body)}</p>
+      ${box(`<h2>교과세특 작성</h2>
+        ${s.info.budget.paired?`<p>공통과목 1·2 합산 1,500바이트 · 다른 수업의 저장본 ${s.info.budget.used.toLocaleString('ko-KR')}바이트 사용</p>`:''}${draft?`<div class="cr-draft"><h3>최근 AI 초안 · 미검토 원문</h3><p>${h(draft.body)}</p><small>${budgetText(draft.body)}</small>
+        ${draft.original?`<details><summary>다듬기 전 첫 응답 · 화면 이동 전 확인</summary><p>${h(draft.original)}</p></details>`:''}
+        ${draft.review?'<p class="ed-over">첫 응답을 보존했습니다. 분량과 교사 평가를 직접 확인하세요.</p>':''}
         ${line(btn('take','편집창에 넣기')+btn('append','뒤에 추가'))}</div>`:''}
         <form data-course-form="save"><label>${history.length?'저장본 v'+history[0].version+' · '+h(time(history[0].updated)):'아직 저장한 문장이 없습니다.'}
         <textarea rows="10" maxlength="6000" name="body" data-cr-body required>${h(s.body)}</textarea></label>
-        ${line(save('검토한 문장 저장')+`<span data-cr-bytes>${new TextEncoder().encode(s.body).length} 바이트</span>`+msg)}</form>
+        ${line(save('검토한 문장 저장')+`<span data-cr-bytes aria-live="polite" class="${new TextEncoder().encode(s.body).length>s.info.budget.limit?'ed-over':''}">${budgetText(s.body)}</span>`+msg)}</form>
         ${history.length?`<details><summary>저장 이력 ${history.length}개</summary>${history.map(v=>`<p><b>v${v.version} · ${h(time(v.updated))}</b><br>${h(v.body)}</p>${btn('prior','편집창으로 복사',v.version)}`).join('')}</details>`:''}`)}</div>`;
   }
   function gradeBar(current){
@@ -364,14 +375,15 @@ const courseUI=(()=>{
       if(op==='generate'){
         if(!root.querySelector('[data-cr-confirm]')?.checked)throw Error('전송 내용 확인 후 동의해 주세요.');
         b.textContent='초안 생성 중…';
-        const result=await post('generate',{...payload(),hash:s.preview.hash,confirm:true});
-        for(let i=0;i<105&&current===s;i++){
+        const allowRevision=root.querySelector('[data-cr-revise]').checked;
+        const result=await post('generate',{...payload(),hash:s.preview.hash,confirm:true,allowRevision});
+        for(let i=0;i<(allowRevision?200:105)&&current===s;i++){
           await new Promise(resolve=>setTimeout(resolve,1000));
           if(current!==s)return;
           const job=await post('job',{id:result.id});
           if(current!==s)return;
           if(job.state==='done'){
-            s.info.draft={body:job.text};s.preview=null;redraw();notify('새 초안을 저장했습니다. 편집 중인 문장은 유지됩니다.');return;
+            s.info.draft={body:job.text,original:job.original,review:job.review};s.preview=null;redraw();notify('새 초안을 저장했습니다. 편집 중인 문장은 유지됩니다.');return;
           }
           if(job.state==='failed')throw Error('초안 생성에 실패했습니다. 연결과 배정을 확인하세요.');
         }
@@ -389,7 +401,9 @@ const courseUI=(()=>{
     const el=e.target;
     if(el.matches('[data-cr-body]')){
       s.body=el.value;
-      root.querySelector('[data-cr-bytes]').textContent=new TextEncoder().encode(s.body).length+' 바이트';
+      const counter=root.querySelector('[data-cr-bytes]');
+      counter.textContent=budgetText(s.body);
+      counter.classList.toggle('ed-over',new TextEncoder().encode(s.body).length>s.info.budget.limit);
     }
     if(el.matches('[data-cr-search]')){syncEdit(el.form);search(el);}
     if(el.matches('[data-cr-find],[data-cr-issues]')){

@@ -224,6 +224,21 @@ function request(db,user,data,create) {
   access.audit(db,user.id,'교과세특 수합 요청',c.id,students.length);
   return result;
 }
+// Return a byte budget only. Never expose another teacher's records.
+function writingBudget(db,c,student) {
+  const groupOf=s=>s.normalize('NFKC').replace(/\s/g,'').match(/^(공통국어|공통수학|공통영어|통합사회|통합과학|한국사|과학탐구실험)[12]$/)?.[1];
+  const group=groupOf(c.subject),paired=!!group&&c.year>=2026&&(c.year>2026||c.grade<=2);
+  let used=0;
+  if(paired) {
+    const others=db.prepare(`SELECT c.subject,length(cast(n.body as blob)) bytes
+      FROM course_notes n JOIN courses c ON c.id=n.course
+      WHERE n.student=? AND c.year=? AND c.grade=? AND c.id<>?
+      AND n.version=(SELECT max(v.version) FROM course_notes v WHERE v.course=n.course AND v.student=n.student)`)
+      .all(student,c.year,c.grade,c.id);
+    for(const r of others)if(groupOf(r.subject)===group)used+=r.bytes;
+  }
+  return {limit:Math.max(0,1500-used),used,paired};
+}
 function evidence(db,user,data) {
   const student=field(data.student,64),c=own(db,user,data.course,student);
   const reports=db.prepare(`SELECT r.*,a.title,a.day,a.subject,ps.program,ps.position,ps.label AS stepLabel,ps.fileMode
@@ -236,12 +251,14 @@ function evidence(db,user,data) {
   require('./assignments').populate(db,reports);
   const history=db.prepare('SELECT version,body,updated FROM course_notes WHERE course=? AND student=? ORDER BY version DESC').all(c.id,student);
   const draft=db.prepare('SELECT body,updated FROM course_drafts WHERE course=? AND student=?').get(c.id,student);
-  return {course:c,student:studentInfo(db,student),reports,history,draft};
+  return {course:c,student:studentInfo(db,student),reports,history,draft,budget:writingBudget(db,c,student)};
 }
 function save(db,user,data){
-  const student=field(data.student,64),c=own(db,user,data.course,student),body=field(data.body,6000);
+  const student=field(data.student,64),c=own(db,user,data.course,student),body=field(data.body,6000).replace(/\r\n?/g,'\n');
   const version=db.prepare('SELECT coalesce(max(version),0) v FROM course_notes WHERE course=? AND student=?').get(c.id,student).v;
   if(version!==data.version||c.revision!==data.revision)fail('수업반이나 저장본이 변경됐습니다. 다시 확인하세요.');
+  const budget=writingBudget(db,c,student),bytes=Buffer.byteLength(body);
+  if(bytes>budget.limit)reject(400,'교과세특 '+(budget.paired?'공통과목 1·2 합산 ':'')+'한도는 1,500바이트입니다. 현재 수업에서 '+budget.limit+'바이트까지 쓸 수 있습니다. '+(bytes-budget.limit)+'바이트를 줄여 주세요.');
   db.prepare('INSERT INTO course_notes VALUES (?,?,?,?,?,?)').run(c.id,student,version+1,body,user.id,new Date().toISOString());
   access.audit(db,user.id,'교과세특 저장',c.id);
   return {version:version+1};

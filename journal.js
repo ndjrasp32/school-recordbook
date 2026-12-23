@@ -275,13 +275,13 @@ function createJournal(options={}) {
       if (req.method==='GET' && (route==='/api/school/usage'||route==='/api/school/usage.pdf')) {
         const stats=require('./usage');
         if(route.endsWith('.pdf')) track('사용 통계 PDF');
-        const counts=stats.usage(db,user);
+        const counts={...stats.usage(db,user),trial:!!options.directory};
         if (route.endsWith('/usage')) return json(res,200,counts);
         const pdf=await stats.pdf(counts);
         const current=sessionUser();
         if (current?.role!=='admin'||current.id!==user.id||current.must_change_password) reject(401,'다시 로그인해 주세요.');
         const stamp=counts.asOf.replace(/[^0-9]/g,'');
-        res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="school-usage-'+counts.year+'-'+stamp+'.pdf"','Cache-Control':'private, no-store','Content-Length':pdf.length});
+        res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="school-usage-'+(counts.trial?'trial-':'')+counts.year+'-'+stamp+'.pdf"','Cache-Control':'private, no-store','Content-Length':pdf.length});
         return res.end(pdf);
       }
       // Keep student identifiers, searches and job IDs out of proxy access logs.

@@ -253,9 +253,10 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
         <div class="ed-row"><strong>AI 초안 · 적용 전</strong>${b.drafts.length>1?`<select name="draftIndex" aria-label="비교할 초안">${b.drafts.map((d,i)=>`<option value="${i}" ${i===b.index?'selected':''}>초안 ${b.drafts.length-i} · ${h(d.time)}</option>`).join('')}</select>`:''}</div>
         <small class="draft-sources">작성 근거　${h(draft.sources)}</small>
         <p>${h(draft.text)}</p>
+        <div class="ed-row">${count(draft.text)}${draft.revised?'<small>한 번 더 다듬은 초안 · 첫 응답은 초안 목록에서 확인하세요.</small>':''}</div>
+        ${exceeds(draft.text)||draft.review?'<p class="ed-over" role="status">원문을 그대로 보존했습니다. '+warning(draft.text)+' 교사 평가와 문단 구성을 확인하세요.</p>':''}
         ${draftValid(draft,area)?'':'<p class="ed-over">근거의 배정이 바뀌었습니다. 확인 후 이 영역의 초안을 다시 작성하세요.</p>'}
         <div class="ed-row">${link('discard','초안 버리기')}${draftValid(draft,area)?(b.text?sub('append','기존 문장에 덧붙이기'):'')+sub('apply',b.text?'새 초안으로 바꾸기':'편집란에 적용'):''}</div></section>`:''}
-      ${b.fullDraft?`<details class="ed-long"><summary>한도에 맞춰 끝 문장을 덜어냈습니다. AI 원문 보기</summary><p>${h(b.fullDraft)}</p>${link('full','원문을 편집란에 넣기')}</details>`:''}
       ${b.conflict?`<section class="ed-proposal" role="alert"><b>다른 교사가 저장한 최신 문장 · ${h(b.conflict.editorName)}</b>
         <p>${h(b.conflict.body)}</p><p>아래 편집란에 내 문장이 남아 있습니다. 비교한 뒤 기준을 선택하세요.</p>
         <div class="ed-row">${link('keep-mine','내 문장 유지 후 편집')}${link('take-latest','최신 문장 불러오기')}</div></section>`:''}
@@ -284,20 +285,9 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
     return `<span class="${exceeds(text)?'ed-over':''}">${fmt(size(text))} / ${fmt(limit())} 바이트</span>`;
   }
   const warning=text=>exceeds(text)?`${fmt(size(text)-limit())}바이트 초과했습니다. 문장을 줄인 뒤 저장하세요.`:'';
-  // Keep the original available for inspection. Never slice a Hangul
-  // syllable, a word or a sentence, even when a provider ignores its limit.
-  function applyDraft(a,b,text) {
-    delete b.fullDraft;
+  // Never discard an evaluation or truncate an oversized draft.
+  function applyDraft(b,text) {
     b.before=b.text;
-    const max=data.recordRules.limits[a];
-    if (size(text)>max) {
-      let end=0;
-      for (const match of text.matchAll(/[.!?。！？](?=\s|$)/gu)) {
-        if (size(text.slice(0,match.index+1))>max) break;
-        end=match.index+1;
-      }
-      if (end) {b.fullDraft=text;text=text.slice(0,end);}
-    }
     Object.assign(b,{text,original:text,ai:true,error:''});
   }
   function input(el) {
@@ -359,6 +349,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   function change(el) {
     if (el.name==='docPart') {updateDocumentSize();return;}
     if (el.hasAttribute('data-ed-filter')) {filter=el.value;refreshList(true);return;}
+    if (el.name==='allowRevision') return;
     if (el.name==='confirm') {modal().querySelector('[data-do=ed-generate]').disabled=!el.checked;return;}
     if (el.name==='draftIndex') {buffer(area).index=Number(el.value);redraw();return;}
     if (generating||routing) return;
@@ -440,7 +431,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       if (!active()) return;
       data.sections=data.sections.filter(s=>s.area!==a).concat(row);
       Object.assign(b,{version:row.version,text:row.body,ai:false});
-      delete b.before;delete b.original;delete b.fullDraft;
+      delete b.before;delete b.original;
       notify(short(a)+' 저장 완료');
     } catch(err) {
       if(err.status===409 && active()) {
@@ -475,12 +466,15 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       snapshot!==JSON.stringify(payload(only?[area]:chosenAreas()))) return;
     pending={...params,items:params.items.map((r,i)=>({...r,hash:proof.items[i].hash}))};
     const p=proof.items[0];
-    open('AI 전송 내용 확인 · '+which.length+'개 영역',`<div class="ed-row ed-caption"><strong>${h(providers[p.provider])} · ${h(p.model)}</strong><span>영역별 1회씩 총 ${which.length}회 요청</span></div>
+    open('AI 전송 내용 확인 · '+which.length+'개 영역',`<div class="ed-row ed-caption"><strong>${h(providers[p.provider])} · ${h(p.model)}</strong><span>기본 ${which.length}회 요청</span></div>
       ${proof.items.map((r,i)=>`<section class="batch-preview"><h3>${h(r.area)}</h3><small>활동 ${r.activities}개 · 보고서 ${r.reports}건 · 첨부 본문 ${r.documents}개 · 관찰 ${r.notes}건 · 전송할 글 ${r.prompt.length.toLocaleString('ko-KR')}자</small>
         <div class="draft-sources">선택 근거　${h(sourceTitles(params.items[i]))}</div>
-        <pre tabindex="0">${h(r.prompt)}</pre></section>`).join('')}
+        <pre tabindex="0">${h(r.prompt)}</pre>
+        <details><summary>분량·형식 보정 시 추가 지시문</summary><p>${h(r.retryInstruction)}</p></details></section>`).join('')}
       ${workspace.trial?'<p class="ed-warning">시험 중 실제 외부 AI를 사용합니다. 가상 기록만 선택하세요. 영역별로 비용이 발생할 수 있습니다.</p>':''}
       <p class="ed-warning">위에 표시된 글과 직접 선택한 첨부 본문만 외부 AI에 보냅니다. 첨부 원본과 기존 학생부 문장은 보내지 않습니다. 이름·연락처 등이 남아 있으면 취소한 뒤 해당 구간을 제외하세요.</p>
+      <label class="inline-check"><input type="checkbox" name="allowRevision" checked>한도 초과, 160자 초과 문장, 별도 문단·평가 제목이 있으면 같은 근거로 한 번 더 작성</label>
+      <small>선택하면 영역별로 최대 1회 추가 비용이 발생합니다. 첫 응답은 다시 전송하지 않습니다.</small>
       <label class="inline-check"><input type="checkbox" name="confirm">모든 영역의 전송 내용과 개인정보를 확인했습니다.</label>
       <p class="form-message" role="alert"></p>
       <div class="ed-actions">${sub('close','취소')}${button('generate',icons.spark+' '+which.length+'개 영역 초안 생성','btn btn-primary','disabled')}</div>`);
@@ -488,6 +482,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   async function generate() {
     const d=modal(),request=pending;
     if (!request||!d.open||!d.querySelector('[name=confirm]')?.checked||generating||routing) return;
+    request.allowRevision=d.querySelector('[name=allowRevision]').checked;
     pending=null;generating=true;
     const which=request.items.map(r=>r.area);
     for (const a of which) Object.assign(buffer(a),{running:true,error:''});
@@ -507,7 +502,9 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
           b.running=false;
           if (item.state==='done') {
             const original=request.items.find(r=>r.area===item.area);
-            b.drafts.unshift({text:item.text,ids:original.reportIds,sources:sourceTitles(original),time:new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})});
+            const meta={ids:original.reportIds,sources:sourceTitles(original),time:new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})};
+            if(item.original)b.drafts.unshift({...meta,text:item.original});
+            b.drafts.unshift({...meta,text:item.text,revised:item.revised,review:item.review});
             b.index=0;
           } else b.error=item.reason==='changed'?'배정 또는 근거가 변경되었습니다. 다시 확인하세요.':'초안을 만들지 못했습니다. 키와 모델, 사용 한도를 확인하세요.';
           redraw(item.area);
@@ -582,7 +579,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
     if (op==='restore'&&!b.saving) {
       const row=historyRows.find(r=>r.version===Number(el.dataset.id));
       if (row&&(!changed(area)||confirm('편집 중인 문장을 이전 저장본으로 바꿀까요?'))) {
-        b.before=b.text;b.text=row.body;b.ai=false;b.error='';delete b.fullDraft;modal().close();redraw();
+        b.before=b.text;b.text=row.body;b.ai=false;b.error='';modal().close();redraw();
       }
     }
     if (op==='discard'&&b.drafts.length&&confirm('선택한 AI 초안만 버릴까요?')) {
@@ -594,19 +591,16 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       if (op==='append') {
         b.before=b.text;
         b.text=[b.text.trimEnd(),draft.text.trim()].filter(Boolean).join(' ');
-        b.original=b.text;b.ai=true;b.error='';delete b.fullDraft;
+        b.original=b.text;b.ai=true;b.error='';
       } else {
         if (b.text&&!confirm('편집란을 새 초안으로 바꿀까요? 저장 전까지 되돌릴 수 있습니다.')) return;
-        applyDraft(area,b,draft.text);
+        applyDraft(b,draft.text);
       }
       b.drafts.splice(b.index,1);b.index=0;
       redraw();
     }
-    if (op==='full'&&b.fullDraft&&!b.saving&&(b.text===b.original||confirm('수정한 문장을 AI 원문으로 바꿀까요?'))) {
-      b.text=b.fullDraft;b.original=b.text;delete b.fullDraft;redraw();
-    }
     if (op==='undo'&&!b.saving&&confirm('저장하지 않은 변경을 되돌릴까요?')) {
-      b.text=b.before??section(area)?.body??'';delete b.before;delete b.fullDraft;b.ai=false;b.error='';redraw();
+      b.text=b.before??section(area)?.body??'';delete b.before;b.ai=false;b.error='';redraw();
     }
   }
   return {view,update,dirty,input,change,action,save,

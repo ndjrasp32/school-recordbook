@@ -19,13 +19,14 @@ for weight, suffix in [('N', ''), ('B', 'Bold')]:
 
 buf = BytesIO()
 c = Canvas(buf, pagesize=A4, pageCompression=1)
-c.setTitle(f'{school} {year}학년도 활동기록장 활용 현황')
+trial = bool(data.get('trial'))
+c.setTitle(('시험용 · ' if trial else '') + f'{school} {year}학년도 활동기록장 활용 현황')
 c.setAuthor(school)
 c.setCreator(f"{data['title']} v{data['version']}")
 # ReportLab otherwise labels the server's local clock as UTC on some installs.
 as_of = datetime.strptime(data['asOf'], '%Y-%m-%d %H:%M')
 c.setDateFormatter(lambda *_: as_of.strftime("D:%Y%m%d%H%M00+09'00'"))
-c.setSubject('교육청 보고용 학교 전체 사용 통계')
+c.setSubject('시험 공간 통계 · 실적 보고 제외' if trial else '교육청 보고용 학교 전체 사용 통계')
 W, H = A4
 ink, plum, muted, teal = '#1E3045', '#702B49', '#495D72', '#16695E'
 pale, line, white = '#EEF3F6', '#D4DDE4', '#FFFFFF'
@@ -65,7 +66,7 @@ def head(page, title):
     text(L+10, 41, school, 11, plum, True, limit=300)
     text(R, 41, data['asOf']+' 기준  ·  한국 시간', 9, muted, align='right')
     text(L, 75, f'{year}학년도 {title}', 20, ink, True, limit=width-112)
-    text(R, 74, '교육청 보고용', 10, plum, True, 'right')
+    text(R, 74, '시험용 · 실적 보고 제외' if trial else '교육청 보고용', 10, plum, True, 'right')
     last = calendar.monthrange(year+1, 2)[1]
     text(L, 98, f"활동 기간  {year}. 3. 1. – {year+1}. 2. {last}.     |     "
          f"{coverage['grades']}개 학년  ·  {num(coverage['rooms'])}개 학급", 9.5, muted)
