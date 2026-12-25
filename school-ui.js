@@ -52,6 +52,17 @@ const schoolUI=(()=>{
   function canLeave(includeEditor=true) {
     return !dirty(includeEditor)||confirm('저장하지 않은 내용이 있습니다. 변경 내용을 버리고 이동할까요?');
   }
+  function rosterChoices(result,gradeView) {
+    const {home,lead}=result.roles;
+    return gradeView?lead.flatMap(g=>[g+'학년 전체',...result.school.rooms.filter(r=>r.grade===g).map(r=>r.room)]):result.school.rooms.filter(r=>home.includes(r.room)).map(r=>r.room);
+  }
+  async function preparePanel(result,target) {
+    if(target==='usage')return {stats:await get('usage',{})};
+    if(target==='annual'||target==='grade'){
+      const room=rosterChoices(result,target==='grade')[0];
+      if(room)return {room,roster:await get('roster',{room})};
+    }
+  }
   function firstRoster() {
     const room=document.querySelector('form[data-school=roster] select')?.value;
     if (room) return loadRoster(room);
@@ -384,10 +395,10 @@ const schoolUI=(()=>{
     if (state.detail) return detail();
     const list=workspace.programs;
     return `<div class="sch-line"><strong>운영 활동 ${list.length}개 · 검토 대기 ${list.reduce((n,p)=>n+p.waiting,0)}건</strong>${nav('create','+ 활동 개설')}</div>`+
-      (list.length?table(['활동명 · 기록 영역','참여','선발 대기','검토 대기','최종 마감',''],list.map(p=>`<tr>
+      (list.length?table(['활동명 · 기록 영역','참여','선발 대기','검토 대기','최종 마감',''],list.map(p=>`<tr class="task-row program-list">
       <td><b>${h(p.title)}</b><br><small>${activityArea(p)} · ${p.grade?p.grade+'학년':'전교'} · ${modes[p.mode]}</small></td>
-      <td>${p.recruiting?'후보 '+p.shortlisted:p.enrolled} / ${p.capacity}</td><td>${p.recruiting?'명단 조정 중 · '+p.pending+'명':'—'}</td><td><span class="tag ${p.waiting?'tag-blue':'tag-gray'}">${p.waiting}건</span></td>
-      <td>${when(p.finalDue)}</td><td>${button('program',p.recruiting?'참여 명단 확정':'명단과 제출 현황',p.id)} ${plannerUI.removeButton(p,'program')}</td></tr>`).join('')):
+      <td data-label="참여">${p.recruiting?'후보 '+p.shortlisted:p.enrolled} / ${p.capacity}</td><td data-label="선발 대기">${p.recruiting?'명단 조정 중 · '+p.pending+'명':'—'}</td><td data-label="검토 대기"><span class="tag ${p.waiting?'tag-blue':'tag-gray'}">${p.waiting}건</span></td>
+      <td data-label="마감">${when(p.finalDue)}</td><td>${button('program',p.recruiting?'참여 명단 확정':'명단과 제출 현황',p.id)} ${plannerUI.removeButton(p,'program')}</td></tr>`).join('')):
       box('<h2>첫 활동을 개설하세요</h2><p>대회, 특강, 방과후수업처럼 여러 학급이 함께하는 활동을 운영할 수 있습니다. 직접 학생을 등록하거나 신청을 받아 보세요.</p>'));
   }
   function discover() {
@@ -520,10 +531,9 @@ const schoolUI=(()=>{
       const content=grade&&state.gradeCourses?courseUI.gradeView(state.gradeCourses):state.editor.view();
       return `<div class="sch-line student-pager">${link(rows[i-1],'← 이전 학생')}<span>${i>=0?(i+1)+' / '+rows.length:''}</span>${i>=0?link(rows[i+1],'다음 학생 →'):''}</div>`+bar+content;
     }
-    const {home,lead}=workspace.roles;
     const gradeView=panel==='grade';
     if (gradeView&&state.teacherUsage?.grade) return teacherUsageView();
-    const choices=gradeView?lead.flatMap(g=>[g+'학년 전체',...workspace.school.rooms.filter(r=>r.grade===g).map(r=>r.room)]):workspace.school.rooms.filter(r=>home.includes(r.room)).map(r=>r.room);
+    const choices=rosterChoices(workspace,gradeView);
     const room=state.room||choices[0];
     const all=room.endsWith(' 전체');
     const url='api/school/download?'+qs({room});
@@ -854,5 +864,5 @@ const schoolUI=(()=>{
     } catch(error) {if (msg) msg.textContent=error.message;failed(error);}
     finally {delete f.dataset.busy;if (trigger) trigger.disabled=false;}
   }
-  return {tabs,context,restore,adjacent,rememberSearch:v=>{state.search=v;},pickKind:kind=>{state.createKind=kind;},reset,loadProgram,roleName,filterTeachers,description,heading,view,submit,change,action,lastDay,canLeave,firstRoster,input,loadUsage,hasEdits:()=>dirty()||!!root.querySelector('.annual-modal[open] textarea')?.value};
+  return {tabs,context,restore,preparePanel,installPanel:next=>{state=next;},adjacent,rememberSearch:v=>{state.search=v;},pickKind:kind=>{state.createKind=kind;},reset,loadProgram,roleName,filterTeachers,description,heading,view,submit,change,action,lastDay,canLeave,firstRoster,input,loadUsage,hasEdits:()=>dirty()||!!root.querySelector('.annual-modal[open] textarea')?.value};
 })();

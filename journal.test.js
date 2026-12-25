@@ -549,3 +549,67 @@ test('전송 대기는 접수 순서대로 진행되고 한 파일의 재시도�
   assert.ok(await queue.acquire('three'));
   queue.release('three');
 });
+
+test('학급 확정 자료는 담임 화면 없이 내려받고, 이동 실패나 새 입력이 있으면 기존 화면을 유지한다',async()=>{
+  const vm=require('node:vm');
+  const events={},noop=()=>{},downloads=[],initial={accessStamp:'same',school:{year:2027},user:{role:'teacher'}};
+  let resets=0,focus=0,offline=true,duringFetch;
+  const app=vm.createContext({
+    root:{addEventListener:(name,fn)=>{(events[name]??=[]).push(fn);},querySelector:()=>({focus:()=>focus++})},
+    window:{addEventListener:noop,scrollTo:noop},document:{addEventListener:noop,body:{append:noop},
+      createElement:()=>({addEventListener:noop,setAttribute:noop,querySelector:()=>({}),click:noop})},
+    URL:{createObjectURL:()=> 'blob:test'},setTimeout:noop,clearTimeout:noop,setInterval:noop,clearInterval:noop,
+    workspace:initial,loadMenu:noop,loadAsset:noop,notify:noop,
+    schoolUI:{reset:()=>resets++,tabs:()=>[['annual'],['courses']],preparePanel:noop},
+    courseUI:{prepareView:noop},fetch:async(url,options)=>{
+      downloads.push([url,options.method,options.cache]);return {ok:true,blob:async()=>({})};
+    },
+    api:async path=>{
+      if(path==='workspace')return {...initial};
+      assert.equal(path,'school/courses');
+      if(offline)throw Error('offline');
+      duringFetch?.();
+      return {classes:[]};
+    }
+  });
+  vm.runInContext(readFileSync(path.join(__dirname,'journal-ui.js'),'utf8'),app);
+  vm.runInContext("panel='annual';render=()=>{}",app);
+  for(const kind of ['export','evidence'])await app.privateDownload(kind,{student:'s'},'test',()=>true);
+  assert.deepEqual(downloads,[['api/school/export','POST','no-store'],['api/school/evidence','POST','no-store']]);
+  const button={dataset:{},setAttribute:noop,removeAttribute:noop,isConnected:true};
+  await assert.rejects(app.navigate(button,'courses'),/offline/);
+  assert.equal(vm.runInContext('panel',app),'annual');
+  offline=false;
+  duringFetch=()=>events.input[0]();
+  await app.navigate(button,'courses');
+  assert.equal(resets,0);
+  assert.equal(app.workspace,initial);
+  duringFetch=null;
+  await app.navigate(button,'courses');
+  assert.equal(vm.runInContext('panel',app),'courses');
+  assert.equal(resets,1);
+  assert.equal(focus,1);
+});
+
+test('교과세특 새로고침은 배정과 확정 근거를 재확인하며 AI 동의를 재사용하지 않는다',async()=>{
+  const vm=require('node:vm');
+  const app=vm.createContext({document:{addEventListener(){}},api:async(path,request)=>{
+    assert.equal(path,'school/course-evidence');
+    assert.equal(request.student,'s');
+    return {student:{id:'s'},history:[{body:'최신 저장본'}],reports:[{activity:'active',attachments:[{id:'kept'}]}]};
+  }});
+  const courses=vm.runInContext(readFileSync(path.join(__dirname,'course-ui.js'),'utf8')+'\ncourseUI',app);
+  courses.installView({id:'c',info:{student:{id:'s'}},picked:new Set(['active','removed']),
+    docs:new Map([['kept',{}],['removed',{}]]),preview:{hash:'old'},source:'personal',extra:true});
+  const data={courseData:{classes:[{id:'c',students:[{id:'s'}]}]},ai:{shared:{}}};
+  const next=await courses.prepareView(data,{reload:true});
+  assert.deepEqual([...next.picked],['active']);
+  assert.deepEqual([...next.docs.keys()],['kept']);
+  assert.equal(next.source,'shared');
+  assert.equal(next.preview,null);
+  assert.equal(next.body,'최신 저장본');
+  data.courseData.classes[0].students=[];
+  assert.equal((await courses.prepareView(data,{reload:true})).info,undefined);
+  data.courseData.classes=[];
+  assert.equal((await courses.prepareView(data,{reload:true})).id,undefined);
+});

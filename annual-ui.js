@@ -606,16 +606,3 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   return {view,update,dirty,input,change,action,save,
     selectSection:a=>{area=a;filter=a;},section:()=>filter};
 }
-
-
-async function privateDownload(op,params,name,active) {
-  const response=await fetch('api/school/'+op,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(params)});
-  if (!response.ok) throw Object.assign(Error('다운로드 권한과 로그인을 확인하세요.'),{status:response.status});
-  const blob=await response.blob();
-  if (!active()) return;
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);
-  a.download='school-'+workspace.school.year+'-'+name;
-  a.click();
-  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-}

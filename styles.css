@@ -1771,6 +1771,36 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 @media(max-width:940px){.meter-tools{grid-template-columns:1fr 1fr}}
 @media(max-width:480px){.meter-tools{grid-template-columns:1fr}}
 
+/* Keep course and activity actions in view on narrow displays. */
+@media (max-width: 820px) {
+  .sch-scroll:has(.task-row) { overflow:visible; min-width:0; }
+  .sch-scroll:has(.task-row) :is(table,tbody) { display:block; width:100%; min-width:0; }
+  .sch-scroll:has(.task-row) thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .sch-scroll tr.task-row:not([hidden]) {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center;
+    gap:7px 12px; padding:14px; border-bottom:1px solid var(--line);
+  }
+  .sch-scroll tr.task-row:last-child { border-bottom:0; }
+  .app-shell .sch-scroll tr.task-row td {
+    min-width:0; max-width:none; padding:0; position:static; border:none;
+    font-size:13px; line-height:1.5; white-space:normal; overflow-wrap:anywhere;
+  }
+  .task-row td[data-label]:not([data-label=""])::before { content:attr(data-label) " "; color:#536579; font-size:12px; }
+  .task-row td:not([data-label]):first-child, .course-list td:nth-child(2) { grid-column:1/-1; order:-1; }
+  .task-row td b { font-size:15px; }
+  .task-row br { display:none; }
+  .task-row b + br + small { display:block; margin-top:3px; }
+  .course-list td:nth-child(2) br { display:block; }
+  .program-list td:nth-child(5),.course-work td:nth-child(2) { grid-column:1/-1; }
+  .task-row td:last-child { display:flex; flex-wrap:wrap; gap:8px; grid-column:1/-1; margin-top:3px; }
+  .app-shell .sch-scroll .task-row td:last-child button { min-height:42px; flex:1 1 auto; }
+  .sch-scroll tr.course-people:not([hidden]) { grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:4px 8px; }
+  .course-people td:nth-child(3) { order:-2; }
+  .course-people td:nth-child(5) { order:-1; }
+  .course-people td:nth-child(4) { grid-column:1/3; }
+  .course-people td:last-child { grid-column:3; grid-row:1/4; }
+}
+
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

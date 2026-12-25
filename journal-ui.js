@@ -378,6 +378,18 @@ function rosterLabel(student) {
   return prefix+' · '+student.name+(student.id===code?'':' ('+student.id+')');
 }
 
+async function privateDownload(op,params,name,active) {
+  const response=await fetch('api/school/'+op,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(params)});
+  if (!response.ok) throw Object.assign(Error('다운로드 권한과 로그인을 확인하세요.'),{status:response.status});
+  const blob=await response.blob();
+  if (!active()) return;
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='school-'+workspace.school.year+'-'+name;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+}
+
 function recordsPage(teacher) {
   const students = workspace.roster;
   const rows = workspace.records.filter(r => !studentFilter || r.student === studentFilter);
@@ -676,16 +688,39 @@ function render() {
     </div></main></div>`;
 }
 
-let refreshVersion=0,menuVersion=0;
-async function refresh(goHome=false) {
+let refreshVersion=0,menuVersion=0,editVersion=0;
+for(const type of ['input','change','submit'])root.addEventListener(type,()=>editVersion++,true);
+
+// Stage navigation without clearing the visible editor. A later click or edit
+// invalidates this intent, including while lazy assets are downloading.
+async function navigate(button,target,{home=false,reload=false,courseId}={}) {
+  const intent=++menuVersion,edits=editVersion;
+  const move={target,reload,courseId,filter:button.dataset.filter||'',
+    valid:()=>intent===menuVersion&&button.isConnected&&edits===editVersion};
+  button.setAttribute('aria-busy','true');
+  try {return await refresh(home,move);}
+  catch(error){
+    if(!move.valid())return;
+    if(error.status===401||error.status===403)throw error;
+    if(error instanceof TypeError||error.name==='AbortError'){
+      notify('화면을 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.');
+      return;
+    }
+    throw error;
+  } finally {button.removeAttribute('aria-busy');}
+}
+async function refresh(goHome=false,move=null) {
   const epoch=sessionEpoch,version=++refreshVersion;
-  const overview=goHome||!panel||panel==='dashboard';
+  const stale=()=>epoch!==sessionEpoch||version!==refreshVersion||(move&&!move.valid());
+  const requested=move?.target??panel;
+  const overview=goHome||!requested||requested==='dashboard';
+  let courseView,initialPanel;
   const requestedAt=Date.now();
-  const result=await api(overview?'workspace?view=dashboard':panel==='usage'?'workspace?view=usage':'workspace');
-  if (epoch!==sessionEpoch||version!==refreshVersion) return;
+  const result=await api(overview?'workspace?view=dashboard':requested==='usage'?'workspace?view=usage':'workspace');
+  if(stale())return;
   // A data refresh alone leaves a pre-deployment tab executing its old menu.
   // Only navigate on entry or explicit Home, after the normal unsaved-work checks.
-  if ((!panel||goHome)&&result.uiVersion!==uiVersion&&/^\d+\.\d+\.\d+$/.test(result.uiVersion)) {
+  if ((!requested||goHome)&&result.uiVersion!==uiVersion&&/^\d+\.\d+\.\d+$/.test(result.uiVersion)) {
     const target=new URL('./',location.href);
     target.searchParams.set('v',result.uiVersion);
     if (target.href!==location.href) {
@@ -695,35 +730,43 @@ async function refresh(goHome=false) {
   }
   if(!result.passwordChangeRequired) {
     const tabs=schoolUI.tabs(result);
-    const target=goHome||!tabs.some(([id])=>id===panel)?tabs[0][0]:panel;
-    await Promise.all([loadMenu(target),result.user.role==='admin'?null:loadAsset('planner-ui.js')]);
-    if(epoch!==sessionEpoch||version!==refreshVersion)return;
+    const target=goHome||!tabs.some(([id])=>id===requested)?tabs[0][0]:requested;
+    const prepare=move&&workspace?.accessStamp===result.accessStamp&&!result.yearPending;
+    [initialPanel]=await Promise.all([
+      prepare?schoolUI.preparePanel(result,target):null,loadMenu(target),
+      result.user.role==='admin'?null:loadAsset('planner-ui.js')
+    ]);
+    if(stale())return;
   }
-  if(!goHome&&panel==='courses'&&!result.passwordChangeRequired&&!result.yearPending){
+  if(!goHome&&requested==='courses'&&!result.passwordChangeRequired&&!result.yearPending){
     result.courseData=result.user.role==='admin'?await api('admin/courses',{op:'list'}):await api('school/courses');
-    if(epoch!==sessionEpoch||panel!=='courses')return;
+    if(stale())return;
+    if(move&&result.user.role==='teacher'&&workspace?.accessStamp===result.accessStamp){
+      courseView=await courseUI.prepareView(result,move);
+      if(stale())return;
+    }
   }
-  if (!goHome&&panel==='discover'&&result.user.role==='student'&&!result.passwordChangeRequired) {
+  if (!goHome&&requested==='discover'&&result.user.role==='student'&&!result.passwordChangeRequired) {
     result.discovery=await api('school/discover');
-    if (epoch!==sessionEpoch||panel!=='discover') return;
+    if(stale())return;
   }
-  if(!goHome&&panel==='accounts'&&editingAccount&&result.user.role==='admin'&&!result.passwordChangeRequired) {
+  if(!goHome&&(!move||move.reload)&&requested==='accounts'&&editingAccount&&result.user.role==='admin'&&!result.passwordChangeRequired) {
     const target=result.accounts.find(a=>a.id===editingAccount);
     if(target?.role==='student') Object.assign(target,await api('admin/detail',{id:target.id}));
-    if(epoch!==sessionEpoch||panel!=='accounts'||target&&target.id!==editingAccount) return;
+    if(stale())return;
   }
-  if(!goHome&&panel==='audit'&&result.user.role==='admin'&&!result.passwordChangeRequired) {
+  if(!goHome&&requested==='audit'&&result.user.role==='admin'&&!result.passwordChangeRequired) {
     result.audit=(await api('admin/audit',{})).rows;
-    if(epoch!==sessionEpoch||panel!=='audit') return;
+    if(stale())return;
   }
-  if (!goHome && panel==='placement' && result.user.role==='admin' && !result.passwordChangeRequired) {
+  if (!goHome && requested==='placement' && result.user.role==='admin' && !result.passwordChangeRequired) {
     const summary=await api('admin/placement',{op:'status'});
-    if (epoch!==sessionEpoch || panel!=='placement') return;
+    if(stale())return;
     result.placement=summary;
     result.yearInfo=await api('admin/year',{op:'status'});
-    if(epoch!==sessionEpoch||panel!=='placement')return;
+    if(stale())return;
   }
-  if (epoch!==sessionEpoch||version!==refreshVersion) return;
+  if(stale())return;
   // Fetching a menu on a slow network must never extend the server's session.
   if(Number.isFinite(result.expiresInMs)) {
     result.expiresInMs-=Math.max(0,Date.now()-requestedAt);
@@ -732,6 +775,16 @@ async function refresh(goHome=false) {
   if(workspace?.accessStamp&&workspace.accessStamp!==result.accessStamp) {
     if (!overview&&result.user.role==='admin') return refresh(true);
     schoolUI.reset();selected='';studentFilter='';panel='';editingAccount='';issuedCredentials=[];resetTarget='';
+  } else if(move&&!goHome){
+    schoolUI.reset();
+    if(!move.reload){
+      if(panel==='dashboard'&&requested==='accounts'){
+        accountQuery='';accountRole=move.filter;accountPage=0;
+      }
+      selected='';studentFilter='';issuedCredentials=[];resetTarget='';editingAccount='';
+    }
+    panel=requested;
+    if(courseView)courseUI.installView(courseView);
   }
   workspace=result;accountSummary=null;
   if (goHome) {
@@ -739,6 +792,7 @@ async function refresh(goHome=false) {
     panel=''; selected=''; studentFilter=''; editingAccount=''; resetTarget=''; issuedCredentials=[];
     accountQuery=''; accountOrder='class'; accountRole=''; accountPage=0;
   }
+  if(initialPanel)schoolUI.installPanel(initialPanel);
   if (overview && workspace.user.role==='admin' && !workspace.passwordChangeRequired) panel='dashboard';
   clearTimeout(sessionTimer);
   if(Number.isFinite(workspace.expiresInMs)){
@@ -746,12 +800,13 @@ async function refresh(goHome=false) {
     sessionTimer=setTimeout(checkSessionTime,workspace.expiresInMs+50);
   }
   render();
-  if (goHome) {
+  if (goHome||(move&&!move.reload)) {
     window.scrollTo(0,0);
     root.querySelector('h1')?.focus({preventScroll:true});
   }
-  if (!workspace.passwordChangeRequired&&panel==='usage') await schoolUI.loadUsage();
-  if (!workspace.passwordChangeRequired&&['grade','annual'].includes(panel)) await schoolUI.firstRoster();
+  if (!initialPanel&&!workspace.passwordChangeRequired&&panel==='usage') await schoolUI.loadUsage();
+  if (!initialPanel&&!workspace.passwordChangeRequired&&['grade','annual'].includes(panel)) await schoolUI.firstRoster();
+  return epoch===sessionEpoch&&version===refreshVersion;
 }
 
 function failed(error) {
@@ -957,13 +1012,12 @@ root.addEventListener('click',async event => {
     if (button.dataset.placement) return await placementUI.action(button.dataset.placement);
     if (button.dataset.plan) return await plannerUI.action(button);
     if (button.id==='return-home') {
-      menuVersion++;
       if (root.querySelector('form[data-submitting],form[data-busy]')) return notify('저장 중입니다. 잠시 후 다시 시도하세요.');
       if (issuedCredentials.length && !confirm('임시 비밀번호는 다시 볼 수 없습니다. 보관을 마치고 시작 화면으로 이동할까요?')) return;
       const edited=root.querySelector('form[data-home-edit],form[data-school="add"] [data-do="unpick"]');
       if (edited ? !confirm('저장하지 않은 변경 내용을 버리고 시작 화면으로 이동할까요?') : !schoolUI.canLeave()) return;
       button.disabled=true;
-      try { await refresh(true); } finally {button.disabled=false;}
+      try { await navigate(button,'',{home:true}); } finally {button.disabled=false;}
       return;
     }
     if (button.hasAttribute('data-remove-room')) button.form.dataset.homeEdit='true';
@@ -989,7 +1043,7 @@ root.addEventListener('click',async event => {
       if (!issuedCredentials.length) {
         const context=schoolUI.context();
         const y=window.scrollY;
-        schoolUI.reset(); await refresh();
+        if(!await navigate(button,panel,{reload:true}))return;
         await schoolUI.restore(context);
         window.scrollTo(0,y);
       }
@@ -1015,20 +1069,7 @@ root.addEventListener('click',async event => {
     }
     else if (button.dataset.panel) {
       if (issuedCredentials.length && !confirm('임시 비밀번호를 다시 볼 수 없습니다. 전달을 마치고 이동할까요?')) return;
-      const intent=++menuVersion,epoch=sessionEpoch;
-      button.setAttribute('aria-busy','true');
-      try {await loadMenu(button.dataset.panel);}
-      finally {button.removeAttribute('aria-busy');}
-      if(intent!==menuVersion||epoch!==sessionEpoch||!button.isConnected)return;
-      schoolUI.reset(); selected=''; issuedCredentials = []; resetTarget = ''; editingAccount = '';
-      if (panel==='dashboard'&&button.dataset.panel==='accounts') {
-        accountQuery=''; accountRole=button.dataset.filter||''; accountPage=0;
-      }
-      const priorSearch=root.querySelector('[data-find-student]');
-      if(priorSearch)priorSearch.disabled=true;
-      panel = button.dataset.panel; studentFilter = '';
-      try {await refresh();window.scrollTo(0,0);}
-      finally {if(priorSearch?.isConnected)priorSearch.disabled=false;}
+      await navigate(button,button.dataset.panel);
     }
     else if (button.dataset.activity) { selected = button.dataset.activity; studentFilter = ''; render(); }
     else if (button.dataset.open) {

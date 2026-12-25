@@ -67,10 +67,10 @@ const courseUI=(()=>{
       ${line((s.plan?'':[1,2].map(v=>btn('term',v+'학기',v,v===term())).join(''))+btn('edit','＋ 수업반 추가',-1))}</div>
       <div class="cr-tools"><input type="search" aria-label="수업반 검색" data-cr-find placeholder="과목·교사·분반·장소 검색">
       <label class="cr-check"><input type="checkbox" data-cr-issues> 확인 필요 ${count}개만 보기</label></div>
-      ${rows.length?wrap(['과목 · 분반','담당 교사','수업 장소','교시','수강생','확인','수정'],rows.map((c,i)=>`<tr data-cr-row>
+      ${rows.length?wrap(['과목 · 분반','담당 교사','수업 장소','교시','수강생','확인','수정'],rows.map((c,i)=>`<tr class="task-row course-admin" data-cr-row>
       <td><b>${h(c.subject)} ${h(c.code)}</b><br>${c.grade}학년 · ${c.homeRoom?'원반':c.source?'이동수업':c.id?'기존':'신규'}</td>
-      <td>${h(staff.get(c.teacher)||c.rawTeacher||'미배정')}</td><td>${h(c.location||'미지정')}</td><td>${h(c.slots||'—')}</td><td>${c.students.length}명</td>
-      <td>${checks[i].size?`<span class="cr-warn">${h([...checks[i]].join(' · '))}</span>`:'<span class="cr-ok">확인됨</span>'}</td><td>${btn('edit','편집',i)}</td></tr>`).join('')):'<p class="sch-empty">시간표와 명단을 올리거나 수업반을 직접 추가하세요.</p>'}`);
+      <td data-label="담당">${h(staff.get(c.teacher)||c.rawTeacher||'미배정')}</td><td data-label="장소">${h(c.location||'미지정')}</td><td data-label="교시">${h(c.slots||'—')}</td><td data-label="수강생">${c.students.length}명</td>
+      <td data-label="상태">${checks[i].size?`<span class="cr-warn">${h([...checks[i]].join(' · '))}</span>`:'<span class="cr-ok">확인됨</span>'}</td><td>${btn('edit','편집',i)}</td></tr>`).join('')):'<p class="sch-empty">시간표와 명단을 올리거나 수업반을 직접 추가하세요.</p>'}`);
   }
   function plan(){
     if(s.plan)return;
@@ -127,9 +127,9 @@ const courseUI=(()=>{
   function teaching(){
     const c=me(),classes=data().classes;
     if(!c)return box(`<h2>담당 수업반 <span>${classes.length}개</span></h2>
-      ${classes.length?wrap(['학기','과목 · 분반','수업 장소','교시','수강생','수합 활동','교과세특 저장',''],classes.map(a=>`<tr>
-        <td>${a.term}학기</td><td><b>${h(a.subject)} ${h(a.code)}</b><br>${a.grade}학년</td><td>${h(a.location)}</td><td>${h(a.slots)}</td>
-        <td>${a.students.length}명</td><td>${a.work.length}건</td><td>${a.saved} / ${a.students.length}명</td><td>${btn('open','수업 열기',a.id,true)}</td></tr>`).join('')):
+      ${classes.length?wrap(['학기','과목 · 분반','수업 장소','교시','수강생','수합 활동','교과세특 저장',''],classes.map(a=>`<tr class="task-row course-list">
+        <td data-label="">${a.term}학기</td><td><b>${h(a.subject)} ${h(a.code)}</b><br>${a.grade}학년</td><td data-label="장소">${h(a.location)}</td><td data-label="교시">${h(a.slots)}</td>
+        <td data-label="수강생">${a.students.length}명</td><td data-label="수합">${a.work.length}건</td><td data-label="저장">${a.saved} / ${a.students.length}명</td><td>${btn('open','수업 열기',a.id,true)}</td></tr>`).join('')):
         '<p>아직 배정된 수업반이 없습니다. 관리자가 교과 수업반에 담당 교사와 수강생을 등록하면 여기에 표시됩니다.</p>'}`);
     if(s.info)return writer(c);
     if(s.compose){
@@ -150,14 +150,14 @@ const courseUI=(()=>{
     }
     return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)}</h2>${btn('all','전체 수업반')}</div>${lessonSummary(c)}
       <div class="cr-head"><h3>수합 활동 ${c.work.length}건</h3>${btn('compose','＋ 자료 수합 요청','',true)}</div>
-      ${c.work.length?wrap(['활동','최종 마감','검토 대기','확정 보고서',''],c.work.map(w=>`<tr>
-      <td>${h(w.title)}</td><td>${h(w.due.replace('T',' '))}</td><td><b class="${w.waiting?'cr-warn':''}">${w.waiting}건</b></td>
-      <td>${w.approved}건</td><td>${btn('review','제출 검토',w.id)}</td></tr>`).join('')):'<p>수합 요청을 만들면 학생의 제출 캘린더에 표시됩니다.</p>'}`)+
+      ${c.work.length?wrap(['활동','최종 마감','검토 대기','확정 보고서',''],c.work.map(w=>`<tr class="task-row course-work">
+      <td>${h(w.title)}</td><td data-label="마감">${h(w.due.replace('T',' '))}</td><td data-label="대기"><b class="${w.waiting?'cr-warn':''}">${w.waiting}건</b></td>
+      <td data-label="확정">${w.approved}건</td><td>${btn('review','제출 검토',w.id)}</td></tr>`).join('')):'<p>수합 요청을 만들면 학생의 제출 캘린더에 표시됩니다.</p>'}`)+
       box(`<div class="cr-head"><h2>학생별 교과세특</h2>${btn('csv','저장본 CSV')}</div>
       <p>소속 학급은 학생의 원래 반입니다. 같은 수업반에서 확정한 보고서를 여러 건 선택해 작성할 수 있습니다.</p>
       <input type="search" aria-label="수강생 검색" data-cr-find placeholder="이름·아이디·소속 학급 검색">
-      ${wrap(['소속 학급','번호','학생','아이디','저장 상태',''],c.students.map(a=>`<tr data-cr-row>
-      <td>${h(a.grade+'-'+a.room)}</td><td>${h(a.number)}</td><td><b>${h(a.name)}</b></td><td>${h(a.id)}</td>
+      ${wrap(['소속 학급','번호','학생','아이디','저장 상태',''],c.students.map(a=>`<tr class="task-row course-people" data-cr-row>
+      <td data-label="학급">${h(a.grade+'-'+a.room)}</td><td data-label="번호">${h(a.number)}</td><td><b>${h(a.name)}</b></td><td data-label="아이디">${h(a.id)}</td>
       <td>${a.saved?'<span class="cr-ok">저장됨</span>':'미작성'}${a.paused?' · 계정 중지':''}</td><td>${btn('student','근거 · 작성',a.id)}</td></tr>`).join(''))}`);
   }
   function report(r,readOnly=false){
@@ -278,11 +278,35 @@ const courseUI=(()=>{
     }catch(e){if(current===s){if(note)note.textContent=e.message;failed(e);}}
     finally{current.busy=false;if(button)button.disabled=false;}
   }
+  function evidenceView(info,ai){
+    return {info,body:info.history[0]?.body||'',picked:new Set(),docs:new Map(),extra:false,
+      source:ai.personal?'personal':'shared',preview:null};
+  }
   async function openEvidence(student){
     const current=s,info=await post('course-evidence',{course:s.id,student});
     if(current!==s)return;
-    Object.assign(s,{info,body:info.history[0]?.body||'',picked:new Set(),docs:new Map(),extra:false,source:workspace.ai.personal?'personal':'shared',preview:null});
+    Object.assign(s,evidenceView(info,workspace.ai));
     redraw(true);
+  }
+  // Only restore the current in-memory selection after rechecking assignment
+  // and approval. Never reuse an AI preview, consent or a previous draft body.
+  async function prepareView(result,{reload,courseId}){
+    const old=s,id=reload?old.id:courseId;
+    const c=result.courseData.classes.find(c=>c.id===id);
+    if(!c)return {};
+    const student=reload&&old.info?.student.id;
+    if(!student||!c.students.some(a=>a.id===student))return {id};
+    const info=await post('course-evidence',{course:id,student});
+    const next={id,...evidenceView(info,result.ai),extra:old.extra};
+    if(result.ai[old.source])next.source=old.source;
+    for(const r of info.reports){
+      if(old.picked.has(r.activity))next.picked.add(r.activity);
+      for(const file of r.attachments||[]){
+        const doc=old.docs.get(file.id);
+        if(doc)next.docs.set(file.id,doc);
+      }
+    }
+    return next;
   }
   function payload(){
     const documents=[];
@@ -353,7 +377,7 @@ const courseUI=(()=>{
       }
       if(op==='return-class'){
         if(!schoolUI.canLeave())return;
-        schoolUI.reset();s.id=id;panel='courses';await refresh();return;
+        await navigate(b,'courses',{courseId:id});return;
       }
       if(op==='open'){s.id=id;return redraw(true);}
       if(op==='all'){reset();return redraw(true);}
@@ -363,8 +387,7 @@ const courseUI=(()=>{
         s={id:s.id};return redraw(true);
       }
       if(op==='review'){
-        schoolUI.reset();panel='programs';await refresh();
-        if(panel==='programs')await schoolUI.loadProgram(id);
+        if(await navigate(b,'programs')&&panel==='programs')await schoolUI.loadProgram(id);
         return;
       }
       if(op==='csv'){
@@ -453,5 +476,5 @@ const courseUI=(()=>{
     if(el.hasAttribute('data-cr-extra'))s.extra=el.checked;
     s.preview=null;root.querySelector('.cr-proof')?.remove();
   });
-  return {view,dirty,reset,submit,action,gradeBar,gradeView};
+  return {view,dirty,reset,submit,action,gradeBar,gradeView,prepareView,installView:next=>{s=next;}};
 })();
