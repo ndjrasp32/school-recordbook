@@ -174,7 +174,7 @@ function attachmentField(files, locked, mode) {
   if (locked && !files.length) return '';
   return `<fieldset class="assignment-field"><legend>${mode?'최종 보고서 파일 · '+(mode==='required'?'필수':'선택'):'과제물'}</legend>${attachmentList(files,!locked)}
     ${locked ? '' : `<label class="file-open btn btn-outline">＋ 파일 추가<input type="file" multiple id="assignment-picker" aria-describedby="assignment-help"></label>
-      <small id="assignment-help">사진, PDF, HWP, HWPX 등 · 실행 파일과 스크립트 제외 · 파일당 최대 25MB · 최대 5개. 학생부 AI 작성에 본문을 활용하려면 PDF 또는 HWPX를 제출하세요. 파일을 첨부해도 필수 질문에는 답해야 합니다.</small>
+      <small id="assignment-help">사진, PDF, HWP, HWPX 등 · 실행 파일과 스크립트 제외 · 파일당 최대 25MB · 최대 5개. 학생부 AI 작성에 본문을 활용하려면 PDF, HWPX 또는 UTF-8 TXT를 제출하세요. 파일을 첨부해도 필수 질문에는 답해야 합니다.</small>
       <ul class="assignment-list" data-pending-list></ul><p class="form-message" role="status"></p>`}</fieldset>`;
 }
 

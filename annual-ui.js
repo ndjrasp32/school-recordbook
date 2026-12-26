@@ -13,7 +13,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   const documents=new Map();
   let reading=null;
   const available=r=>r.status==='approved' && !['progress','none'].includes(r.fileMode)
-    ? (r.attachments||[]).filter(f=>['application/pdf','application/hwp+zip'].includes(f.mediaType)):[];
+    ? (r.attachments||[]).filter(f=>['application/pdf','application/hwp+zip','text/plain'].includes(f.mediaType)):[];
   const included=r=>available(r).filter(f=>documents.has(f.id)).map(f=>documents.get(f.id));
   const forget=r=>{for(const f of r.attachments||[]) documents.delete(f.id);};
   function fileActions(r) {

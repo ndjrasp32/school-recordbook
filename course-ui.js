@@ -166,7 +166,7 @@ const courseUI=(()=>{
       ${reportQuestions.review(r)}${r.attachments?.length?readOnly?'<p>첨부 '+r.attachments.length+'개</p>':attachmentList(r.attachments):''}</details>`;
   }
   function documentParts(r){
-    return (r.attachments||[]).filter(f=>['application/pdf','application/hwp+zip'].includes(f.mediaType)).map(f=>{
+    return (r.attachments||[]).filter(f=>['application/pdf','application/hwp+zip','text/plain'].includes(f.mediaType)).map(f=>{
       const d=s.docs.get(f.id);
       if(!d)return btn('extract','본문 선택 · '+f.name,f.id);
       return `<details open class="cr-parts"><summary>${h(f.name)} · 전송할 구간 선택</summary>
@@ -197,7 +197,7 @@ const courseUI=(()=>{
     return box(`<div class="cr-head"><h2>${h(a.name)} · ${h(c.subject+' '+c.code)}</h2>${btn('back','수업반으로')}</div>
       <p>소속 ${h(a.room)} ${a.number}번　·　수업 장소 ${h(c.location)}　·　${c.term}학기</p>`)+
       `<div class="cr-split">${box(`<h2>수업 근거 <span>확정 ${reports.length}건</span></h2>
-        ${reports.length?`<p>이번 수업반에서 확정한 보고서를 골라 주세요. PDF·HWPX는 직접 선택한 본문만 포함합니다.</p>
+        ${reports.length?`<p>이번 수업반에서 확정한 보고서를 골라 주세요. PDF·HWPX·TXT는 직접 선택한 본문만 포함합니다.</p>
         ${line(btn('pick','모두 선택')+btn('clear','선택 해제'))}
         ${reports.map(r=>`<div class="cr-item"><div><input type="checkbox" aria-label="${h(r.title)} 선택" data-cr-pick="${h(r.activity)}" ${s.picked.has(r.activity)?'checked':''}>${report(r)}</div>${documentParts(r)}</div>`).join('')}${ai}`:
         '<p>확정된 보고서가 없습니다. 제출 검토에서 보고서를 확정하면 AI 근거로 선택할 수 있습니다.</p>'}`)}

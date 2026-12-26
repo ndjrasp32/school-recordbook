@@ -33,8 +33,8 @@ function check(db,user,student,id) {
     LEFT JOIN submission_steps s ON s.activity=f.activity
     WHERE f.id=? AND f.student=? AND f.linked=1 AND f.received=f.size AND r.status='approved'
     AND (s.activity IS NULL OR s.fileMode IN ('optional','required'))`).get(id,student);
-  if (!f || !['application/pdf','application/hwp+zip'].includes(f.type))
-    reject(404,'확정된 최종 보고서의 PDF 또는 HWPX를 선택하세요.');
+  if (!f || !['application/pdf','application/hwp+zip','text/plain'].includes(f.type))
+    reject(404,'확정된 최종 보고서의 PDF, HWPX 또는 UTF-8 TXT를 선택하세요.');
   const lesson=db.prepare('SELECT category,owner FROM active_activities WHERE id=?').get(f.activity);
   if(lesson.category==='교과세특'?lesson.owner!==user.id:!staffAccess(db,user.id,student).home)
     reject(403,'담당 범위의 보고서만 사용할 수 있습니다.');
@@ -67,6 +67,7 @@ async function read(db,user,data,redact,checkSession) {
   running++;
   inUse.add(user.id);
   try {
+    if (f.type==='text/plain' && f.size>480003) reject(422,'12만 자 이내의 UTF-8 텍스트 파일을 제출하세요.');
     const readBlock=db.prepare('SELECT content FROM assignment_chunks WHERE file=? AND offset=?');
     const bytes=Buffer.alloc(f.size);
     for (let offset=0,blocks=0;offset<f.size;blocks++) {
@@ -77,13 +78,13 @@ async function read(db,user,data,redact,checkSession) {
       if (blocks%16===15) await new Promise(done=>setImmediate(done));
     }
     if (createHash('sha256').update(bytes).digest('hex')!==f.sha256) reject(409,'첨부파일을 다시 확인하세요.');
-    const parsed=await parse(bytes,f.type==='application/pdf'?'pdf':'hwpx');
+    const parsed=await parse(bytes,f.type==='application/pdf'?'pdf':f.type==='text/plain'?'txt':'hwpx');
     checkSession();
     if (JSON.stringify(check(db,user,student,id))!==signature) reject(409,'보고서가 변경되었습니다. 다시 확인하세요.');
     if (parsed.error) {
-      const why={size:'처리 한도를 넘었습니다. 80쪽 이내 PDF 또는 짧은 HWPX로 나누어 주세요.',
-        empty:'읽을 수 있는 본문이 없습니다. 글자를 선택할 수 있는 PDF 또는 HWPX를 사용하세요.'};
-      reject(422,why[parsed.error]||'파일 형식이나 암호 설정을 확인하세요. PDF와 HWPX의 본문만 읽을 수 있습니다.');
+      const why={encoding:'텍스트 파일은 UTF-8로 저장하고 제어 문자를 제거한 후 다시 제출하세요.',size:'처리 한도를 넘었습니다. 80쪽 이내 PDF 또는 짧은 HWPX 또는 TXT로 나누어 주세요.',
+        empty:'읽을 수 있는 본문이 없습니다. 글자를 선택할 수 있는 PDF, HWPX 또는 UTF-8 TXT를 사용하세요.'};
+      reject(422,why[parsed.error]||'파일 형식이나 암호 설정을 확인하세요. PDF, HWPX와 UTF-8 TXT의 본문만 읽을 수 있습니다.');
     }
     const info=staffAccess(db,user.id,student).row;
     const masked=redact(db,info,parsed.chunks.map(c=>c.text).join('\u0000')).split('\u0000');

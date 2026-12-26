@@ -442,7 +442,7 @@ const schoolUI=(()=>{
       <div data-page="3" hidden><div data-summary class="prompt-note"></div><label>중간 보고 횟수<select name="rounds">${Array.from({length:21},(_,i)=>opt(i,i?i+'회':'중간 보고 없음')).join('')}</select></label>
       <div data-rounds class="sch-pair"></div><div class="sch-pair"><label>최종 보고 마감<input name="finalDue" type="datetime-local" required></label>
       <label>최종 보고서 파일<select name="fileMode"><option value="optional">선택 첨부</option><option value="none">받지 않음 · 글로만 제출</option><option value="required">필수 첨부 · 1개 이상</option></select></label></div>
-      <p>중간 보고는 글로만 받습니다. 최종 보고에서 PDF 또는 HWPX를 받으면 담임이 확정된 파일의 본문을 확인하고 학생부 AI 초안에 활용할 수 있습니다.</p>
+      <p>중간 보고는 글로만 받습니다. 최종 보고에서 PDF, HWPX 또는 UTF-8 TXT를 받으면 담임이 확정된 파일의 본문을 확인하고 학생부 AI 초안에 활용할 수 있습니다.</p>
       <p>한국 시간 기준으로 앞 회차보다 늦게 지정하세요. 신청을 받는 활동은 명단을 확정하고 시작해야 참여 학생에게 제출 기한이 공개됩니다.</p>
       <div class="sch-line">${button('step','이전',2)}${button('step','다음 · 보고서 질문',4,true)}</div></div>
       <div data-page="4" hidden>${reportQuestions.builder()}

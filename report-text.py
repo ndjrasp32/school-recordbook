@@ -101,11 +101,31 @@ def pdf(data, warnings):
         yield label, text
 
 
+def plain_text(data):
+    # Treat submissions as untrusted plain text. No HTML, path, or command interpretation.
+    if len(data) > 4 * 120000 + 3:
+        raise Rejected('size')
+    try:
+        text = data.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
+    except UnicodeDecodeError:
+        raise Rejected('encoding')
+    if re.search(r'[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]', text):
+        raise Rejected('encoding')
+    if len(text) > 120000:
+        raise Rejected('size')
+    # Keep a short report and each labelled activity individually selectable.
+    sections = re.split(r'(?m)(?=^\[(?:활동|학급 질의응답) [0-9]{1,4}\])', text)
+    if len(sections) > 600:
+        raise Rejected('size')
+    for i, part in enumerate(sections, 1):
+        yield '본문 '+str(i), part
+
+
 def extract(kind, data):
     warnings, chunks = [], []
-    if kind not in ('hwpx', 'pdf') or len(data) > 25 * MB:
+    if kind not in ('hwpx', 'pdf', 'txt') or len(data) > 25 * MB:
         raise Rejected('format')
-    pages = hwpx(data) if kind == 'hwpx' else pdf(data, warnings)
+    pages = plain_text(data) if kind == 'txt' else hwpx(data) if kind == 'hwpx' else pdf(data, warnings)
     length = 0
     for label, text in pages:
         text = re.sub(r'[\x00-\x08\x0b-\x1f\x7f]', ' ', text).strip()
@@ -118,7 +138,8 @@ def extract(kind, data):
                 end = max(text.rfind('\n', 900, 2000), text.rfind(' ', 900, 2000))
                 if end == -1:
                     end = 2000
-            chunks.append({'label': label, 'text': text[:end]})
+            title = '텍스트 '+str(len(chunks)+1) if kind == 'txt' else label
+            chunks.append({'label': title, 'text': text[:end]})
             text = text[end:].strip()
     if not chunks:
         raise Rejected('empty')

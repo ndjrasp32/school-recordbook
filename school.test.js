@@ -947,8 +947,22 @@ sys.stdout.buffer.write(buf.getvalue())`]);
     const [single]=await open('optional',[activity.steps[1]]);
     assert.equal(single.fileMode,'optional');
     const singleId=await upload(single.activity,'결과.PDF',pdf);
-    await submit(single.activity,[singleId]);
+    const txtId=await upload(single.activity,'영어 학습.TXT',Buffer.from('\ufeff참여 현황\r\n[활동 01] 영어 읽기 010-0000-0000\r\n[활동 02] 제외할 글'));
+    const binaryId=await upload(single.activity,'잘못된.txt',Buffer.from([0x41,0,0x42]));
+    const badTextId=await upload(single.activity,'인코딩.txt',Buffer.from([0xb1,0xe8]));
+    await submit(single.activity,[singleId,txtId,binaryId,badTextId]);
+    await copy(txtId,'home',404);
     await approve(single.activity);
+    await copy(txtId,'owner',403);
+    await copy(binaryId,'home',422);
+    await copy(badTextId,'home',422);
+    const txt=await copy(txtId);
+    assert.equal(txt.chunks.length,3);
+    assert.match(txt.chunks[1].text,/영어 읽기/);
+    assert.doesNotMatch(JSON.stringify(txt),/010-0000/);
+    const textOnly=await preview({reportIds:[single.activity],documents:[{id:txtId,proof:txt.proof,parts:[1]}]},200);
+    assert.match(textOnly.prompt,/영어 읽기/);
+    assert.doesNotMatch(textOnly.prompt,/제외할 글|010-0000/);
     const extracted=await copy(singleId);
     assert.equal(extracted.chunks.length,2);
     assert.doesNotMatch(extracted.chunks[0].text,/010-0000/);
@@ -1379,7 +1393,7 @@ print(json.dumps([base64.b64encode(b).decode() for b in [schedule,bundle.getvalu
   const scope={course:c.id,student:'s001'},req={course:c.id,revision:c.revision,title:'설계',day:year+'-04-02',guide:'탐구',steps:[{deadline:year+'-06-03T16:00'}]};
   await school('owner','course-request',{...req,students:['s003']},400);
   await school('lead','course-request',req,403);
-  const reportIds=[];
+  const reportIds=[], textId=randomUUID();
   for(const title of ['설계','수정']){
     const {id}=await school('owner','course-request',{...req,title});
     const p=await school('owner','program?id='+id),activity=p.steps[0].activity;
@@ -1393,7 +1407,14 @@ print(json.dumps([base64.b64encode(b).decode() for b in [schedule,bundle.getvalu
     await school('lead','change-questions',{program:id,activity},404);
     await school('lead','trash',{kind:'program',id},404);
     await school('lead','program?id='+id,undefined,404);
-    await call('s001','record',{activity,status:'submitted',version:0,doing:'설계와 탐구',learning:'가설을 고침'});
+    const attachments=[];
+    if(title==='수정'){
+      const bytes=Buffer.from('\ufeff[활동 01] 원문과 교사 의견\n[활동 02] 선택 제외 구간');
+      await call('s001','files/start',{activity,id:textId,name:'학기말.txt',size:bytes.length});
+      await call('s001','files/chunk',{id:textId,offset:0,content:bytes.toString('base64')});
+      attachments.push(textId);
+    }
+    await call('s001','record',{activity,status:'submitted',version:0,doing:'설계와 탐구',learning:'가설을 고침',attachments});
     const review={activity,student:'s001',version:1,status:'approved',feedback:'풀이를 비교함'};
     await call('lead','review',review,404);
     await school('lead','revise',{...review,doing:'변경'},403);
@@ -1416,6 +1437,13 @@ print(json.dumps([base64.b64encode(b).decode() for b in [schedule,bundle.getvalu
   await school('lead','preview',request,403);
   await school('lead','generate',{...request,confirm:true},403);
   await school('owner','preview',{...request,area:'진로활동'},400);
+  const doc=await school('owner','report-text',{student:'s001',id:textId});
+  const combinedText=await school('owner','preview',{...request,documents:[{id:textId,proof:doc.proof,parts:[0]}]});
+  assert.equal(combinedText.activities,2);
+  assert.match(combinedText.prompt,/다른 사람이나 AI가 쓴 표현/);
+  assert.match(combinedText.prompt,/읽기 속도만으로 독해력 향상을 단정하지/);
+  assert.match(combinedText.prompt,/원문과 교사 의견/);
+  assert.doesNotMatch(combinedText.prompt,/선택 제외 구간/);
   const preview=await school('owner','preview',request);
   assert.equal(preview.activities,2);
   assert.match(preview.prompt,/교과세특/);
