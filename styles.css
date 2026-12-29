@@ -1888,6 +1888,32 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 .roster-upload [data-roster-found] {display:block;margin:5px 0 10px;color:#52647a}
 .roster-inspect tr[hidden] {display:none}
 
+/* Keep the next action beside the work it belongs to. */
+.teacher-actions,.teacher-actions>div,.activity-counts,.review-next {
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px
+}
+.teacher-actions,.review-next {justify-content:space-between}
+.teacher-actions {border-bottom:1px solid var(--line);margin-bottom:16px;padding-bottom:10px}
+.teacher-actions>span,.activity-counts span {font-size:14px;color:#52647a;word-break:keep-all}
+.app-shell .teacher-actions button {display:inline-flex;align-items:center;min-height:36px;color:#752646}
+.app-shell .review-next p {flex:1 1 280px;margin:0}
+.app-shell .review-next {margin:15px 0}
+.app-shell .review-next .btn,.app-shell .creation-path .btn {height:auto;white-space:normal}
+.app-shell [data-school=create] {scroll-margin-top:88px}
+.app-shell [data-final-summary] {white-space:pre-line;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere}
+.app-shell .main-area .sch-picker :is(.sch-chips,.sch-hits) .btn {height:auto;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left;padding-block:6px}
+.sch-hits [aria-pressed=true],.activity-counts [aria-pressed=true] {background:#f9eaf0;border-color:#9c5169;color:#63233f}
+.sch-hits [aria-pressed=true]::before {content:'✓ ';font-weight:700}
+.app-shell [data-school=create] input[aria-invalid=true] {border-color:#a33a26}
+.seat-compact {display:none}
+@media(max-width:760px) {
+ .app-shell .annual-sheet small.seat-compact {display:block;font-size:12px;font-variant-numeric:tabular-nums;color:#52647a}
+ .app-shell .teacher-actions {gap:3px;margin-bottom:12px;padding-bottom:6px}
+ .app-shell .teacher-actions>div {gap:2px 14px}
+ .app-shell .teacher-actions>span {font-size:13px}
+ .app-shell .review-next .btn {width:100%}
+}
+
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

@@ -171,17 +171,18 @@ const courseUI=(()=>{
   function teaching(){
     const c=me(),classes=data().classes;
     if(!c)return box(`<h2>담당 수업반 <span>${classes.length}개</span></h2>
-      ${classes.length?'<p>수업 열기에서 자료 수합을 요청하고 제출물을 검토하세요. 확정한 보고서는 학생별 교과세특의 ‘근거 · 작성’에서 선택할 수 있습니다.</p>'+queryBox('classQuery','담당 수업반 검색','학기·과목·분반·장소 검색'):''}
+      ${classes.length?'<p>‘수업 열기’에서 교과 활동을 개설하거나 학생별 교과세특을 직접 작성하세요.</p>'+queryBox('classQuery','담당 수업반 검색','학기·과목·분반·장소 검색'):''}
       ${classes.length?wrap(['학기','과목 · 분반','수업 장소','교시','수강생','수합 활동','교과세특 저장',''],classes.map(a=>`<tr class="task-row course-list" data-cr-row>
         <td data-label="">${a.term}학기</td><td><b>${h(a.subject)} ${h(a.code)}</b><br>${a.grade}학년</td><td data-label="장소">${h(a.location)}</td><td data-label="교시">${h(a.slots)}</td>
-        <td data-label="수강생">${a.students.length}명</td><td data-label="수합">${a.work.length}건</td><td data-label="저장">${a.saved} / ${a.students.length}명</td><td>${btn('open','수업 열기',a.id,true)}</td></tr>`).join('')):
+        <td data-label="수강생">${a.students.length}명</td><td data-label="수합">${a.work.length}건${a.work.some(w=>w.waiting)?` <span class="cr-warn">검토 대기 ${a.work.reduce((n,w)=>n+w.waiting,0)}건</span>`:''}</td><td data-label="저장">${a.saved} / ${a.students.length}명</td><td>${btn('open','수업 열기',a.id,true)}</td></tr>`).join('')):
         '<p>아직 배정된 수업반이 없습니다. 관리자가 교과 수업반에 담당 교사와 수강생을 등록하면 여기에 표시됩니다.</p>'}`);
     if(s.info)return writer(c);
     if(s.compose){
       const end=schoolUI.lastDay(),today=defaultActivityDay();
       const day=c.term===2&&today===workspace.school.from?workspace.school.year+'-09-01':today;
       const due=new Date(Math.min(Date.parse(day)+7*86400000,Date.parse(end))).toISOString().slice(0,10)+'T17:00';
-      return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)} · 자료 수합</h2>${btn('back','수업반으로')}</div>${lessonSummary(c)}
+      return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)} · 교과 활동 개설</h2>${btn('back','수업반으로')}</div>${lessonSummary(c)}
+        <p>학생은 ‘한 일’, ‘배운 점’, ‘다음 계획’을 작성합니다. 중간 보고가 필요 없으면 최종 마감만 정하세요.</p>
         <form data-course-form="request"><label>활동명<input name="title" placeholder="탐구 과정과 결과 돌아보기" maxlength="100" required></label>
         <label>학생 안내<textarea name="guide" rows="3" maxlength="4000" placeholder="제출할 자료와 평가 기준을 적어 주세요." required></textarea></label>
         <div class="cr-grid"><label>활동일<input name="day" type="date" required min="${workspace.school.from}" max="${end}" value="${day}"></label>
@@ -189,17 +190,18 @@ const courseUI=(()=>{
         <label>최종 보고서 첨부<select name="fileMode"><option value="optional">선택</option><option value="required">필수</option><option value="none">받지 않음</option></select></label></div>
         <details><summary>중간 보고와 추가 질문 설정</summary>
         <label>중간 보고 마감 · 한 줄에 한 회차<textarea name="rounds" rows="2" placeholder="${day} 15:00"></textarea></label>
-        <p>중간 보고가 없으면 비워 두세요. 기본 문항은 한 일, 배운 점, 향후 계획입니다.</p>
+        <p>활동일부터 최종 마감 전까지 날짜와 시간을 순서대로 적으세요.</p>
         <label>최종 보고에 추가할 질문 · 한 줄에 한 문항<textarea name="questions" rows="3" placeholder="처음 세운 가설을 어떤 이유로 수정했나요?"></textarea></label></details>
         <p>이 수업반의 수강생 ${c.students.length}명에게만 제출 일정이 공개됩니다.</p>${line(save('수합 시작')+btn('back','취소')+msg)}</form>`);
     }
     return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)}</h2>${btn('all','전체 수업반')}</div>${lessonSummary(c)}
-      <div class="cr-head"><h3>수합 활동 ${c.work.length}건</h3>${btn('compose','＋ 자료 수합 요청','',true)}</div>
+      <div class="cr-head"><h3>수합 활동 ${c.work.length}건</h3>${btn('compose','＋ 교과 활동 개설','',true)}</div>
+      ${c.work.length?'<p>‘제출 검토’에서 학생의 제출 상태를 눌러 보고서를 확인하고 기록을 확정하세요.</p>':''}
       ${c.work.length?wrap(['활동','최종 마감','검토 대기','확정 보고서',''],c.work.map(w=>`<tr class="task-row course-work">
       <td>${h(w.title)}</td><td data-label="마감">${h(w.due.replace('T',' '))}</td><td data-label="대기"><b class="${w.waiting?'cr-warn':''}">${w.waiting}건</b></td>
-      <td data-label="확정">${w.approved}건</td><td>${btn('review','제출 검토',w.id)}</td></tr>`).join('')):'<p>수합 요청을 만들면 학생의 제출 캘린더에 표시됩니다.</p>'}`)+
+      <td data-label="확정">${w.approved}건</td><td>${btn('review','제출 검토',w.id,!!w.waiting)}</td></tr>`).join('')):'<p>이 수업반에 보고서를 받으려면 활동을 개설하세요. 수합을 시작하면 수강생의 제출 캘린더에 마감이 표시됩니다.</p>'}`)+
       box(`<div class="cr-head"><h2>학생별 교과세특</h2>${btn('csv','저장본 CSV')}</div>
-      <p>소속 학급은 학생의 원래 반입니다. 같은 수업반에서 확정한 보고서를 여러 건 선택해 작성할 수 있습니다.</p>
+      <p>학생의 ‘근거 · 작성’을 눌러 직접 입력하거나 이 수업에서 확정한 보고서를 참고하세요. 소속 학급은 학생의 원래 반입니다.</p>
       ${queryBox('studentQuery','수강생 검색','이름·학번·아이디·소속 학급 검색')}
       ${wrap(['소속 학급','번호','학생','아이디','저장 상태',''],c.students.map(a=>`<tr class="task-row course-people" data-cr-row="${h(recordKey(a))}">
       <td data-label="학급">${h(a.grade+'-'+a.room)}</td><td data-label="번호">${h(a.number)}</td><td><b>${h(a.name)}</b></td><td data-label="아이디">${h(a.id)}</td>
@@ -227,8 +229,11 @@ const courseUI=(()=>{
   function writer(c){
     const {student:a,reports,history,draft}=s.info,keys=['personal','shared'].filter(k=>workspace.ai[k]);
     const proof=s.preview;
+    const index=c.students.findIndex(student=>student.id===a.id);
+    const next=c.students[index+1];
+    const stamp=v=>v.updated?' · '+h(time(v.updated)):'';
     const ai=workspace.trial&&!workspace.trialAI?'<p>시험 공간에서는 외부 AI 전송이 꺼져 있습니다.</p>':!keys.length?
-      '<p>학교 공용 키 또는 내 AI 설정에서 등록한 키가 있으면 초안을 만들 수 있습니다.</p>':
+      '<p>AI 초안이 필요하면 학교 공용 키를 요청하거나 개인 키를 등록하세요.</p>'+line(launch('ai','내 AI 설정')):
       `<label class="cr-check"><input type="checkbox" data-cr-extra ${s.extra?'checked':''}>추가 질문과 답변 포함</label>
       <label>AI 연결<select data-cr-source>${keys.map(k=>option(k,(k==='shared'?'학교 공용':'내 키')+' · '+workspace.ai[k].model,s.source)).join('')}</select></label>
       ${btn('preview','AI 전송 내용 확인','',true)}
@@ -240,21 +245,24 @@ const courseUI=(()=>{
       <label class="cr-check"><input type="checkbox" data-cr-confirm>위 내용을 선택한 외부 AI에 보내는 데 동의합니다.</label>
       ${btn('generate','교과세특 초안 만들기','',true)}</div>`:''}`;
     return box(`<div class="cr-head"><h2>${h(a.name)} · ${h(c.subject+' '+c.code)}</h2>${btn('back','수업반으로')}</div>
-      <p>소속 ${h(a.room)} ${a.number}번　·　수업 장소 ${h(c.location)}　·　${c.term}학기</p>`)+
+      <div class="cr-head"><p>소속 ${h(a.room)} ${a.number}번　·　수업 장소 ${h(c.location)}　·　${c.term}학기</p>${btn('focus-body','교과세특 직접 작성')}</div>`)+
       `<div class="cr-split">${box(`<h2>수업 근거 <span>확정 ${reports.length}건</span></h2>
         ${reports.length?`<p>이번 수업반에서 확정한 보고서를 골라 주세요. PDF·HWPX·TXT는 직접 선택한 본문만 포함합니다.</p>
         ${line(btn('pick','모두 선택')+btn('clear','선택 해제'))}
         ${reports.map(r=>`<div class="cr-item"><div><input type="checkbox" aria-label="${h(r.title)} 선택" data-cr-pick="${h(r.activity)}" ${s.picked.has(r.activity)?'checked':''}>${report(r)}</div>${documentParts(r)}</div>`).join('')}${ai}`:
-        '<p>확정된 보고서가 없습니다. 제출 검토에서 보고서를 확정하면 AI 근거로 선택할 수 있습니다.</p>'}`)}
+        `<p>아직 확정된 보고서가 없습니다. 교사가 관찰한 내용은 바로 작성할 수 있습니다.</p>
+        ${c.work.length?'<p>제출된 보고서는 수업반에서 검토한 뒤 기록을 확정하세요.</p>':''}
+        ${c.work.length?btn('back','수업반에서 제출 확인'):btn('compose','교과 활동 개설')}`}`)}
       ${box(`<h2>교과세특 작성</h2>
         ${s.info.budget.paired?`<p>공통과목 1·2 합산 1,500바이트 · 다른 수업의 저장본 ${s.info.budget.used.toLocaleString('ko-KR')}바이트 사용</p>`:''}${draft?`<div class="cr-draft"><h3>최근 AI 초안 · 미검토 원문</h3><p>${h(draft.body)}</p><small>${budgetText(draft.body)}</small>
         ${draft.original?`<details><summary>다듬기 전 첫 응답 · 화면 이동 전 확인</summary><p>${h(draft.original)}</p></details>`:''}
         ${draft.review?'<p class="ed-over">첫 응답을 보존했습니다. 분량과 교사 평가를 직접 확인하세요.</p>':''}
         ${line(btn('take','편집창에 넣기')+btn('append','뒤에 추가'))}</div>`:''}
-        <form data-course-form="save"><label>${history.length?'저장본 v'+history[0].version+' · '+h(time(history[0].updated)):'아직 저장한 문장이 없습니다.'}
-        <textarea rows="10" maxlength="6000" name="body" data-cr-body required>${h(s.body)}</textarea></label>
+        <form data-course-form="save"><label>${history.length?'저장본 v'+history[0].version+stamp(history[0]):'교사 작성 문장'}
+        <textarea rows="10" maxlength="6000" name="body" data-cr-body placeholder="수업에서 관찰한 탐구 과정과 학생의 성장을 적어 주세요." required>${h(s.body)}</textarea></label>
         ${line(save('검토한 문장 저장')+`<span data-cr-bytes aria-live="polite" class="${new TextEncoder().encode(s.body).length>s.info.budget.limit?'ed-over':''}">${budgetText(s.body)}</span>`+msg)}</form>
-        ${history.length?`<details><summary>저장 이력 ${history.length}개</summary>${history.map(v=>`<p><b>v${v.version} · ${h(time(v.updated))}</b><br>${h(v.body)}</p>${btn('prior','편집창으로 복사',v.version)}`).join('')}</details>`:''}`)}</div>`;
+        ${history.length?`<details><summary>저장 이력 ${history.length}개</summary>${history.map(v=>`<p><b>v${v.version}${stamp(v)}</b><br>${h(v.body)}</p>${btn('prior','편집창으로 복사',v.version)}`).join('')}</details>`:''}
+        ${line(btn('roster','학생 목록')+(next?btn('student','다음 학생 · '+next.name+' ('+recordKey(next)+')',next.id):''))}`)}</div>`;
   }
   function gradeBar(current){
     return `<div class="cr-line cr-tabs" aria-label="학년부장 영역별 조회">${[...workspace.areas,'교과세특'].map((a,i)=>`<button type="button" data-do="grade-section" data-id="${h(a)}" aria-pressed="${a===current}" class="btn btn-${a===current?'primary':'outline'}">${['자율','진로','행발','교과세특'][i]}</button>`).join('')}</div>`;
@@ -317,17 +325,25 @@ const courseUI=(()=>{
         const split=v=>v.split(/\r?\n/).map(q=>q.trim()).filter(Boolean);
         const steps=[...split(v.rounds).map(d=>d.replace(/\s+/,'T')),v.due].map(deadline=>({deadline}));
         const questions=split(v.questions).map(label=>({type:'long',label,scope:'final',required:false}));
-        await post('course-request',{course:c.id,revision:c.revision,title:v.title,guide:v.guide,day:v.day,fileMode:v.fileMode,questions,steps});
+        const created=await post('course-request',{course:c.id,revision:c.revision,title:v.title,guide:v.guide,day:v.day,fileMode:v.fileMode,questions,steps});
         if(current!==s)return;
-        s.compose=false;await refresh();notify('수강생에게 제출 일정을 공개했습니다.');
+        // A committed request must not become a second submission if a follow-up read fails.
+        c.work.unshift({id:created.id,title:c.subject+' '+c.code+' · '+v.title.trim(),day:v.day,due:v.due,waiting:0,approved:0});
+        s.compose=false;redraw(true);notify('수강생에게 제출 일정을 공개했습니다.');
       }
       if(op==='save'){
         const info=s.info;
-        await post('course-save',{course:s.id,student:selectedStudent(),revision:info.course.revision,version:info.history[0]?.version||0,body:v.body});
+        const body=v.body.trim().replace(/\r\n?/g,'\n');
+        if(body===info.history[0]?.body){notify('이미 저장된 문장입니다.');return;}
+        const saved=await post('course-save',{course:s.id,student:selectedStudent(),revision:info.course.revision,version:info.history[0]?.version||0,body});
         if(current!==s)return;
         const c=me(),a=c.students.find(a=>a.id===selectedStudent());
         if(!a.saved){a.saved=1;c.saved++;}
-        await openEvidence(a.id);notify('교과세특을 새 버전으로 저장했습니다.');
+        // Preserve edits made while the save was in flight and keep the selected evidence.
+        info.history.unshift({version:saved.version,body});
+        if(s.body===v.body)s.body=body;
+        s.preview=null;redraw();
+        notify(s.body===body?'교과세특을 저장했습니다.':'저장 후 추가로 입력한 문장이 있습니다. 다시 저장하세요.');
       }
     }catch(e){if(current===s){if(note)note.textContent=e.message;failed(e);}}
     finally{current.busy=false;if(button)button.disabled=false;}
@@ -337,8 +353,9 @@ const courseUI=(()=>{
       source:ai.personal?'personal':'shared',preview:null};
   }
   async function openEvidence(student){
-    const current=s,info=await post('course-evidence',{course:s.id,student});
+    const current=s,body=s.body,info=await post('course-evidence',{course:s.id,student});
     if(current!==s)return;
+    if(s.body!==body){notify('입력 중인 문장이 있어 학생을 전환하지 않았습니다.');return;}
     Object.assign(s,evidenceView(info,workspace.ai));
     redraw(true);
   }
@@ -455,10 +472,12 @@ const courseUI=(()=>{
       }
       if(op==='open'){s.id=id;s.studentQuery='';return redraw(true);}
       if(op==='all'){s={classQuery:s.classQuery};return redraw(true);}
-      if(op==='compose'){s.compose=true;return redraw(true);}
-      if(op==='back'){
-        if((s.info&&s.body!==(s.info.history[0]?.body||'')||s.compose)&&!confirm('저장하지 않은 내용을 버리고 돌아갈까요?'))return;
-        s={id:s.id,classQuery:s.classQuery,studentQuery:s.studentQuery};return redraw(true);
+      if(op==='back'||op==='roster'||op==='compose'){
+        if((s.info&&s.body!==(s.info.history[0]?.body||'')||s.compose)&&!confirm('저장하지 않은 내용을 버리고 이동할까요?'))return;
+        s={id:s.id,classQuery:s.classQuery,studentQuery:s.studentQuery,compose:op==='compose'};
+        redraw(true);
+        if(op==='roster')root.querySelector('[data-cr-find="studentQuery"]').focus();
+        return;
       }
       if(op==='review'){
         if(await navigate(b,'programs')&&panel==='programs')await schoolUI.loadProgram(id);
@@ -471,7 +490,14 @@ const courseUI=(()=>{
         if(current===s)yearUI.csv('교과세특-'+data().year+'-'+me().code,rows);
         return;
       }
-      if(op==='student')return await openEvidence(id);
+      if(op==='focus-body'){
+        const field=root.querySelector('[data-cr-body]');
+        field.focus({preventScroll:true});field.scrollIntoView({block:'center'});return;
+      }
+      if(op==='student'){
+        if(s.info&&s.body!==(s.info.history[0]?.body||'')&&!confirm('저장하지 않은 문장을 버리고 다음 학생으로 이동할까요?'))return;
+        return await openEvidence(id);
+      }
       if(op==='pick'||op==='clear'){
         s.picked=new Set(op==='pick'?s.info.reports.map(r=>r.activity):[]);s.preview=null;return redraw();
       }

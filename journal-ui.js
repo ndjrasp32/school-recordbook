@@ -721,13 +721,53 @@ function taskIndex(){
     add('usage','AI 사용량·비용','교사별 토큰과 예상 비용 · 공용·개인 키 구분','usage-ai');
   }
   if(teacher){
+    add('programs','보고서 검토','제출 확인 · 피드백 · 보완 요청 · 기록 확정','waiting');
     add('grade','담임 활용 현황','학년별 담임 관찰 및 학생부 작성 현황','grade-work');
     add('grade','학년 활동 목록','담당 학년 교사별 활동 참여와 보고서','grade-activities');
     add('profile','활동 휴지통','삭제한 활동 복원','trash');
     add('profile','담당 교과목 관리','과목 선택·추가·제거','subjects');
     if(workspace.rooms?.length)add('create','담당 반 전체 활동','학급 학생이 한 번 작성하는 기한 없는 활동','homeroom');
   }
+  const terms={
+    annual:'생기부 쓰기 생기부 작성 학생부 쓰기 행동특성 종합의견 관찰 메모 학생 찾기 기록 수정 생활기록부',
+    grade:'학년 전체 참여 현황 담임 학생부 조회 학년별 통계',
+    create:'활동 만들기 개설하기 새 활동 동아리 대회 특강 방과후수업 학생 모집 신청 받기 보고서 받기 설문지 만들기',
+    programs:'내 활동 목록 참여 학생 추가 신청자 선정 활동 결과 보고서 수합 응답 내려받기',
+    waiting:'과제 확인 채점 보고서 확인하기 검토하기 피드백 쓰기 반려 승인 제출물 확인 제출 검토 미확인',
+    courses:teacher?'교과 세특 작성 교과활동 만들기 수행평가 교과별 자료 수합 수강생 수업 과제 받기':'교과별 학생 명단 시간표 올리기',
+    homeroom:'우리 반 전체 담임 반 학급 활동 만들기',
+    activities:teacher?'우리 반 제출물 확인 학급 보고서 검토':'과제물 올리기 보고서 쓰기 과제 제출',
+    profile:'비번 바꾸기 비밀번호 바꾸기 암호 변경',subjects:'내 과목 바꾸기 담당과목 수정',
+    trash:'삭제 활동 되살리기 복구',calendar:'마감 기한 제출 일정 달력',
+    accounts:'비번 초기화 탈퇴 교사 찾기 학생 찾기 연락처 수정',roles:'담임 반 지정 학년 부장 권한 부여'
+  };
+  for(const item of tasks)item.terms=terms[item.jump||item.id]||'';
   return tasks;
+}
+
+function matchTasks(tasks,value){
+  const normalize=v=>v.normalize('NFC').toLowerCase().replace(/[^a-z0-9가-힣]/g,'');
+  const q=normalize(value);
+  // Prioritize exact menu matches, then actions, then descriptions.
+  const words=value.trim().split(/\s+/).map(normalize).filter(Boolean);
+  const matches=tasks.filter(row=>{
+    const text=normalize(row.label+' '+row.note+' '+row.terms);
+    return text.includes(q)||words.every(word=>text.includes(word));
+  });
+  if(q){
+    const score=row=>{
+      const label=normalize(row.label);
+      if(label===q)return 6;
+      if(label.startsWith(q))return 5;
+      if(label.includes(q))return 4;
+      const alias=normalize(row.terms);
+      if(alias.startsWith(q))return 3.5;
+      if(alias.includes(q))return 3;
+      return normalize(row.note).includes(q)?2:1;
+    };
+    matches.sort((a,b)=>score(b)-score(a));
+  }
+  return matches;
 }
 
 function findTasks(){
@@ -739,18 +779,8 @@ function findTasks(){
     <label class="finder-search">${icons.search}<input type="search" aria-label="업무나 메뉴 검색" placeholder="업무나 메뉴 이름을 입력하세요" maxlength="60" autocomplete="off" autofocus></label>
     <p role="status"></p><div class="finder-list"></div>`;
   const input=dialog.querySelector('input'),list=dialog.querySelector('.finder-list');
-  const normalize=v=>v.normalize('NFC').toLowerCase().replace(/[^a-z0-9가-힣]/g,'');
   function filter(){
-    const q=normalize(input.value);
-    // Prioritize exact menu matches, then actions, then descriptions.
-    const matches=tasks.filter(row=>normalize(row.label+row.note).includes(q));
-    if(q){
-      const score=row=>{
-        const label=normalize(row.label);
-        return label===q?4:label.startsWith(q)?3:label.includes(q)?2:1;
-      };
-      matches.sort((a,b)=>score(b)-score(a));
-    }
+    const matches=matchTasks(tasks,input.value);
     dialog.querySelector('p').textContent=matches.length?'내 권한으로 열 수 있는 업무 '+matches.length+'개':'일치하는 업무가 없습니다. 다른 단어로 검색해 보세요.';
     list.innerHTML=matches.map(row=>`<button type="button" data-panel="${row.id}" data-jump="${row.jump||''}">
       ${icons[row.icon]}<span><b>${h(row.label)}</b><small>${h(row.note)}</small></span>${icons.next}</button>`).join('');
@@ -759,6 +789,10 @@ function findTasks(){
   input.addEventListener('input',filter);
   input.addEventListener('keydown',e=>{
     if(e.isComposing)return;
+    if(e.key==='Escape'){
+      e.preventDefault();dialog.close();dialog.remove();
+      root.querySelector('.find-tasks')?.focus();return;
+    }
     if(e.key==='Enter'){e.preventDefault();list.querySelector('button')?.click();}
     if(e.key==='ArrowDown'){e.preventDefault();list.querySelector('button')?.focus();}
   });
@@ -773,6 +807,10 @@ function findTasks(){
 
 async function jumpToTask(target,jump){
   if(!jump||target!==panel||!workspace||workspace.passwordChangeRequired)return;
+  if(target==='programs'&&jump==='waiting'){
+    schoolUI.showWaiting();
+    root.querySelector('h1')?.focus({preventScroll:true});return;
+  }
   if(target==='accounts'&&workspace.user.role==='admin'&&jump.startsWith('teacher-room:')){
     const id=jump.slice('teacher-room:'.length);
     if(!workspace.accounts.some(a=>a.id===id&&a.role==='teacher'&&!a.paused))return;
@@ -1082,7 +1120,12 @@ root.addEventListener('submit', async event => {
 });
 
 root.addEventListener('keydown',event=>{
-  if(event.key==='Enter'&&event.target.matches('[data-roster-query]'))event.preventDefault();
+  if(event.key!=='Enter'||event.isComposing||event.keyCode===229)return;
+  if(event.target.matches('[data-roster-query]'))event.preventDefault();
+  if(event.target.matches('.sch-picker input[name=query]')){
+    event.preventDefault();
+    event.target.form.querySelector('[data-do=search]')?.click();
+  }
 });
 root.addEventListener('input', event => {
   if(event.target.matches('[data-roster-query]')){
@@ -1105,7 +1148,7 @@ root.addEventListener('input', event => {
     }
   }
   if (event.target.id==='teacher-search') return schoolUI.filterTeachers();
-  if (event.target.id==='ed-body'||event.target.dataset.meter) return schoolUI.input(event.target);
+  if (event.target.matches('.sch-picker [name=query],.sch-picker [name=searchRoom]')||event.target.id==='ed-body'||event.target.dataset.meter) return schoolUI.input(event.target);
   if (event.target.hasAttribute('data-find-student')) {
     schoolUI.rememberSearch(event.target.value);
     const term=event.target.value.trim().toLowerCase();
@@ -1196,7 +1239,11 @@ root.addEventListener('click',async event => {
       if(schoolUI.canLeave()) await schoolUI.adjacent(button.dataset.adjacent);
       return;
     }
-    if(button.dataset.course)return await courseUI.action(button);
+    if(button.dataset.course){
+      await loadAsset('course-ui.js');
+      if(button.isConnected)return await courseUI.action(button);
+      return;
+    }
     if (button.dataset.yearAction) return await yearUI.action(button);
     if (button.dataset.placement) return await placementUI.action(button.dataset.placement);
     if (button.dataset.plan) return await plannerUI.action(button);

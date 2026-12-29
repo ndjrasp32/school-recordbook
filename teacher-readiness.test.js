@@ -89,3 +89,27 @@ test('계정 중지 학생은 새 활동 명단에서 제외하고 이미 작성
   assert.equal(db.prepare('SELECT count(*) n FROM programs').get().n,2);
   assert.equal(db.prepare('SELECT doing FROM records WHERE activity=?').get(activity).doing,'작성한 내용');
 });
+
+test('업무 찾기에서 교사용 표현을 실제 권한에 맞는 화면과 연결한다',()=>{
+  const js=source('journal-ui.js');
+  const model=vm.createContext({workspace:{user:{role:'teacher'},rooms:[]},schoolUI:{tabs:()=>[
+    ['annual','담임 학급'],['programs','내 운영 활동'],['courses','내 수업 · 교과세특'],
+    ['create','활동 개설'],['profile','내 계정']
+  ]}});
+  vm.runInContext(js.slice(js.indexOf('function taskIndex()'),js.indexOf('function findTasks()')),model);
+  const find=query=>model.matchTasks(model.taskIndex(),query)[0];
+  assert.equal(find('생기부 쓰기').id,'annual');
+  assert.equal(find('활동 만들기').id,'create');
+  assert.equal(find('세특 작성').id,'courses');
+  assert.equal(find('과제 확인').jump,'waiting');
+  assert.equal(find('보고서 검토').jump,'waiting');
+  assert.equal(find('학급 활동 만들기'),undefined);
+  assert.equal(find('계정 관리'),undefined);
+  model.workspace.rooms=['1학년 1반'];
+  assert.equal(find('학급 활동 만들기').jump,'homeroom');
+  model.workspace.user.role='student';
+  model.schoolUI.tabs=()=>[['activities','활동 기록 쓰기'],['calendar','제출 캘린더']];
+  assert.equal(find('과제 제출').id,'activities');
+  assert.equal(find('생기부 쓰기'),undefined);
+  assert.equal(find('과제 확인'),undefined);
+});

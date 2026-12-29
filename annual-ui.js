@@ -2,7 +2,7 @@
 
 // A single open student's edits live only in memory. Each area retains the
 // version editing began from, including when a report is opened and closed.
-function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
+function studentEditor(initial,{get,post,providers,localTime,lastDay,active,nextStudent}) {
   let data=initial, area=workspace.areas[0], source=workspace.ai.personal?'personal':'shared';
   const student=data.student.id;
   const buffers=new Map(),picked=new Map(),targets=new Set();
@@ -177,20 +177,24 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
         <strong>${h(label(a))}</strong> <span>${g.count}개${g.notes.length?' · 관찰 '+g.notes.length+'건':''}</span></label>`;
     }).join('');
     const submit=button('preview',generating?'초안 작성 중…':(enabled.length?enabled.length+'개 영역 ':'')+'전송 내용 확인','btn btn-primary',!enabled.length||generating||routing?'disabled':'');
+    const hint=!keys.length?'AI 연결 전에도 관찰 기록과 학생부를 직접 작성하고 저장할 수 있습니다.':
+      enabled.length?'전송 내용을 확인한 뒤 초안을 만드세요. 편집란에 적용하고 저장해야 학생부에 반영됩니다.':
+      picked.size?'선택한 근거가 있는 영역을 체크하세요.':'연간 활동에서 확정 보고서나 관찰 기록을 선택하면 해당 영역이 자동으로 체크됩니다.';
     return `<div class="batch-line"><div class="batch-areas"><b>${icons.spark} AI 작성 영역</b>${controls}</div>
       <div class="batch-go">${keys.length?`<select aria-label="AI 연결" name="source" ${generating?'disabled':''}>${keys.map(k=>`<option value="${k}" ${source===k?'selected':''}>${k==='personal'?'개인':'학교 공용'} · ${h(providers[workspace.ai[k].provider])}</option>`).join('')}</select>${submit}`:
        '<button type="button" class="btn btn-outline" data-panel="ai">AI 연결 설정</button>'}</div></div>
       <div class="batch-help">${generating?'영역별로 순서대로 작성하고 있습니다. 이 화면을 유지하세요.':routing?'기록 영역을 저장하고 있습니다.':
-      '연간 기록에서 근거를 고르면 해당 영역이 체크됩니다. 체크한 영역 중 근거가 있는 곳만 작성합니다.'} ${picked.size?link('clear','근거 선택 초기화'):''}</div>`;
+      hint} ${picked.size?link('clear','근거 선택 초기화'):''}</div>`;
   }
   const inView=e=>!filter||(e.destination?e.destination===filter:e.categories.includes(filter));
   function timeline() {
     const all=entries(),show=all.filter(inView);
     const options=[...new Set([...areas,...all.flatMap(e=>e.categories)])];
-    return `<div class="ed-row ed-head"><h2>연간 활동 기록</h2>${data.home?link('note','＋ 관찰 기록'):''}</div>
+    const canSelect=data.home&&show.some(e=>eligible(e).length);
+    return `<div class="ed-row ed-head"><h2>연간 활동 기록</h2>${data.home?link('note','＋ 관찰 기록 추가'):''}</div>
       <div class="ed-row ed-stats"><span>활동 <b>${show.filter(e=>!e.note).length}</b>　보고서 <b>${show.reduce((n,e)=>n+(e.reports?.length||0),0)}</b>${data.home?'　관찰 <b>'+show.filter(e=>e.note).length+'</b>':''}</span>
       <select aria-label="기록 영역 필터" data-ed-filter><option value="">전체 영역</option>${options.map(a=>`<option value="${h(a)}" ${a===filter?'selected':''}>${h(short(a))}</option>`).join('')}</select></div>
-      ${data.home?`<div class="proof-tools"><span>확정 보고서와 관찰만 선택</span>${link('all','목록 전체 선택')}${link('none','해제')}</div>`:''}
+      ${canSelect?`<div class="proof-tools"><span>AI 근거 선택</span>${link('all','목록 전체 선택')}${link('none','해제')}</div>`:''}
       <div class="ed-stream" tabindex="0" aria-label="최근 활동부터 보기">${show.map(e=>{
         const rows=e.reports||[],ids=eligible(e),some=ids.some(id=>picked.get(id)===e.destination);
         const multi=e.categories.length>1&&rows.some(r=>canPick(r)||available(r).length);
@@ -208,7 +212,8 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
           <span>${e.categories.map(badge).join('')}<span>${h(e.note?e.authorName:e.teacher)} 교사</span></span>${fileHint}${rows.some(r=>r.amended)?'<small class="sch-late">확정 후 수정 · 학생부 근거 확인</small>':''}</span>
           ${e.note?'<span class="tag tag-gray">관찰</span>':state}<i aria-hidden="true"></i></summary>
           ${e.note?`<div class="ed-report"><p>${h(e.body)}</p></div>`:rows.length?rows.map(r=>`${data.home&&rows.length>1&&ids.includes(r.activity)?`<label class="inline-check round-pick"><input type="checkbox" name="roundPick" value="${h(r.activity)}" ${picked.has(r.activity)?'checked':''} ${routing||generating?'disabled':''}>${h(r.stepLabel)} 근거로 사용</label>`:''}${reportBody(r)}`).join(''):'<div class="ed-report">참여 중이며 제출한 보고서가 없습니다.</div>'}</details>${destination}</div></div>`;
-      }).join('')||'<p class="sch-empty">이 영역에 활동 기록이 없습니다.</p>'}</div>`;
+      }).join('')||`<p class="sch-empty">${all.length?'이 영역에 활동 기록이 없습니다. '+link('show-all','전체 영역 보기'):
+        data.home?'참여한 활동이 없습니다. 관찰 기록 추가로 학생의 행동을 기록할 수 있습니다.':'참여한 활동이 없습니다.'}</p>`}</div>`;
   }
   function tabs() {
     return areas.map(a=>{
@@ -239,7 +244,9 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
     if (b.running) return 'AI 초안 작성 중…';
     if (b.drafts.length) return '미적용 초안은 이 학생 화면을 떠나면 사라집니다.';
     if (changed(area)) return b.ai?(b.text===b.original?'AI 초안 · 저장 전':'AI 초안 수정 중 · 저장 전'):'수정 중 · 저장 전';
-    return row?'저장됨 · '+h(row.editorName)+' · '+h(localTime(row.updated)):'아직 저장된 내용이 없습니다.';
+    const other=areas.filter(a=>a!==area&&(changed(a)||buffer(a).drafts.length));
+    const current=row?'저장됨 · '+h(row.editorName)+' · '+h(localTime(row.updated)):'아직 저장된 내용이 없습니다.';
+    return current+(other.length?'<br>저장 전 문장 또는 초안 · '+h(other.map(label).join(', ')):'');
   }
   function draftValid(draft,a) {
     return draft.ids.every(id=>data.reports.some(r=>r.activity===id&&r.destination===a&&r.status==='approved'));
@@ -253,6 +260,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   }
   function editor() {
     const b=buffer(area),draft=b.drafts[b.index||0];
+    const next=nextStudent?.();
     return `<div class="ed-row ed-head"><h2>학생부 작성</h2>${link('summary','저장본 보기 '+saved()+' / 3')}</div>
       <div class="ed-tabs" role="group" aria-label="학생부 영역">${tabs()}</div>
       <form data-school="section" autocomplete="off">${data.home?proofControls():''}
@@ -274,12 +282,16 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       <p class="form-message" role="alert">${h(b.error||'')}</p>
       <div class="ed-row ed-foot"><div><span role="status" data-ed-status>${status()}</span>
       ${button('undo','되돌리기','ed-link',(!changed(area)&&b.before===undefined)||b.saving?'hidden':'')} ${section(area)?.version>1?link('history','저장 이력 · 이전 문장 복원'):''}</div>
-      <button type="submit" class="btn btn-primary" ${b.saving||!changed(area)||!b.text.trim()||exceeds(b.text)?'disabled':''}>${h(short(area))} 저장</button></div></form>`;
+      <button type="submit" class="btn btn-primary" ${b.saving||!changed(area)||!b.text.trim()||exceeds(b.text)?'disabled':''}>${h(short(area))} 저장</button></div></form>
+      <div class="batch-help"><span>학생부는 영역별로 저장합니다.</span>${next?
+        `<button type="button" class="ed-link" data-adjacent="${h(next.id)}">다음 학생 · ${h(next.name)} →</button>`:
+        link('back','학급 명단으로 돌아가기')}</div>`;
   }
   function view() {
-    return `<div class="ed-toolbar"><div>${sub('back','← 학급 명단')}<button class="ed-link ed-jump" type="button" data-do="ed-jump">학생부 작성 ↓</button></div>
+    return `<div class="ed-toolbar"><div>${sub('back','← 학급 명단')}${link('jump','학생부 직접 작성 ↓')}</div>
       <div>${link('json','확정 근거 JSON')}${sub('csv',icons.download+' 학생부 저장본 CSV')}</div></div>
-      ${data.home?'<section class="batch-bar">'+batchBar()+'</section>':''}
+      ${data.home?'<section class="batch-bar">'+batchBar()+'</section>':
+        '<p class="ed-caption">학년부장은 자율·진로·행발을 직접 수정하고 저장할 수 있습니다. 교과세특은 조회만 가능하며, 관찰 기록과 AI 초안은 담임이 작성합니다.</p>'}
       <section class="ed-spread"><div class="ed-list">${timeline()}</div><div class="ed-editor">${editor()}</div></section>
       <dialog class="q-modal annual-modal" aria-labelledby="ed-modal-title"></dialog>`;
   }
@@ -379,8 +391,14 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
     } else if (['entry','roundPick'].includes(el.name)) {
       const e=entries().find(r=>r.id===el.closest('[data-key]').dataset.key);
       pick(el.name==='entry'?eligible(e):[el.value],e.destination,el.checked);
+      // Follow the selected evidence without hiding other areas in the full timeline.
+      if(el.checked&&area!==e.destination){area=e.destination;redraw();}
     } else return;
     refreshPicks();
+    if (['entry','roundPick','targetArea','includeExtra'].includes(el.name)) {
+      const replacement=[...root.querySelectorAll('input[name="'+el.name+'"]')].find(input=>input.value===el.value);
+      replacement?.focus({preventScroll:true});
+    }
   }
   function redraw(a=area) {
     if (!active()||!form()) return;
@@ -432,7 +450,13 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
         data.observations.unshift(observation);
         modal().close();
         filter=area=fields.area;redraw();refreshPicks();
-        notify('관찰 기록을 저장했습니다.');
+        const entry=[...root.querySelectorAll('.entry-wrap')].find(row=>row.dataset.key===observation.id);
+        if(entry){
+          entry.querySelector('details').open=true;
+          entry.querySelector('[name=entry]')?.focus({preventScroll:true});
+          entry.scrollIntoView({block:'nearest'});
+        }
+        notify('관찰 기록을 저장했습니다. AI 근거로 쓰려면 기록 옆에 체크하세요.');
       } finally {f.elements.body.readOnly=false;}
       return;
     }
@@ -574,7 +598,11 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
     if (['doc-add','doc-remove','parts-all','parts-none'].includes(op)) return applyDocument(op);
     if (op==='summary') overview();
     if (op==='note') note();
-    if (op==='jump') root.querySelector('.ed-editor').scrollIntoView({block:'start'});
+    if (op==='jump') form().elements.body.focus();
+    if (op==='show-all') {
+      filter='';refreshList(true);
+      root.querySelector('[data-ed-filter]')?.focus({preventScroll:true});
+    }
     if (op==='json'||op==='csv') await download(op);
     if (op==='switch'||op==='area') {
       if (op==='switch') modal().close();
