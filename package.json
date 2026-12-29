@@ -1,13 +1,13 @@
 {
   "name": "school-recordbook",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test journal.test.js school.test.js storage.test.js"
+    "test": "node --test journal.test.js school.test.js storage.test.js roster-readiness.test.js course-readiness.test.js teacher-readiness.test.js"
   },
   "dependencies": {
     "better-sqlite3-multiple-ciphers": "13.2.0"

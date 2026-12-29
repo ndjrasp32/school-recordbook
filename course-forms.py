@@ -59,7 +59,7 @@ def schedule(blob):
     year=re.search(r'(20\d\d|21\d\d)학년도',title)
     term=re.search(r'([12])학기',title)
     check(year and term,'시간표 상단에 학년도와 학기가 있어야 합니다.')
-    header=next((r for r in range(1,11) if '학반' in grid[r].values()),None)
+    header=next((r for r in range(1,11) if any(compact(v)=='학반' for v in grid[r].values())),None)
     check(header,'전체 학반 시간표의 학반 행을 찾지 못했습니다.')
     cols={}
     for c,v in grid[header].items():
@@ -90,6 +90,7 @@ def schedule(blob):
 def members(blob,filename):
     table=read_grid(blob)
     head={compact(v):k for k,v in table[1].items()}
+    if '성명' not in head and '이름' in head:head['성명']=head['이름']
     required=['학년도','학년','반','번호','성명']
     check(all(k in head for k in required),'분반 엑셀의 첫 행에는 학년도·학년·반·번호·성명이 필요합니다.')
     entries=[];yr=grade=None
@@ -97,9 +98,10 @@ def members(blob,filename):
         if r<=1:continue
         y,g,c,no,nm=[table[r].get(head[k],'') for k in required]
         if not(c or no or nm):continue
-        check(nm and len(nm)<=60 and c and no,'분반 명단에서 반·번호·이름이 비어 있는 행을 확인하세요.')
-        y,g,c,no=map(number,(y,g,c,no))
-        check(1<=g<=12 and 1<=c<=99 and 1<=no<=99 and (not entries or (yr,grade)==(y,g)),'한 파일에는 한 학년의 학생을 넣어 주세요.')
+        check(nm and len(nm)<=60 and c and no,f'{r}행의 반·번호·이름을 확인하세요.')
+        try:y,g,c,no=map(number,(y,g,c,no))
+        except ValueError as e:raise ValueError(f'{r}행의 학년도·학년·반·번호를 숫자로 입력하세요.') from e
+        check(1<=g<=12 and 1<=c<=99 and 1<=no<=99 and (not entries or (yr,grade)==(y,g)),f'{r}행의 학년도·학년·반·번호를 확인하세요. 한 파일에는 한 학년만 넣어 주세요.')
         yr,grade=y,g
         entries.append([c,no,nm])
     check(0<len(entries)<=500,'분반당 학생 수는 1~500명입니다.')
@@ -110,7 +112,7 @@ def members(blob,filename):
 def parse(files):
     year,term,slots=schedule(files[0])
     sections=[];duplicates=0;total=0
-    for archive_blob in files[1:]:
+    for bundle,archive_blob in enumerate(files[1:],1):
         with archive(archive_blob,32*1024**2) as z:
             count=0
             for f in z.infolist():
@@ -122,12 +124,19 @@ def parse(files):
                 file=unicodedata.normalize('NFC',path.replace('\\','/').split('/')[-1])
                 if '__MACOSX/' in path or file.startswith(('~$','.')) or not file.lower().endswith('.xlsx'):continue
                 check(f.file_size<=4194304 and len(sections)<400,'분반 파일 개수 또는 용량을 확인하세요.')
-                y,g,subject,b,d,room,students=members(z.read(f),file[:-5])
-                check(year==y,'시간표와 반편성 파일의 학년도가 다릅니다.')
+                # Identify the offending workbook and row without quoting student cells.
+                label=f'분반 ZIP {bundle} · {file[:110]}'
+                try:
+                    y,g,subject,b,d,room,students=members(z.read(f),file[:-5])
+                    check(year==y,'시간표와 반편성 파일의 학년도가 다릅니다.')
+                except ValueError as e:
+                    raise ValueError(f'{label} · {e}') from e
+                except (KeyError,StopIteration,IndexError,zipfile.BadZipFile,ET.ParseError) as e:
+                    raise ValueError(f'{label} · 첫 시트와 파일 형식을 확인하세요.') from e
                 count+=1;total+=len(students)
                 check(total<=15000,'수강 명단은 한 번에 15,000건까지 읽습니다.')
                 sections.append((g,subject,b,d,room,students))
-            check(count,'ZIP에서 읽을 수 있는 분반 XLSX가 없습니다.')
+            check(count,f'ZIP {bundle}에서 읽을 수 있는 분반 XLSX가 없습니다.')
     # A missing room suffix can be a second export of the identical class.
     seen=set();out=[]
     for g,sub,b,d,room,rows in sorted(sections,key=lambda s:(s[0],s[2],not s[4],s[4],s[1])):
@@ -142,7 +151,7 @@ def parse(files):
                 '영화감상과비평':'영화','심화영어I':'영어','수학과제탐구':'수학','지역이해':'지역'}
         def matches(value):
             s=compact(sub);v=compact(value)
-            if v in (s,s+b+d):return True
+            if v in (s,s+b+d) or (d and v==s+d):return True
             if d and s in abbrev and v==abbrev[s]+b+d:return True
             # Only accept a numbered parallel class at its own timetable column.
             return not d and re.fullmatch(re.escape(s)+r'\d{1,2}',v) is not None
@@ -177,6 +186,7 @@ def parse(files):
         row.update(rawTeacher=' / '.join(teachers),matched=len(teachers)==1 and bool(teachers[0]),
                    slots=' '.join(row.pop('times')),groups=sorted(row['groups']))
         out.append(row)
+    check(out or not skipped,'시간표에 이동수업만 있습니다. 분반 ZIP을 시간표와 함께 올리세요.')
     check(len(out)<=500,'수업반이 500개를 넘습니다. 학년별로 나누어 주세요.')
     return dict(year=year,term=term,classes=out,duplicates=duplicates,
                 skipped=[dict(grade=g,band=b,count=len(rooms)) for (g,b),rooms in sorted(skipped.items())])

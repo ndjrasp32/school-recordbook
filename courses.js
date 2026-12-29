@@ -84,7 +84,8 @@ function list(db,user) {
   }
   return result;
 }
-const ident=r=>JSON.stringify([r.term,r.grade,r.subject.replace(/\s/g,''),r.code]);
+const subjectKey=s=>s.normalize('NFC').replace(/\s/g,'');
+const ident=r=>JSON.stringify([r.term,r.grade,subjectKey(r.subject),r.code]);
 function match(db,user,parsed) {
   if(user.role!=='admin')reject(403,'관리자만 사용할 수 있습니다.');
   const base=list(db,user);
@@ -109,7 +110,12 @@ function match(db,user,parsed) {
     const suffix=compactSuffix(rawSubject,c.subject);
     if(/^[A-Z]$/.test(c.code)&&suffix)c.code+=suffix;
     const prev=old.get(ident(c));
-    if(prev&&!seen.has(prev.id)){c.id=prev.id;seen.add(prev.id);}
+    if(prev&&!seen.has(prev.id)){
+      c.id=prev.id;seen.add(prev.id);
+      // An updated workbook may differ only in spacing. Keep the established
+      // label (possibly already referenced by reports) for this same subject.
+      c.subject=prev.subject;
+    }
     const teacher=matched?byName.get(clean(rawTeacher)):'';
     const students=[],missing=[];
     if(c.homeRoom){
@@ -129,6 +135,8 @@ function match(db,user,parsed) {
       if(id&&!students.includes(id))students.push(id);
       else missing.push({room,number,name});
     }
+    if(c.id&&!c.homeRoom&&!same(sortIds(prev.students),sortIds(students)))c.reviewRoster=true;
+    if(c.id&&teacher&&prev.teacher!==teacher)c.reviewTeacher=true;
     return {...c,teacher:teacher||'',students,missing,rawTeacher,rawSubject,matched,source:true};
   });
   return {...base,term:parsed.term,duplicates:parsed.duplicates,skipped:parsed.skipped,incoming:[...incoming,...currentClasses.filter(c=>!seen.has(c.id))]};
@@ -182,12 +190,19 @@ function publish(db,user,data){
       if(x.id&&(!prev||used.has(x.id)))fail('현재 학기의 수업반을 다시 확인하세요.');
       const c={id:prev?.id||randomUUID(),year:base.year,term,grade:x.grade,subject:field(x.subject,80),
         code:field(x.code,20).toUpperCase(),location:field(x.location,60),slots:field(x.slots,150).replace(/[,，\s]+/g,' '),teacher:field(x.teacher,64)};
-      if(!Number.isInteger(c.grade)||!counts[c.grade-1]||!/^[A-Z가-힣0-9_-]+$/.test(c.code)||!staff.has(c.teacher))reject(400,'수업반의 학년, 분반 기호, 교사를 확인하세요.');
+      // A paused account in an untouched class must not block work in
+      // another class. Only an exact carry-over is exempt from re-assignment.
+      const fields=['grade','subject','code','location','slots','teacher'];
+      if(!Array.isArray(x.students)||!x.students.length||x.students.length>500||
+         x.students.some(a=>typeof a!=='string')||new Set(x.students).size!==x.students.length)
+        reject(400,c.subject+' 수강생의 학년, 중복, 계정 상태를 확인하세요.');
+      c.students=sortIds(x.students);
+      const unchanged=prev&&fields.every(k=>c[k]===prev[k])&&same(sortIds(prev.students),c.students);
+      if(!Number.isInteger(c.grade)||!counts[c.grade-1]||!/^[A-Z가-힣0-9_-]+$/.test(c.code)||(!unchanged&&!staff.has(c.teacher)))reject(400,'수업반의 학년, 분반 기호, 교사를 확인하세요.');
       if(keys.has(ident(c)))fail(c.subject+' '+c.code+' 수업반이 중복됩니다. 분반 기호를 구분하세요.');
       keys.add(ident(c));used.add(c.id);
-      if(!Array.isArray(x.students)||!x.students.length||x.students.length>500||x.students.some(a=>people.get(a)!==c.grade)||
-         new Set(x.students).size!==x.students.length)reject(400,c.subject+' 수강생의 학년, 중복, 계정 상태를 확인하세요.');
-      c.students=sortIds(x.students);
+      if(!unchanged&&c.students.some(a=>people.get(a)!==c.grade))
+        reject(400,c.subject+' '+c.code+' 수강생의 학년과 계정 상태를 확인하세요.');
       for(const slot of c.slots.split(' ')){
         if(!/^[월화수목금토일]([1-9]|1\d|20)$/.test(slot))reject(400,'교시는 월1 수3 금5 형식으로 입력하세요.');
         for(const who of [c.teacher,...c.students]){
@@ -197,8 +212,7 @@ function publish(db,user,data){
         }
       }
       total+=c.students.length;
-      const fields=['grade','subject','code','location','slots','teacher'];
-      if(prev&&fields.every(k=>c[k]===prev[k])&&same(sortIds(prev.students),c.students))continue;
+      if(unchanged)continue;
       if(prev&&(prev.requests||prev.saved)&&(c.grade!==prev.grade||c.subject!==prev.subject))
         fail('수합을 시작한 수업반의 학년·과목은 바꿀 수 없습니다.');
       if(prev) {

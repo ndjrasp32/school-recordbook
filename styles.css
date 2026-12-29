@@ -1801,6 +1801,93 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
   .course-people td:last-child { grid-column:3; grid-row:1/4; }
 }
 
+/* Start-of-year workflow and role-scoped navigation */
+.setup-path {min-width:0}
+.admin-dashboard .setup-heading,.setup-inline,.roster-buttons,.finder-heading {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.admin-dashboard .setup-heading,.finder-heading {justify-content:space-between}
+.admin-dashboard .setup-heading button {gap:4px}
+.setup-stages {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;background:white;overflow:hidden;margin:10px 0}
+.admin-dashboard .setup-stages button {border-radius:0;gap:10px;min-width:0;align-items:center;justify-content:start;text-align:left;padding:16px 14px;min-height:78px}
+.setup-stages button+button {border-left:1px solid var(--line)}
+.setup-stages button>span:first-child {display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%;background:#edf1f5;color:#405368;font-weight:700}
+.setup-stages button>span:nth-child(2) {display:grid;gap:5px;min-width:0;word-break:keep-all}
+.setup-stages button small {font-size:12px;color:#536477;line-height:1.5}
+.setup-stages button b {font-size:15px}
+.admin-dashboard .setup-stages button.suggested {background:#fcf4f7}
+.admin-dashboard .setup-stages button.suggested>span:first-child {background:#792e4b;color:#fff}
+.admin-dashboard .setup-stages button:not(:disabled):hover,.finder-list button:hover {background:#f1f6f8}
+.setup-stages button svg {margin-left:auto;flex:none;width:14px;color:#708095}
+.setup-stages button:focus-visible {outline-offset:-4px}
+.admin-dashboard .setup-path p {margin:8px 0}
+.admin-dashboard .setup-inline {column-gap:16px;row-gap:2px;font-size:13px;color:#52647a}
+.admin-dashboard .setup-inline button {color:#63233f;font-weight:650;min-height:34px}
+.admin-dashboard .setup-inline button:hover {text-decoration:underline}
+.app-shell .find-tasks {display:flex;align-items:center;justify-content:center;flex:none;gap:6px;min-height:42px;min-width:42px;padding:0 12px;border-radius:8px;color:#304357;background:#f5f7fa;border:1px solid #dae1e9;font:inherit;font-size:14px;font-weight:650}
+.app-shell .find-tasks:hover {background:#edf1f5}
+.task-finder {padding:24px;max-height:90dvh;margin:auto;border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 85px #1b25334a;width:min(580px,94vw);color:var(--ink)}
+.task-finder::backdrop {background:#13213470}
+.task-finder h2 {font-size:21px;margin:0}
+.task-finder p {font-size:13px;color:var(--muted);margin:12px 0 6px}
+.app-shell .find-tasks svg,.task-finder svg {width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.task-finder .finder-search {position:relative;display:block;margin-top:16px}
+.finder-search svg {position:absolute;left:14px;top:14px;color:#5e6b7b}
+.task-finder .finder-search input {box-sizing:border-box;width:100%;min-height:46px;background:white;font:inherit;font-size:16px;border:1px solid #bfcad6;border-radius:9px;padding:8px 13px 8px 42px}
+.finder-list {max-height:52dvh;overflow:auto;overscroll-behavior:contain}
+.finder-list button {display:flex;width:100%;justify-content:start;align-items:center;gap:14px;border:0;border-bottom:1px solid #e6ebf0;background:white;padding:13px 10px;text-align:left;line-height:1.5;word-break:keep-all;font-size:15px;color:#21364a}
+.finder-list button:focus-visible {outline-offset:-3px}
+.finder-list button span {display:grid;gap:3px}
+.finder-list svg {color:#792e4b}
+.finder-list svg:last-child {margin-left:auto;color:#68798b}
+.finder-list small {font-size:13px;color:#566579}
+.roster-template,.roster-upload,.roster-upload [data-roster-preview] {min-width:0}
+.roster-buttons {margin:14px 0}
+.roster-buttons a.btn {text-decoration:none}
+.roster-route {font-size:14px;line-height:1.7;border-top:1px solid var(--line);padding-top:15px;margin-top:14px;color:#405569}
+.roster-tally {background:#f8eef2;color:#6d2541;border-radius:8px;padding:10px 14px;font-size:14px;margin:14px 0 8px}
+.roster-inspect {max-height:275px;overflow:auto;margin-bottom:14px}
+.roster-inspect thead th {position:sticky;top:0;z-index:2}
+.roster-inspect thead th:first-child {z-index:3}
+.roster-inspect :is(th,td) {padding:9px 12px}
+.roster-inspect small {font-variant-numeric:tabular-nums;color:#52647a}
+.app-shell .roster-upload input[type=file] {width:100%;min-width:0;max-width:100%}
+@media(max-width:1270px){
+ .admin-dashboard .setup-stages button {padding:13px 10px;gap:7px}
+ .setup-stages button svg {display:none}
+}
+@media(max-width:1080px){
+ .setup-stages {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .setup-stages button:nth-child(3) {border-left:none}
+ .setup-stages button:nth-child(n+3) {border-top:1px solid var(--line)}
+}
+@media(max-width:680px){
+ .app-shell .find-tasks {padding:0;border:none;background:transparent}
+ .find-tasks span {display:none}
+ .task-finder {padding:18px}
+ .admin-dashboard .setup-stages button b {font-size:14px}
+ .admin-dashboard .setup-stages button>span:first-child {width:21px;height:21px;font-size:12px}
+ .admin-dashboard .setup-stages button {align-items:start}
+ .admin-dashboard .setup-inline {column-gap:12px}
+ .app-shell .roster-template .sample-sheet {display:flex;flex-wrap:wrap;background:#edf3ef}
+ .app-shell .roster-template .sample-sheet span {flex:1 0 auto;padding-inline:6px}
+}
+@media(max-width:490px) {
+ .app-shell .crumb {display:none}
+ .app-shell .find-tasks {font-size:13px;gap:4px}
+ .find-tasks span {display:inline}
+ .setup-stages button small {font-size:11.5px}
+}
+@media(max-width:360px){.find-tasks span {display:none}.setup-stages {grid-template-columns:1fr}.setup-stages button+button {border-top:1px solid var(--line);border-left:0}.admin-dashboard .setup-stages button {min-height:56px;align-items:center}}
+
+.role-room-note {margin:14px 0 20px;padding:12px 16px;border-left:3px solid var(--primary,#682540);background:#f6f8fb;font-size:14px}
+.role-room-note p {margin:5px 0}
+
+.cr .year-totals {display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline}
+.cr .year-totals>* {display:inline-block}
+.cr .course-admin td:first-child b {margin-right:6px}
+.roster-lookup {display:block;margin:12px 0 4px}
+.roster-upload [data-roster-found] {display:block;margin:5px 0 10px;color:#52647a}
+.roster-inspect tr[hidden] {display:none}
+
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

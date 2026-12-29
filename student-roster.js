@@ -1,6 +1,6 @@
 'use strict';
 
-const { checkRoom } = require('./school-store');
+const { checkRoom, checkSeat } = require('./school-store');
 const { randomInt } = require('node:crypto');
 const { reject, field, passwordHash, normalizeRooms, normalizeSubjects, writeSubjects } = require('./account-store');
 const headers = ['학번','이름','학년','반','번호','연락처'];
@@ -43,20 +43,22 @@ function parseCsv(source) {
 }
 
 function rosterRows(source, role) {
+  if (!['teacher','student'].includes(role)) reject(400,'교사 또는 학생 명단을 선택해 주세요.');
   const teacher = role === 'teacher';
   const columns = teacher ? teacherHeaders : headers;
   const subject = teacher ? '교사' : '학생';
   const idLabel = teacher ? '교사 아이디' : '학번';
   const [heading, ...rows] = parseCsv(source);
-  if (heading?.cells.length !== columns.length || !columns.every(h => heading.cells.includes(h)))
+  const labels = heading?.cells.map(value=>value.normalize().replace(/\s/g,'').replace(/^성명$/,'이름').replace(/^교사ID$/i,'교사아이디')) || [];
+  if (labels.length !== columns.length || !columns.every(h => labels.includes(h)))
     reject(400, subject + ' 명단 양식의 첫 줄을 확인해 주세요. 필요한 열은 ' + columns.join(', ') + '입니다.');
   if (!rows.length || rows.length > maxAccounts) reject(400, '한 파일에 등록할 수 있는 인원은 1~1,000명입니다.');
-  const indices = columns.map(h => heading.cells.indexOf(h));
+  const indices = columns.map(h => labels.indexOf(h));
   const ids = new Set();
   return rows.map(({line, cells}) => {
     const fail = message => reject(400, line + '행 · ' + message);
     if (cells.length !== columns.length) fail('열 수가 양식과 다릅니다.');
-    const [id, name, ...details] = indices.map(i => cells[i]);
+    const [id, name, ...details] = indices.map(i => cells[i].normalize());
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id)) fail(idLabel + ' 값을 확인해 주세요.');
     if (!name || name.length > 80 || /[\x00-\x1f]/.test(name)) fail('이름을 확인해 주세요.');
     if (ids.has(id)) fail('파일 안에 같은 ' + idLabel + ' 값이 두 번 있습니다.');
@@ -84,23 +86,26 @@ function temporaryPassword() {
   return Array.from({length:8}, () => alphabet[randomInt(alphabet.length)]).join('');
 }
 
-async function importRoster(db, csv, role, recheck) {
+// Both preview and commit must resolve the exact same canonical rooms and seats.
+function validateRoster(db, csv, role) {
   const rows = rosterRows(csv, role);
   const exists = db.prepare('SELECT 1 FROM accounts WHERE id=?');
-  function checkConflicts() {
-    const seats=new Map();
-    for (const row of rows) {
-      if(exists.get(row.id)) reject(409,row.line+'행 · 이미 등록된 학번 또는 아이디입니다. 명단은 적용되지 않았습니다.');
-      for(const value of row.rooms) checkRoom(db,value,(code,msg)=>reject(code,row.line+'행 · '+msg));
-      if(role==='student') {
-        const room=row.rooms[0],seat=room+'/'+row.number;
-        if(seats.has(seat)) reject(409,seats.get(seat)+'행과 '+row.line+'행 · '+room+' '+row.number+'번이 중복됩니다.');
-        seats.set(seat,row.line);
-        require('./school-store').checkSeat(db,row.id,room,row.number,reject,row.line+'행 · ');
-      }
+  const seats=new Map();
+  for (const row of rows) {
+    if(exists.get(row.id)) reject(409,row.line+'행 · 이미 등록된 학번 또는 아이디입니다. 명단은 적용되지 않았습니다.');
+    row.rooms=[...new Set(row.rooms.map(value=>checkRoom(db,value,(code,msg)=>reject(code,row.line+'행 · '+msg))))];
+    if(role==='student') {
+      const room=row.rooms[0],seat=room+'/'+row.number;
+      if(seats.has(seat)) reject(409,seats.get(seat)+'행과 '+row.line+'행 · '+room+' '+row.number+'번이 중복됩니다.');
+      seats.set(seat,row.line);
+      checkSeat(db,row.id,room,row.number,reject,row.line+'행 · ');
     }
   }
-  checkConflicts();
+  return rows;
+}
+
+async function importRoster(db, csv, role, recheck) {
+  const rows = validateRoster(db, csv, role);
   const issued = new Set();
   for (const row of rows) {
     do { row.password = temporaryPassword(); } while (issued.has(row.password));
@@ -113,13 +118,13 @@ async function importRoster(db, csv, role, recheck) {
   db.exec('BEGIN IMMEDIATE');
   try {
     recheck?.();
-    checkConflicts();
+    validateRoster(db, csv, role);
     const account = db.prepare("INSERT INTO accounts(id,name,role,hash,must_change_password) VALUES (?,?,?,?,1)");
     const membership = db.prepare('INSERT INTO memberships(account,room) VALUES (?,?)');
     const profile = db.prepare('INSERT INTO student_profiles(account,number,phone) VALUES (?,?,?)');
     for (const row of rows) {
       account.run(row.id,row.name,role,row.hash);
-      for (const room of new Set(row.rooms.map(value=>checkRoom(db,value,reject)))) membership.run(row.id,room);
+      for (const room of row.rooms) membership.run(row.id,room);
       if (role === 'student') profile.run(row.id,row.number,row.phone);
       else if (row.subjects.length) writeSubjects(db, row.id, row.subjects);
     }
@@ -153,4 +158,4 @@ async function resetStudentPassword(db, value, recheck, role='student', actor='a
   return {id,name:student.name,password};
 }
 
-module.exports = { parseCsv, rosterRows, headers, teacherHeaders, importStudents, importTeachers, resetStudentPassword };
+module.exports = { parseCsv, rosterRows, validateRoster, headers, teacherHeaders, importStudents, importTeachers, resetStudentPassword };

@@ -37,6 +37,7 @@ const schoolUI=(()=>{
     if(typeof placementUI!=='undefined')placementUI.reset();
     if(typeof courseUI!=='undefined')courseUI.reset();};
   function dirty(includeEditor=true) {
+    if(panel==='placement'&&typeof placementUI!=='undefined'&&placementUI.hasPreview())return true;
     if(panel==='courses'&&courseUI.dirty())return true;
     if (root.querySelector('form[data-home-edit]:not([data-submitting]):not([data-busy])')) return true;
     if (includeEditor&&state.editor?.dirty()) return true;
@@ -69,6 +70,10 @@ const schoolUI=(()=>{
   }
   const roleName=()=>['활동교사',workspace.hasCourses?'교과교사':'',workspace.roles.home.length?'담임':'',workspace.roles.lead.length?'학년부장':''].filter(Boolean).join(' · ');
   function tabs(view=workspace) {
+    if (view.user.role==='admin'&&view.yearPending) return [
+      ['dashboard','대시보드','dashboard'],['placement','학년도 시작 · 보관함','book'],
+      ['audit','감사 기록','shield'],['profile','내 계정','person']
+    ];
     if (view.user.role==='admin') return [['dashboard','대시보드','dashboard'],['accounts','계정 관리','users'],['placement','학년도 관리 · 입학·진급','book'],['courses','교과 수업반','book'],['usage','사용 통계','chart'],['roles','교사 권한','shield'],['structure','학년·학급 설정','home'],
       ['import','학생 일괄 등록','note'],['import-teachers','교사 일괄 등록','users'],['issue','개별 계정 발급','plus'],['ai','학교 AI 설정','spark'],['audit','감사 기록','shield'],['profile','내 계정','person']];
     const calendar=['calendar','제출 캘린더','calendar'],notices=['notices','알림','bell'],profile=['profile','내 계정','person'];
@@ -166,7 +171,7 @@ const schoolUI=(()=>{
       <div data-teacher-list>${teacherUsageRows()}</div></section>`;
   }
   function dashboard() {
-    const {totals:t,grades,missing}=workspace.dashboard;
+    const {totals:t,grades,missing,teaching}=workspace.dashboard;
     const {rooms,counts}=workspace.school;
     const fmt=n=>n.toLocaleString('ko-KR');
     const pct=(a,n)=>n?(100*a/n).toFixed(1).replace(/\.0$/,'')+'%':'—';
@@ -175,15 +180,34 @@ const schoolUI=(()=>{
       <span><b>${title}</b>${detail?`<small>${h(detail)}</small>`:''}</span>
       <strong>${n?fmt(n)+unit:icons.check+' 완료'}</strong>${icons.next}</button>`;
     const list=(values,unit)=>values.slice(0,4).join(', ')+(values.length>4?` 외 ${values.length-4}${unit}`:'');
-    const setup=!t.students||!t.teachers;
-    const shortcuts=setup
-      ? [['structure','학년·학급 설정'],['import-teachers','교사 등록'],['roles','교사 권한 배정'],['placement','학년도 명단 등록']]
-      : [['placement','학년도 관리 · 입학·진급','book'],['import','학생 일괄 등록','note'],['import-teachers','교사 일괄 등록','users'],['audit','감사 기록','shield']];
+    if(workspace.yearPending)return box(`<h2>새 학년도를 시작하세요</h2>
+      <p>지난 학년도를 마감했습니다. 전체 학생 명단과 업무분장표를 올린 뒤 인원과 계정 연결을 확인하세요.</p>
+      <p>명단을 확정하면 교사와 학생이 다시 로그인할 수 있습니다. 계정 관리, 교사 권한, 교과 수업반과 사용 통계도 함께 열립니다.</p>
+      <div class="sch-line"><button class="btn btn-primary" type="button" data-panel="placement">새 학년도 명단 확인</button>
+      <button class="btn btn-outline" type="button" data-panel="placement" data-jump="archive">지난 학년도 보관함</button></div>`);
+    const setup=!t.students||!teaching.activeStaff;
+    const stages=[
+      ['structure','학년·학급 설정',counts.length+'개 학년 · '+rooms.length+'개 반'],
+      ['placement','학년도 명단',`학생 ${t.students}명 · 교사 ${teaching.activeStaff}명`],
+      ['roles','담임·학년부장',missing.home.length||missing.lead.length?`미배정 ${missing.home.length}반 · ${missing.lead.length}개 학년`:'배정 완료'],
+      ['courses','교과 수업반',teaching.classes?`${teaching.classes}개 반 · 교사 ${teaching.teachers}명`:'시간표와 수강 명단']
+    ];
+    const next=setup?1:missing.home.length||missing.lead.length?2:!teaching.classes?3:-1;
     return `<div class="admin-dashboard">
+      <section class="setup-path" aria-label="학년도 운영 순서">
+        <div class="setup-heading"><h2>${workspace.school.year}학년도 ${setup?'시작 준비':'운영 현황'}</h2>
+          <button type="button" class="ed-link" data-panel="accounts">계정 관리 ${icons.next}</button>
+        </div>
+        <div class="setup-stages">${stages.map(([id,label,summary],i)=>`<button type="button" data-panel="${id}" class="${next===i?'suggested':''}"><span>${i+1}</span><span><b>${label}</b><small>${summary}</small></span>${icons.next}</button>`).join('')}</div>
+        ${setup?`<p>학교 전체 명단은 2단계에서 학생 명단과 업무분장을 함께 올리세요. 엑셀·CSV로 추가 등록할 때는 아래에서 명단을 고르세요.</p>`:''}
+        <div class="setup-inline"><span>추가 등록</span>
+          <button type="button" data-panel="import-teachers">교사 명단</button><button type="button" data-panel="import">학생 명단</button>
+          <button type="button" data-panel="placement" data-jump="intake">신입생 등록</button><button type="button" data-panel="placement" data-jump="promote">진급 반배정표</button></div>
+      </section>
       <dl class="dash-summary" aria-label="학교 전체 현황">
         ${metric('등록 학생',t.students,'명',counts.length+'개 학년 · '+rooms.length+'개 학급')}
-        ${metric('등록 교사',t.teachers,'명','활동 개설 교사 '+fmt(t.organizers)+'명')}
-        ${metric('개설 활동',t.activities,'개','제출 학생 '+fmt(t.active)+'명')}
+        ${metric('등록 교사',t.teachers,'명','사용 가능 '+fmt(teaching.activeStaff)+'명')}
+        ${metric('개설 활동',t.activities,'개','개설 교사 '+fmt(t.organizers)+'명')}
         ${metric('제출 보고서',t.reports,'건','검토 대기 '+fmt(t.submitted)+'건')}
       </dl>
       <div class="dash-columns">
@@ -198,7 +222,7 @@ const schoolUI=(()=>{
                 <progress aria-label="${label} 제출 학생 비율" value="${g.active}" max="${g.students||1}"></progress></li>`;
             }).join('')}</ul>`:`<div class="dash-empty">${icons.book}<b>아직 등록된 학생이 없습니다</b>
               <p>명단을 등록하면 학년별 제출률을 볼 수 있습니다.</p>
-              <button type="button" data-panel="import" class="btn btn-outline">학생 일괄 등록</button></div>`}
+              <button type="button" data-panel="placement" class="btn btn-outline">학년도 명단 확인</button></div>`}
         </section>
         <section aria-labelledby="dash-checks">
           <div class="dash-title"><h2 id="dash-checks">배정 점검</h2></div>
@@ -206,15 +230,12 @@ const schoolUI=(()=>{
           <div class="dash-checks">
             ${check(missing.home.length?'담임 미배정':'담임 배정',missing.home.length,'학급',list(missing.home,'학급'),t.teachers?'roles':'import-teachers')}
             ${check(missing.lead.length?'학년부장 미배정':'학년부장 배정',missing.lead.length,'개 학년',list(missing.lead.map(n=>n+'학년'),'개 학년'),t.teachers?'roles':'import-teachers')}
+            ${teaching.classes?`<button type="button" data-panel="courses" class="dash-check ${teaching.paused?'needs-assignment':''}"><span><b>교과 수업반</b><small>연간 수강생 ${fmt(teaching.students)}명 · 중복 제외</small></span><strong>${teaching.paused?'담당 교사 중지 '+teaching.paused+'개 반':fmt(teaching.classes)+'개 반'}</strong>${icons.next}</button>`:''}
             ${t.students?check(missing.students?'학생 학급·번호 누락':'학생 학급·번호 배정',missing.students,'명','','accounts')
               :`<button type="button" class="dash-check needs-assignment" data-panel="placement"><span><b>학생 명단</b></span><strong>등록 전</strong>${icons.next}</button>`}
           </div>
         </section>
       </div>
-      <nav class="dash-links" aria-label="${setup?'새 학년도 준비':'바로가기'}">
-        <h2>${setup?'새 학년도 준비':'바로가기'}</h2>
-        <div>${shortcuts.map(([id,label,icon],i)=>`<button type="button" data-panel="${id}">${setup?`<span>${i+1}</span>`:icons[icon]}${label}${icons.next}</button>`).join('')}</div>
-      </nav>
     </div>`;
   }
   function aiUsageView(){
@@ -358,7 +379,11 @@ const schoolUI=(()=>{
       <h3>담임 학급</h3><p>해당 반의 연간 활동 조회, 개인 관찰 기록, 학생부 작성 및 AI 초안 생성</p>
       ${grades.map(g=>`<div class="sch-chips">${workspace.school.rooms.filter(r=>r.grade===g).map(r=>chip('home',r.room,g+'-'+r.num+occupants(r.room),home.includes(r.room))).join('')}</div>`).join('')}
       <div data-overlap></div>
-      <h3>학년부장</h3><p>해당 학년 전체의 활동 보고서와 학생부 조회·수정·다운로드</p>
+      <aside class="role-room-note"><strong>학급 전체 활동을 운영한다면</strong>
+      <p>담임 권한과 별도로 계정 관리에서 ‘담당 반’을 지정하세요. 해당 반의 활동 개설과 제출 검토, 확정 자료 내려받기에 사용합니다.</p>
+      <p>현재 담당 반　${teacher.rooms.length?teacher.rooms.map(h).join(', '):'없음'}</p>
+      <button type="button" class="btn btn-outline" data-panel="accounts" data-jump="teacher-room:${h(teacher.id)}">이 교사의 담당 반 수정</button></aside>
+      <h3>학년부장</h3><p>해당 학년의 활동 참여와 제출 보고서를 조회하고 자율·진로·행발을 수정·저장·다운로드합니다. 교과세특은 조회만 가능합니다.</p>
       <div class="sch-chips">${grades.map(g=>chip('lead',g,g+'학년',lead.includes(g))).join('')}</div>
       <p>여러 역할을 겸할 수 있습니다. 선택을 해제하고 저장하면 해당 권한이 회수됩니다.</p>${save('교사 권한 저장')}</form>`)+
       box('<h2>교사별 배정 현황</h2>'+table(['교사','담임','학년부장',''],staff.map(a=>{
@@ -451,11 +476,12 @@ const schoolUI=(()=>{
   }
   function selection(p,students,steps,person) {
     const n=students.filter(s=>s.chosen).length;
+    const blocked=students.some(s=>s.chosen&&s.paused);
     const excluded=students.filter(s=>s.state==='rejected').length;
     const waiting=students.length-n-excluded;
     const rows=students.map((s,i)=>`<tr><td>${i+1}</td><td>${person(s)}</td><td>${h(localTime(s.applied))}</td>
       <td><span class="tag ${s.chosen?'tag-green':s.state==='rejected'?'tag-gray':'tag-blue'}">${s.chosen?'참여 후보':s.state==='rejected'?'제외':'심사 대기'}</span></td>
-      <td>${s.chosen?button('reject','후보 제외',s.id):button('accept','후보 추가',s.id,true)}</td></tr>`).join('');
+      <td>${s.chosen?button('reject','후보 제외',s.id):s.paused?'추가 불가':button('accept','후보 추가',s.id,true)}</td></tr>`).join('');
     return `<div class="sch-line program-summary">${button('list','← 내 운영 활동')}${plannerUI.removeButton(p,'program')}</div>`+
       box(`<div class="sch-line"><h2>참여 명단 조정</h2><span class="tag tag-blue">시작 전 · 학생에게 일정 비공개</span></div>
         <p>신청 마감 ${when(p.closes)} · 한국 시간</p>
@@ -468,7 +494,8 @@ const schoolUI=(()=>{
       box(`<div class="sch-line"><h2>신청·추가 명단 ${students.length}명</h2>${button('roster-refresh','명단 새로고침',p.id)}</div>
         ${rows?table(['순서','학생','접수 시각','상태','명단 조정'],rows):empty('아직 신청한 학생이 없습니다.')}
         <div class="sch-line launch-row"><div><b>참여 후보 ${n} / ${p.capacity}명</b> · 심사 대기 ${waiting}명 · 제외 ${excluded}명</div>
-        <button type="button" class="btn btn-primary" data-do="launch" data-id="${h(p.id)}" ${n?'':'disabled'}>명단 확정 및 활동 시작</button></div>
+        <button type="button" class="btn btn-primary" data-do="launch" data-id="${h(p.id)}" ${n&&!blocked?'':'disabled'}>명단 확정 및 활동 시작</button></div>
+        ${blocked?'<p role="alert" class="sch-late">계정이 중지된 학생을 후보에서 제외한 후 시작하세요.</p>':''}
         <p>시작하면 모집이 종료되고 후보 외의 학생은 미선발 처리됩니다. 시작 후 명단은 고정됩니다.</p>`);
   }
   function settingsFor(p,steps) {
@@ -486,7 +513,7 @@ const schoolUI=(()=>{
     const accepted=students.filter(s=>s.state==='accepted');
     const candidates=students.filter(s=>s.state!=='accepted');
     const lookup=new Map(reports.map(r=>[r.student+':'+r.activity,r]));
-    const person=s=>`<b>${h(s.name)}</b><br><small>${h(shortRoom(s.room))} · ${h(s.id)}</small>`;
+    const person=s=>`<b>${h(s.name)}</b>${s.paused?' <span class="tag sch-late">계정 중지</span>':''}<br><small>${h(shortRoom(s.room))} · ${h(s.id)}</small>`;
     if (state.detail.recruitment?.started==='') return selection(p,students,steps,person)+settingsFor(p,steps);
     const picked=steps.find(s=>s.activity===state.focusRound)?.activity||steps.at(-1).activity;
     const column=s=>`data-round-col="${h(s.activity)}" class="${s.activity===picked?'current-round':''}"`;
@@ -760,7 +787,8 @@ const schoolUI=(()=>{
       if (op==='write') {
         await loadMenu('activities');
         if(state!==current||!b.isConnected)return;
-        selected=workspace.activities.find(a=>a.program===id&&!workspace.records.some(r=>r.activity===a.id&&['submitted','approved'].includes(r.status)))?.id||workspace.activities.find(a=>a.program===id)?.id;
+        selected=plannerUI.nextRound(id);
+        if(!selected)return notify('현재 작성할 수 있는 회차가 없습니다. 제출 캘린더를 확인하세요.');
         panel='activities';reset();render();
       }
       if (['accept','reject','remove'].includes(op)) {

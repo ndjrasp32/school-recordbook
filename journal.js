@@ -13,7 +13,7 @@ const ai = require('./school-ai');
 const { createUploadQueue } = require('./upload-queue');
 const { openDatabase, addAccount, subjectsOf, managedAccounts, changeRooms, choosePassword, matchesPassword, reject, field } = require('./account-store');
 
-const { headers: rosterHeaders, teacherHeaders, importStudents, importTeachers, resetStudentPassword } = require('./student-roster');
+const { headers: rosterHeaders, teacherHeaders, validateRoster, importStudents, importTeachers, resetStudentPassword } = require('./student-roster');
 
 const categories = ['교과세특', '자율활동', '진로활동', '행동특성 및 종합의견'];
 const lifetime = 8 * 60 * 60 * 1000;
@@ -102,7 +102,7 @@ function createJournal(options={}) {
       }
       forms.populate(db,records);
     }
-    return { ...common, pending:teacher?0:db.prepare("SELECT count(*) n FROM participants m JOIN active_programs p ON p.id=m.program WHERE student=? AND state='pending'").get(user.id).n, planner:planner.snapshot(db,user), profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, hasCourses:teacher&&require('./courses').assigned(db,user.id), programs:programs.listPrograms(db,user),
+    return { ...common, pending:teacher?0:db.prepare("SELECT count(*) n FROM participants m JOIN active_programs p ON p.id=m.program JOIN recruitments q ON q.program=p.id WHERE m.student=? AND q.started=''").get(user.id).n, planner:planner.snapshot(db,user), profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, hasCourses:teacher&&require('./courses').assigned(db,user.id), programs:programs.listPrograms(db,user),
       areas:programs.areas,programCategories:programs.categories,serverNow:kstMinute(),fileLimits: assignments.limits, rooms: roomsOf(user.id), subjects: teacher ? subjectsOf(db, user.id) : [], categories, activities, records, roster };
   }
 
@@ -384,11 +384,11 @@ function createJournal(options={}) {
       }
       if (route.startsWith('/api/admin/')) {
         if (user.role !== 'admin') reject(403, '관리자만 사용할 수 있습니다.');
-        if (req.method==='GET' && (route==='/api/admin/intake-template.xlsx' || route==='/api/admin/promotion-template.xlsx')) {
-          const intake=route==='/api/admin/intake-template.xlsx';
-          const file=intake?'intake-template.xlsx':'promotion-template.xlsx';
+        const template=req.method==='GET'&&/^\/api\/admin\/(intake|promotion|teacher|student)-template\.xlsx$/.exec(route);
+        if (template) {
+          const kind=template[1],file=kind+'-template.xlsx';
           const {year}=db.prepare('SELECT year FROM school_settings').get();
-          const filename=intake?year+'-신입생.xlsx':(year+1)+'-반배정표.xlsx';
+          const filename=(kind==='promotion'?year+1:year)+'-'+({intake:'신입생',promotion:'반배정표',teacher:'교사명단',student:'학생명단'})[kind]+'.xlsx';
           const bytes=fs.readFileSync(path.join(__dirname,file));
           res.writeHead(200,{
             'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -457,7 +457,17 @@ function createJournal(options={}) {
         }
         if(route.startsWith('/api/admin/import-')) {
           const teacher=route.endsWith('teachers');
-          const issued=await (teacher?importTeachers:importStudents)(db,data.csv,checkAdmin);
+          const year=structure(db).year;
+          if(data.year!==undefined&&data.year!==year)reject(409,'학년도가 바뀌었습니다. 새로고침 후 다시 확인하세요.');
+          if(data.preview===true) {
+            const rows=validateRoster(db,data.csv,teacher?'teacher':'student');
+            // Preview never issues credentials or returns contact information.
+            return json(res,200,{rows:rows.map(({line,id,name,rooms,number,subjects})=>({line,id,name,rooms,number,subjects}))});
+          }
+          const issued=await (teacher?importTeachers:importStudents)(db,data.csv,()=>{
+            checkAdmin();
+            if(cycle.waiting(db)||structure(db).year!==year)reject(409,'학년도가 마감됐습니다. 새 학년도 시작 후 명단을 다시 확인하세요.');
+          });
           track(teacher?'교사 명단 등록':'학생 명단 등록','',issued.length);
           return json(res,201,{issued});
         }

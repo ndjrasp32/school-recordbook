@@ -157,6 +157,8 @@ function ownProgram(db,user,id) {
 function enrollee(db,p,id) {
   const student=studentInfo(db,id);
   if (!student || (p.grade && p.grade!==student.grade)) reject(400,'참여 대상에 맞는 학생을 선택하세요.');
+  if (db.prepare('SELECT 1 FROM account_holds WHERE account=?').get(id))
+    reject(409,'사용 중지된 학생이 있습니다. 참여 명단에서 제외하거나 관리자에게 계정 상태를 확인하세요.');
 }
 
 // A candidate is never an accepted participant. Only launch() can publish
@@ -253,6 +255,7 @@ function detail(db,user,id) {
   const program=ownProgram(db,user,id);
   const recruitment=db.prepare('SELECT started,revision FROM recruitments WHERE program=?').get(id);
   const students=db.prepare(`SELECT p.student AS id,s.name,m.room,sp.number,p.applied,p.state,
+    EXISTS(SELECT 1 FROM account_holds h WHERE h.account=p.student) AS paused,
     EXISTS(SELECT 1 FROM candidates WHERE program=p.program AND student=p.student) AS chosen FROM participants p
     JOIN accounts s ON s.id=p.student JOIN memberships m ON m.account=s.id
     LEFT JOIN student_profiles sp ON sp.account=s.id WHERE p.program=? ORDER BY p.rowid`).all(id);
@@ -442,7 +445,8 @@ function read(db,user,op,q) {
     if (!query && !room) return [];
     return db.prepare(`SELECT a.id,a.name,m.room,p.number,c.grade FROM accounts a JOIN memberships m ON m.account=a.id
       LEFT JOIN student_profiles p ON p.account=a.id LEFT JOIN school_rooms c ON c.room=m.room
-      WHERE a.role='student' AND (?=0 OR c.grade=?) AND (?='' OR m.room=?) AND (instr(lower(a.name),lower(?))>0 OR instr(lower(a.id),lower(?))>0
+      WHERE a.role='student' AND NOT EXISTS (SELECT 1 FROM account_holds WHERE account=a.id)
+        AND (?=0 OR c.grade=?) AND (?='' OR m.room=?) AND (instr(lower(a.name),lower(?))>0 OR instr(lower(a.id),lower(?))>0
         OR (c.grade IS NOT NULL AND p.number IS NOT NULL AND printf('%d%02d%02d',c.grade,c.num,p.number)=?))
       ORDER BY c.grade,c.num,p.number,a.id LIMIT 150`).all(grade,grade,room,room,query,query,query);
   }

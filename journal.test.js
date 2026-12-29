@@ -148,6 +148,20 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     assert.equal((await bulk(admin,header+'00102,가,1,2,2,\n00102,나,1,2,3,')).status,400);
     assert.equal((await bulk(admin,header+'00102,가,1,2,2,\n00110,나,1,2,0,')).status,400);
     assert.equal((await bulk(admin,header+'00102,가,1,2,2,\nadmin,나,1,2,3,')).status,409);
+    for(const role of ['teacher','student']){
+      const route='api/admin/'+role+'-template.xlsx';
+      assert.equal((await request(route,t)).status,403);
+      assert.equal((await request(route,s)).status,403);
+      const sheet=await request(route,admin);
+      assert.equal(sheet.status,200);
+      assert.deepEqual(Buffer.from(await sheet.arrayBuffer()),readFileSync(path.join(__dirname,role+'-template.xlsx')));
+    }
+    const rosterPreview=await request('api/admin/import-students',admin,{csv:body,preview:true});
+    assert.equal(rosterPreview.status,200);
+    const checked=await rosterPreview.json();
+    assert.equal(checked.rows.length,2);
+    assert.doesNotMatch(JSON.stringify(checked),/010-0000|password|phone|issued/i);
+    assert.equal((await request('api/admin/import-students',admin,{csv:body,year:0,preview:true})).status,409);
     const result = await bulk(admin,body);
     assert.equal(result.status,201);
     const {issued: [one,two]} = await result.json();
@@ -298,6 +312,9 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       for (const [cookie,code] of [['',401],[t,403],[peer,403],[otherStudent,403]]) {
         assert.equal((await teachers(cookie,heading+rows)).status,code);
       }
+      const preview=await request('api/admin/import-teachers',admin,{csv:heading+rows,preview:true});
+      assert.equal(preview.status,200);
+      assert.deepEqual((await preview.json()).rows.map(r=>r.subjects),[['국어','독서'],[]]);
       assert.equal((await teachers(admin,header+rows)).status,400);
       assert.equal((await bulk(admin,heading+rows)).status,400);
       for (const [bad,code] of [

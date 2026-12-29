@@ -63,14 +63,17 @@ function dashboard(db){
   const tickets=db.prepare('SELECT count(*) n FROM year_tickets t JOIN accounts a ON a.id=t.account WHERE a.must_change_password=1 AND a.id NOT IN (SELECT account FROM account_holds) AND a.id NOT IN (SELECT student FROM graduates)').get().n;
   const paused=waiting(db);
   return {year,counts,...totals,pending:paused,opened,tickets,archives,canStart:!opened&&!totals.students&&!totals.planned,
-    token:hash([year,revision,counts,totals,opened,paused,db.prepare("SELECT id,name,role FROM accounts ORDER BY id").all(),db.prepare('SELECT * FROM memberships ORDER BY account,room').all(),db.prepare('SELECT * FROM staff_roles ORDER BY teacher,kind,scope').all(),db.prepare('SELECT * FROM account_holds ORDER BY account').all()])};
+    token:hash([year,revision,counts,totals,opened,paused,db.prepare("SELECT id,name,role,must_change_password FROM accounts ORDER BY id").all(),
+      db.prepare('SELECT account,number FROM student_profiles ORDER BY account').all(),
+      db.prepare('SELECT account,subject FROM teacher_subjects ORDER BY account,subject').all(),db.prepare('SELECT * FROM memberships ORDER BY account,room').all(),db.prepare('SELECT * FROM staff_roles ORDER BY teacher,kind,scope').all(),db.prepare('SELECT * FROM account_holds ORDER BY account').all()])};
 }
 function checkAdmin(user){if(user?.role!=='admin')reject(403,'관리자만 사용할 수 있습니다.');}
 function endYear(db,user,data){
   checkAdmin(user);
   return db.transaction(()=>{
     const d=dashboard(db);
-    if(d.pending||!d.students||d.year>=2198||d.planned||d.token!==data.token||data.confirm!==d.year+'학년도 종료')
+    if(d.token!==data.token)reject(409,'명단이나 계정 상태가 변경되었습니다. 현재 명단을 다시 확인한 뒤 종료하세요.');
+    if(d.pending||!d.students||d.year>=2198||d.planned||data.confirm!==d.year+'학년도 종료')
       reject(409,'현재 학년도와 명단을 확인하세요. 반배정안은 기존 진급 절차에서 확정하거나 먼저 비워 주세요.');
     if(db.prepare("SELECT 1 FROM accounts WHERE role='student' AND id NOT IN (SELECT student FROM graduates) AND id NOT IN (SELECT account FROM account_holds) AND id NOT IN (SELECT account FROM memberships)").get())
       reject(409,'소속 반이 없는 학생을 확인하세요.');
@@ -88,7 +91,11 @@ function plan(db,form,links={}){
   if(form.year!==year)reject(400,'문서의 학년도가 현재 준비 중인 '+year+'학년도와 일치하지 않습니다.');
   if(!Array.isArray(form.counts)||form.counts.length===0||form.counts.length>12||form.counts.some(n=>!Number.isInteger(n)||n<1||n>99))reject(400,'학급 구성을 확인하세요.');
   if(!form.students.length||!form.teachers.length)reject(400,'명단이 비어 있습니다.');
-  if(status.activities && JSON.stringify(form.counts)!==JSON.stringify(status.counts))reject(409,'활동이 있는 학급 구성은 먼저 학년·학급 설정에서 확인하세요.');
+  if(JSON.stringify(form.counts)!==JSON.stringify(status.counts)){
+    if(status.activities)reject(409,'활동이 있는 학급 구성은 먼저 학년·학급 설정에서 확인하세요.');
+    if(db.prepare('SELECT 1 FROM memberships UNION SELECT 1 FROM staff_roles LIMIT 1').get())
+      reject(409,'기존 담당 반이나 보직이 있어 학급 구성을 바꿀 수 없습니다. 교사 권한과 학년·학급 설정을 먼저 확인하세요.');
+  }
   const prior=db.prepare(`SELECT a.id,a.role,a.name,h.grade,h.room,h.number,
     EXISTS(SELECT 1 FROM account_holds p WHERE p.account=a.id) held
     FROM accounts a LEFT JOIN year_names h ON h.account=a.id AND h.year=?
@@ -124,8 +131,11 @@ function plan(db,form,links={}){
       rows.push({...r,key,id,role,fresh,ambiguous,candidates});
     }
   }
+  // The very first setup can follow a separate CSV teacher import. Keep those
+  // accounts, but make their continued access explicit during review.
+  const retained=status.pending?[]:prior.filter(a=>a.role==='teacher'&&!a.held&&!used.has(a.id)).map(({id,name})=>({id,name}));
   const absent=prior.filter(a=>!a.held&&!used.has(a.id)&&(status.pending||a.role!=='teacher')).map(({id,name,role,room})=>({id,name,role,room}));
-  return {rows,absent,year,counts:form.counts,excluded:form.excluded,token:hash([status.token,form,rows.map(r=>r.id)]),pending:status.pending};
+  return {rows,absent,retained,year,counts:form.counts,excluded:form.excluded,missingYear:form.missingYear,token:hash([status.token,form,rows.map(r=>r.id)]),pending:status.pending};
 }
 async function apply(db,user,form,data,recheck){
   checkAdmin(user);
@@ -149,8 +159,6 @@ async function apply(db,user,form,data,recheck){
     if(batch.token!==first.token)reject(409,'검토 중 학급 정보가 변경됐습니다. 다시 확인하세요.');
     const {year,rows,counts}=batch;
     if(JSON.stringify(structure(db).counts)!==JSON.stringify(counts)){
-      if(db.prepare('SELECT 1 FROM memberships UNION SELECT 1 FROM staff_roles LIMIT 1').get())
-        reject(409,'기존 교사 담당 반이 있습니다. 학급 구성을 먼저 확인하세요.');
       writeRooms(db,counts);
     }
     const add=db.prepare('INSERT INTO accounts(id,name,role,hash,must_change_password) VALUES(?,?,?,?,1)');

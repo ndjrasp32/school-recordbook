@@ -34,7 +34,8 @@ function readRows(csv,columns) {
 }
 
 function numeric(value,max,line,label) {
-  const v=value.replace(/(학년|반|번)$/,'').trim();
+  const suffix=label.endsWith('학년')?'학년':label.endsWith('반')?'반':'번';
+  const v=value.endsWith(suffix)?value.slice(0,-suffix.length).trim():value;
   if (!/^\d{1,3}$/.test(v) || +v<1 || +v>max) fail(line,label+' 값을 확인하세요.');
   return +v;
 }
@@ -43,6 +44,9 @@ function roster(db) {
   return db.prepare("SELECT a.id,a.name,m.room,c.grade,c.num,p.number FROM accounts a "+
     "LEFT JOIN memberships m ON m.account=a.id LEFT JOIN school_rooms c ON m.room=c.room "+
     "LEFT JOIN student_profiles p ON p.account=a.id WHERE a.role='student' "+
+    // A former pupil omitted from the new yearly roster keeps an archived account
+    // on hold, without a current room. Do not treat that account as unassigned.
+    "AND (m.account IS NOT NULL OR a.id NOT IN (SELECT account FROM account_holds)) "+
     "AND a.id NOT IN (SELECT student FROM graduates) ORDER BY c.grade,c.num,p.number,a.id").all();
 }
 
@@ -210,7 +214,7 @@ async function processPlacement(db,user,data,checkSession) {
         result=closeYear(db,user,current);
       }
     }
-    if (!result) result=state(db);
+    if (!result) result={...state(db),yearInfo:require('./year-cycle').dashboard(db)};
     db.exec('COMMIT');
     return result;
   } catch (error) {

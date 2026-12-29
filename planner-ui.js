@@ -17,7 +17,15 @@ const plannerUI=(()=>{
   function hideControl() {
     if (teacher()) return '';
     const n=panel==='calendar'?workspace.planner.rows.filter(r=>r.done).length:workspace.records.filter(complete).length;
-    return `<button type="button" class="plan-filter" data-plan="hide" aria-pressed="${workspace.planner.hideDone}"><span>${icons.check}</span>제출 완료 숨기기${n?' ('+n+')':''}</button>`;
+    const title=workspace.planner.hideDone?'제출 완료 다시 보기':'제출 완료 숨기기';
+    return `<button type="button" class="plan-filter" data-plan="hide" aria-pressed="${workspace.planner.hideDone}"><span>${icons.check}</span>${title}${n?' ('+n+')':''}</button>`;
+  }
+  const writable=r=>!r.done&&(r.revise||r.deadline>=workspace.planner.now);
+  // Use the same personal, confirmed schedule as the calendar. An expired
+  // intermediate round must not obscure an open final round or a return.
+  function nextRound(program) {
+    const rows=workspace.planner.rows.filter(r=>r.program===program);
+    return (rows.find(writable)||rows.find(r=>r.done)||rows[0])?.activity||'';
   }
   function activityOrder() {
     const order=new Map(workspace.planner.rows.map((r,i)=>[r.activity,i]));
@@ -52,7 +60,7 @@ const plannerUI=(()=>{
     if (rows.length) return rows.map(r=>row(r,notice)).join('');
     let text=notice?(onlyUnread?'읽지 않은 알림이 없습니다.':'새 활동과 제출 기한을 여기에 알려 드립니다.'):
       day?'이 날짜에는 표시할 제출 일정이 없습니다.':
-      workspace.planner.rows.length?'표시할 일정이 없습니다. 제출 완료 숨기기를 해제해 보세요.':
+      workspace.planner.rows.length?'완료한 일정을 숨겼습니다. ‘제출 완료 다시 보기’를 눌러 확인하세요.':
       teacher()?'활동을 개설하면 중간·최종 보고 기한이 표시됩니다.':'활동 참여가 확정되면 중간·최종 보고 기한이 표시됩니다.';
     return `<div class="plan-empty">${notice?icons.bell:icons.calendar}<p>${text}</p>${notice||day||workspace.planner.rows.length?'':`<button type="button" class="btn btn-outline" data-panel="${teacher()?'create':'discover'}">${teacher()?'활동 개설':'신청할 활동 찾기'}</button>`}</div>`;
   }
@@ -75,9 +83,9 @@ const plannerUI=(()=>{
         ${i+1}<span>${marks.map(t=>`<i class="${t}"></i>`).join('')}</span></button>`;
     }).join('');
     const filtered=day?byDate.get(day)||[]:rows;
-    const classwork=!teacher()&&workspace.activities.some(a=>!a.program);
+    const classwork=teacher()?[]:activityOrder().filter(a=>!a.program&&workspace.rooms.includes(a.room));
     const options=[['open','제출 기한'],['urgent','임박'+(teacher()?'':' · 보완')],['past','경과'],...teacher()?[]:[['done','완료']]];
-    const first=rows.find(r=>!r.done&&(r.revise||r.deadline>=workspace.planner.now));
+    const first=rows.find(writable);
     return `${teacher()?'':`<div class="next-work"><div><small>${workspace.pending?'명단 확정 대기 '+workspace.pending+'건':'나의 제출 일정'}</small><b>${first?h(first.title+' · '+first.label)+' · '+h(first.deadline.replace('T',' ')):'다가오는 제출 기한이 없습니다'}</b></div>
       ${first?`<button class="btn btn-primary" data-plan="open" data-id="${h(first.activity)}">바로 작성</button>`:''}
       <button class="btn btn-outline" data-panel="discover">활동 신청 · 결과</button></div>`}<div class="plan-layout"><section class="panel plan-month" aria-label="월별 제출 일정">
@@ -87,7 +95,7 @@ const plannerUI=(()=>{
       <div class="plan-grid">${[...'일월화수목금토'].map(s=>'<span>'+s+'</span>').join('')}${'<i></i>'.repeat(start)}${cells}</div>
       <div class="plan-key">${options.map(([c,t])=>`<span><i class="${c}"></i>${t}</span>`).join('')}</div>
       <p>날짜를 누르면 그날의 제출 일정을 볼 수 있습니다.</p>
-      ${classwork?'<div class="plan-class"><button type="button" class="plan-link" data-panel="activities">기한이 없는 학급 활동 보기 ›</button></div>':''}</section>
+      ${classwork.length?`<div class="plan-class"><button type="button" class="plan-link" data-plan="classwork" data-id="${h(classwork[0].id)}">기한이 없는 학급 활동 ${classwork.length}개 보기 ›</button></div>`:''}</section>
       <section class="panel plan-list"><div class="plan-head"><h2>${day?dateName(day)+' ('+weekday(day)+')':'전체 제출 일정'} <em>${filtered.length}</em></h2>
       ${day?'<button type="button" class="plan-link" data-plan="all">전체 일정 보기</button>':hideControl()}</div>
       ${day&&!teacher()?'<div class="plan-extra">'+hideControl()+'</div>':''}
@@ -126,7 +134,7 @@ const plannerUI=(()=>{
   }
   function trash() {
     const items=workspace.profile.trash;
-    return `<section class="panel journal-panel"><h2>활동 휴지통 · ${items.length}개</h2>
+    return `<section class="panel journal-panel" data-plan-trash><h2>활동 휴지통 · ${items.length}개</h2>
       <p>복원하면 명단과 제출 내용, 첨부파일이 원래 기한 그대로 돌아옵니다.</p>
       ${items.map((r,i)=>`<div class="plan-trash"><span><b>${h(r.title)}</b><small>${r.kind==='program'?'운영 활동':'학급 활동'} · ${h(r.day)}</small></span>
         <button type="button" class="btn btn-outline" data-plan="restore" data-id="${i}">복원</button></div>`).join('')||'<p>삭제한 활동이 없습니다.</p>'}</section>`;
@@ -176,19 +184,21 @@ const plannerUI=(()=>{
         if (epoch===sessionEpoch) {selected='';await refresh();}return;
       }
       if (op==='read') {await read(workspace.planner.rows);if(epoch===sessionEpoch) await refresh();return;}
-      if (op==='open') {
+      if (op==='open'||op==='classwork') {
+        const classwork=op==='classwork'&&!teacher();
         const item=workspace.planner.rows.find(r=>r.activity===id);
-        if (!item) return;
+        if (!item&&!classwork) return;
         await loadMenu(teacher()?'programs':'activities');
         if(epoch!==sessionEpoch||!b.isConnected)return;
-        await read([item]);
+        if(!classwork)await read([item]);
         if (epoch!==sessionEpoch||!b.isConnected) return;
         const latest=await api('workspace');
         if (epoch!==sessionEpoch||!b.isConnected) return;
         if(latest.accessStamp!==workspace.accessStamp)return login();
         workspace=latest;
         if (latest.passwordChangeRequired) return render();
-        if (!latest.planner.rows.some(r=>r.activity===id)) {render();return notify('일정이 바뀌었습니다. 목록을 다시 확인해 주세요.');}
+        const exists=classwork?latest.activities.some(a=>a.id===id&&!a.program&&latest.rooms.includes(a.room)):latest.planner.rows.some(r=>r.activity===id);
+        if (!exists) {render();return notify('일정이 바뀌었습니다. 목록을 다시 확인해 주세요.');}
         schoolUI.reset();studentFilter='';window.scrollTo(0,0);
         if (teacher()) {panel='programs';render();await schoolUI.loadProgram(item.program,id);root.querySelector('.plan-focus')?.scrollIntoView({block:'nearest',inline:'center'});}
         else {panel='activities';selected=id;render();root.querySelector('#record')?.closest('section')?.scrollIntoView({block:'start'});}
@@ -257,5 +267,5 @@ const plannerUI=(()=>{
     if (id==='profile') return profile();
     return '';
   }
-  return {view,bell,activityOrder,hideControl,removeButton,submit,action,start,reset,complete};
+  return {view,bell,activityOrder,nextRound,hideControl,removeButton,submit,action,start,reset,complete};
 })();

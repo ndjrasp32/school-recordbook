@@ -39,7 +39,14 @@ function dashboard(db,user,school) {
     for (const key of ['students','active','reports','submitted']) totals[key]+=row[key];
     missing.students+=row.incomplete;
   }
-  return {asOf:asOfKst(),totals,grades:grades.filter(g=>g.grade||g.students),missing};
+  // Only aggregates belong on the initial page, even during a year change.
+  const teaching=db.prepare(`SELECT count(DISTINCT c.id) classes,
+      count(DISTINCT c.teacher) teachers,count(DISTINCT m.student) students,
+      count(DISTINCT CASE WHEN t.account IS NOT NULL THEN c.id END) paused
+    FROM courses c LEFT JOIN course_members m ON c.id=m.course
+    LEFT JOIN account_holds t ON c.teacher=t.account WHERE c.year=?`).get(school.year);
+  teaching.activeStaff=db.prepare("SELECT count(*) n FROM accounts WHERE role='teacher' AND id NOT IN (SELECT account FROM account_holds)").get().n;
+  return {asOf:asOfKst(),totals,grades:grades.filter(g=>g.grade||g.students),missing,teaching};
 }
 
 // Count each scope once, including shared duties. The report gets only counts.

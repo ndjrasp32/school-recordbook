@@ -2,6 +2,7 @@
 const placementUI=(()=>{
   let mode='year',preview=null;
   const reset=()=>{mode='year';preview=null;if(typeof yearUI!=='undefined')yearUI.reset();};
+  const hasPreview=()=>!!preview||yearUI.hasPreview();
   const intake=['이름','반','번호','연락처'];
   const promote=['이전학년','이전반','이전번호','이름','새학년','새반','새번호'];
   const request=data=>api('admin/placement',data);
@@ -9,6 +10,34 @@ const placementUI=(()=>{
   const primary=label=>`<button class="btn btn-primary" type="submit">${label}</button>`;
   const msg='<p class="form-message" role="status"></p>';
   const seat=(room,number)=>room?h(room)+(number?' '+number+'번':' · 번호 없음'):'학급 없음';
+  function searchable(content,label,count){
+    if(!count)return content;
+    return `<div data-roster-list><div class="place-row"><label>${h(label)}<input type="search" name="query" data-roster-search placeholder="이름 · 아이디 · 학급 검색" autocomplete="off"></label>
+      <span aria-live="polite" data-roster-count>${count}명</span></div>${content}</div>`;
+  }
+  root.addEventListener('keydown',event=>{
+    if(event.key==='Enter'&&event.target.matches('[data-roster-search]'))event.preventDefault();
+  });
+  root.addEventListener('input',event=>{
+    if(!event.target.matches('[data-roster-search]'))return;
+    const list=event.target.closest('[data-roster-list]'),rows=list.querySelectorAll('tbody tr,.year-matches>label');
+    const clean=s=>s.normalize().toLowerCase().replace(/\s/g,'').replace(/(\d+)학년(\d+)반/g,'$1-$2');
+    const q=clean(event.target.value);
+    let n=0;
+    for(const row of rows){
+      const match=!q||[...(row.cells||[row])].some(cell=>clean(cell.textContent).includes(q));
+      row.hidden=!match;
+      if(match)n++;
+    }
+    list.querySelector('[data-roster-count]').textContent=n+' / '+rows.length+'명';
+    list.querySelector('.placement-table,.year-matches').scrollTop=0;
+  });
+  // A hidden unmatched account must still be reviewed before applying links.
+  root.addEventListener('invalid',event=>{
+    if(!event.target.matches('.year-matches select'))return;
+    const input=event.target.closest('[data-roster-list]')?.querySelector('[data-roster-search]');
+    if(input?.value){input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}
+  },true);
 
   function table(rows,isNew=false) {
     if (!rows.length) return '<p class="sch-empty">현재 등록된 학생이 없습니다.</p>';
@@ -37,7 +66,7 @@ const placementUI=(()=>{
     return `<div class="place-row"><h2>${s.year+1}학년도 배정 현황</h2>${s.saved?button('clear','배정안 비우기'):''}</div>
       <p class="place-summary">배정 완료 <b>${s.ready}명</b>　확인 필요 <b class="placement-warn">${s.missing}명</b>　졸업 예정 <b>${s.graduating}명</b></p>
       ${s.missing?'<p>확인할 학생을 위에 모았습니다. 현재 반과 번호는 계정 관리에서 수정할 수 있습니다.</p>':''}
-      ${table(sorted)}
+      ${searchable(table(sorted),'배정 명단 검색',sorted.length)}
       ${s.canClose?`<form class="place-close" data-placement="close"><h3>${s.year}학년도 마감 및 진급 확정</h3>
       <p>학년 말 업무와 백업을 마친 뒤에만 진행하세요. 기존 기록은 학년도 보관함에서 3년간 관리됩니다. 전출·유급 등 예외가 있으면 확정하지 마세요. 졸업생 로그인이 종료되고 교사의 담당 반·담임·학년부장 권한은 다시 지정해야 합니다. 모든 사용자가 로그아웃됩니다.</p>
       <div class="place-file"><label>확정할 학년도 ${s.year+1} 입력<input name="year" inputmode="numeric" autocomplete="off" pattern="${s.year+1}" required maxlength="4"></label>${primary('학년도 전환 및 진급 확정')}</div>${msg}</form>`:
@@ -55,7 +84,7 @@ const placementUI=(()=>{
       ${mode==='year'?yearUI.view():`<section class="panel journal-panel">${preview?`<form data-placement="${isNew?'admit':'save'}">
         <h2>${isNew?'발급할 아이디':'변경할 반배정'} 확인 · ${preview.rows.length}명</h2>
         <p>${isNew?'등록하면 각 학생의 임시 비밀번호가 한 번만 표시됩니다. 첫 로그인 때 비밀번호를 변경해야 합니다.':'현재 반과 비밀번호는 유지됩니다. 배정 확인·확정에서 전체 명단을 검토하세요.'}</p>
-        ${table(preview.rows,isNew)}<div class="place-row">${button('cancel','다시 선택')}${primary(isNew?'학생 계정 발급':'배정안 저장')}</div>${msg}</form>`:
+        ${searchable(table(preview.rows,isNew),'미리보기 검색',preview.rows.length)}<div class="place-row">${button('cancel','다시 선택')}${primary(isNew?'학생 계정 발급':'배정안 저장')}</div>${msg}</form>`:
         mode==='review'?review(s):upload(isNew,s.year)}</section>`}</div>`;
   }
 
@@ -70,6 +99,8 @@ const placementUI=(()=>{
 
   async function action(op) {
     if (op==='template') return download();
+    if (op===mode)return;
+    if (op!=='cancel'&&!schoolUI.canLeave())return;
     yearUI.reset();
     if (op==='clear') {
       if (!confirm('저장한 배정안을 전부 비울까요? 현재 학급과 활동 기록은 유지됩니다.')) return;
@@ -79,6 +110,7 @@ const placementUI=(()=>{
         const s=await request({op,token:workspace.placement.token});
         if (epoch!==sessionEpoch) return;
         workspace.placement=s;
+        Object.assign(workspace.yearInfo,s.yearInfo);
       } finally { issuing=false; }
     } else if (op!=='cancel') mode=op;
     preview=null;
@@ -116,7 +148,7 @@ const placementUI=(()=>{
         if (epoch!==sessionEpoch) return;
         preview=null;
         if (op==='admit') issuedCredentials=result.issued;
-        else { workspace.placement=result; mode='review'; notify('배정안을 저장했습니다. 현재 학급은 그대로입니다.'); }
+        else { workspace.placement=result; Object.assign(workspace.yearInfo,result.yearInfo); mode='review'; notify('배정안을 저장했습니다. 현재 학급은 그대로입니다.'); }
       }
       render();
       root.querySelector('.issue-result')?.focus();
@@ -128,7 +160,7 @@ const placementUI=(()=>{
       controls.forEach(el=>el.disabled=false);
     }
   }
-  return {view,action,submit,reset};
+  return {view,action,submit,reset,hasPreview,searchable};
 })();
 // Read only the required parts of a single-sheet workbook in the browser.
 // Never evaluate formulas, follow relationships, or upload the entire workbook.
@@ -176,15 +208,15 @@ async function placementSheet(file) {
     return doc;
   }
   const book=await xml('xl/workbook.xml');
-  if (book.querySelectorAll('sheet').length!==1 ||
-      [...files.keys()].filter(k=>/^xl\/worksheets\/[^/]+\.xml$/i.test(k)).length!==1) invalid();
-  const sheet=await xml('xl/worksheets/sheet1.xml');
+  const sheets=[...files.keys()].filter(k=>/^xl\/worksheets\/[^/]+\.xml$/i.test(k));
+  if (book.querySelectorAll('sheet').length!==1 || sheets.length!==1) invalid();
+  const sheet=await xml(sheets[0]);
   if (sheet.querySelector('f')) throw Error('수식이 있습니다. 값을 붙여넣은 뒤 다시 올려 주세요.');
   const textOf=node=>[...node.querySelectorAll('t')].map(t=>t.textContent).join('');
   const strings=files.has('xl/sharedStrings.xml')?
     [...(await xml('xl/sharedStrings.xml')).querySelectorAll('si')].map(textOf):[];
   const rows=[],quote=v=>/["\r\n,]/.test(v)?'"'+v.replaceAll('"','""')+'"':v;
-  let width=0,total=0;
+  let width=0,total=0,used=0;
   for (const row of sheet.querySelectorAll('sheetData > row')) {
     const cells=[];
     for (const c of row.querySelectorAll('c')) {
@@ -192,14 +224,18 @@ async function placementSheet(file) {
       const value=type==='s'?strings[Number(v)]:type==='inlineStr'?textOf(c):v;
       if (value===undefined || type==='e' || value.length>256 || (total+=value.length)>98000) invalid();
       if (!value.trim()) continue;
-      const ref=/^([A-G])\d+$/.exec(c.getAttribute('r'));
+      const ref=/^([A-G])(\d+)$/.exec(c.getAttribute('r'));
       if (!ref) invalid();
-      cells[ref[1].charCodeAt(0)-65]=value;
+      const col=ref[1].charCodeAt(0)-65;
+      if (cells[col]!==undefined || row.hasAttribute('r')&&Number(ref[2])!==Number(row.getAttribute('r'))) invalid();
+      cells[col]=value;
     }
     if (!cells.length) continue;
     if (!width) width=cells.length;
-    if (cells.length>width || rows.length>1000) invalid();
-    rows.push(Array.from({length:width},(_,i)=>quote(cells[i]||'')).join(','));
+    // Keep gaps so errors refer to the actual Excel row even after blank lines.
+    const line=row.hasAttribute('r')?Number(row.getAttribute('r')):rows.length+1;
+    if (cells.length>width || ++used>1001 || !Number.isInteger(line) || line<=rows.length || line>10000) invalid();
+    rows[line-1]=Array.from({length:width},(_,i)=>quote(cells[i]||'')).join(',');
   }
   return rows.join('\n');
 }

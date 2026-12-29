@@ -511,24 +511,46 @@ function issuedPanel(teacher = false) {
     <p>${teacher ? '선생님' : '학생'}에게 본인의 비밀번호를 개별로 전달하세요. 이 화면을 닫으면 다시 조회할 수 없습니다.</p>
     <div class="credential-list"><table class="account-table"><thead><tr><th>${teacher ? '교사 아이디' : '학생 아이디'}</th><th>이름</th><th>임시 비밀번호</th></tr></thead><tbody>
     ${issuedCredentials.map(s => `<tr><td>${h(s.id)}</td><td>${h(s.name)}</td><td><code>${h(s.password)}</code></td></tr>`).join('')}</tbody></table></div>
-    <button class="btn btn-primary" data-dismiss>전달 완료 · 닫기</button></section>`;
+    <div class="roster-buttons">${issuedCredentials.length>1?'<button type="button" class="btn btn-outline" data-ticket-export>발급표 CSV 다운로드</button>':''}
+    <button class="btn btn-primary" data-dismiss>전달 완료 · 닫기</button></div></section>`;
 }
 
+const rosterPreviews=new WeakMap();
 function importPage(teacher) {
   if (issuedCredentials.length) return issuedPanel(teacher);
+  if(workspace.yearPending)return '<section class="panel journal-panel"><h2>학년도 시작이 먼저 필요합니다</h2><p>새 학년도 명단 확정 후 추가 계정을 등록할 수 있습니다.</p><button data-panel="placement" class="btn btn-primary">학년도 시작·종료</button></section>';
   const subject = teacher ? '교사' : '학생';
-  const idLabel = teacher ? '교사 아이디' : '학번';
   const columns = teacher ? ['교사아이디','이름','담당반','교과목'] : ['학번','이름','학년','반','번호','연락처'];
   const role = teacher ? 'teacher' : 'student';
-  return `<div class="import-layout"><section class="panel journal-panel"><h2>${subject} 명단 양식</h2>
-    <p>첫 줄의 열 이름을 유지하고 둘째 줄부터 ${subject} 한 명씩 붙여 넣으세요. ${idLabel}로 로그인합니다.</p>
+  return `<div class="import-layout">
+    <section class="panel journal-panel roster-template"><h2>1. ${subject} 명단 준비</h2>
+    <p>첫 줄은 그대로 두고 둘째 줄부터 한 명씩 붙여 넣으세요. 수식은 값으로 붙여 넣으세요.</p>
     <div class="sample-sheet">${columns.map(c => `<span>${c}</span>`).join('')}</div>
-    ${teacher ? '<p class="field-help">교사아이디는 영문 또는 숫자로 시작하는 1~64자입니다. 담당반은 학생 명단과 같은 이름으로 입력하세요. 여러 반은 <strong>1학년 1반 | 1학년 2반</strong>, 여러 과목은 <strong>국어 | 독서</strong>처럼 같은 칸에서 | 로 구분하세요. 담당 반과 교과목은 비워도 됩니다. 담당 반에는 학급 활동 개설 권한이 생기며 다른 교사의 제출물 검토는 별도 지정이 필요합니다. 담임·학년부장 권한은 ‘교사 권한’에서 지정하세요.</p>'
-      : '<p class="field-help">신입생 가나다순 아이디는 ‘입학·진급’에서 발급하세요. 이 양식은 학번 열의 값을 고정 아이디로 등록합니다. 학번과 연락처 열을 텍스트로 지정하면 앞자리 0이 유지됩니다. 연락처는 비워도 됩니다.</p>'}
-    <a href="api/${role}-template.csv" download class="btn btn-outline">${icons.download} CSV 양식 다운로드</a></section>
-    <form id="import-${role}s" class="panel journal-panel"><h2>명단 업로드</h2><div class="field"><label>작성한 CSV 파일<input type="file" name="file" accept=".csv,text/csv" required></label></div>
-    <p>등록하면 한 사람마다 8자리 임시 비밀번호가 발급됩니다. 중복이나 오류가 있으면 표시된 행을 고쳐 다시 올리세요.</p>
-    <button class="btn btn-primary">${subject} 일괄 등록</button><p class="form-message" role="status"></p></form></div>`;
+    <div class="roster-buttons"><a href="api/admin/${role}-template.xlsx" download class="btn btn-outline">${icons.download} 엑셀 양식</a>
+    <a href="api/${role}-template.csv" download class="btn btn-outline">CSV 양식</a></div>
+    ${teacher ? '<p>담당반과 교과목은 선택입니다. 여러 개는 <b>1-1 | 1-2</b>, <b>국어 | 독서</b>처럼 구분하세요. 담당반은 학급 활동을 운영할 반입니다. 담임과 학년부장은 <button type="button" data-panel="roles" class="ed-link">교사 권한</button>에서 지정하세요.</p>'
+      : '<p>학번은 졸업할 때까지 쓸 로그인 아이디입니다. 학번과 연락처 앞의 0이 사라지지 않도록 텍스트로 붙여 넣으세요. 연락처는 비워도 됩니다.</p>'}
+    <aside class="roster-route">${teacher?'전체 학생 명단과 업무분장을 함께 적용하려면':'신입생 아이디를 가나다순으로 발급하거나 기존 학생을 진급시키려면'} <button type="button" data-panel="placement" class="ed-link">학년도 관리로 이동 →</button></aside></section>
+    <form id="import-${role}s" class="panel journal-panel roster-upload"><h2>2. 명단 확인 후 등록</h2>
+    <div class="field"><label>신규 ${subject} 명단 · XLSX 또는 CSV<input type="file" name="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label></div>
+    <p>한 번에 최대 1,000명까지 확인합니다. 미리보기 단계에서는 계정을 만들지 않습니다.</p>
+    <div data-roster-preview></div>
+    <button type="submit" class="btn btn-primary">명단 미리보기</button><p class="form-message" role="status"></p></form></div>`;
+}
+
+function reviewRoster(form,csv,rows,teacher) {
+  const rooms=new Set(rows.flatMap(row=>row.rooms));
+  const without=rows.filter(row=>!row.rooms.length).length;
+  const result=form.querySelector('[data-roster-preview]');
+  result.innerHTML=`<div class="roster-tally" tabindex="-1"><strong>${teacher?'교사':'학생'} ${rows.length}명</strong> · ${teacher?'담당 ':''}${rooms.size}개 학급${without?' · 담당반 없음 '+without+'명':''}</div>
+    <label class="roster-lookup">명단에서 찾기<input type="search" name="query" data-roster-query placeholder="이름, 아이디, 학급 검색" autocomplete="off"></label>
+    <small role="status" data-roster-found>등록 대상은 전체 명단입니다.</small>
+    <div class="sch-scroll roster-inspect" tabindex="0" aria-label="등록할 계정 미리보기"><table><thead><tr><th>이름 · 아이디</th><th>${teacher?'담당반':'학급 · 번호'}</th>${teacher?'<th>교과목</th>':''}</tr></thead>
+    <tbody>${rows.map(a=>`<tr><td>${h(a.name)}<br><small>${h(a.id)}</small></td><td>${h(a.rooms.join(', ')||'—')}${teacher?'':' '+a.number+'번'}</td>${teacher?`<td>${h(a.subjects.join(', ')||'—')}</td>`:''}</tr>`).join('')}</tbody></table></div>
+    <p>등록하면 개인별 8자리 임시 비밀번호를 한 번만 표시합니다. 첫 로그인 때 변경해야 합니다.</p>`;
+  rosterPreviews.set(form,csv);
+  form.querySelector('[type=submit]').textContent=rows.length+'명 계정 등록';
+  result.firstElementChild.focus();
 }
 
 let accountSummary=null;
@@ -606,6 +628,12 @@ function accountsPage() {
 }
 
 async function readRosterFile(file) {
+  if(file?.name.toLowerCase().endsWith('.xlsx')){
+    await loadAsset('placement-ui.js');
+    const csv=await placementSheet(file);
+    if(new Blob([JSON.stringify({csv})]).size>95*1024)throw Error('읽은 명단이 큽니다. 여러 파일로 나누어 올려 주세요.');
+    return csv;
+  }
   if (!file?.size || file.size > 96 * 1024) throw new Error('96KB 이내의 CSV를 선택하세요. 큰 명단은 여러 파일로 나누어 주세요.');
   const bytes = await file.arrayBuffer();
   let csv;
@@ -614,7 +642,7 @@ async function readRosterFile(file) {
     try { csv = new TextDecoder('euc-kr',{fatal:true}).decode(bytes); }
     catch { throw new Error('CSV를 UTF-8 형식으로 저장한 뒤 다시 올려 주세요.'); }
   }
-  if (new Blob([JSON.stringify({csv})]).size > 96 * 1024) throw new Error('명단이 큽니다. 여러 파일로 나누어 올려 주세요.');
+  if (new Blob([JSON.stringify({csv})]).size > 95 * 1024) throw new Error('명단이 큽니다. 여러 파일로 나누어 올려 주세요.');
   return csv;
 }
 
@@ -657,6 +685,120 @@ async function downloadUsagePdf(button) {
   }
 }
 
+// Keep the task index local to the current role. Links use normal menu
+// navigation so permissions and unsaved-work checks remain in force.
+function taskIndex(){
+  const role=workspace.user.role,teacher=role==='teacher',admin=role==='admin';
+  const descriptions={
+    dashboard:'학교 현황 · 학년도 준비 · 미배정 확인', accounts:'이름·학번 검색 · 비밀번호 초기화 · 계정 중지·삭제',
+    structure:'학년도와 학급 수 변경',roles:'담임 및 학년부장 배정 · 겸임 교사 지정',
+    placement:'전체 학생 명단 HWP · 교사 업무분장 HWP/PDF · 학년도 시작·종료 · 보관함',
+    courses:admin?'시간표 엑셀 · 교과별 반편성 · 이동수업 ZIP · 원반 매칭':'수업반별 자료 수합 · 제출 검토 · 교과세특 AI 작성 · 저장본 CSV',
+    usage:'교육청 보고용 PDF · 참여율 · 사용량 통계',audit:'계정 및 개인정보 접근 이력',
+    import:'학생 명단 엑셀·CSV · 고정 아이디 발급', 'import-teachers':'교사 명단 엑셀·CSV · 담당반과 교과목 등록',
+    issue:'학생 또는 교사 한 명 추가',ai:admin?'학교 공용 API 키와 모델 설정':'교사 개인 API 키와 모델 설정',
+    annual:'학생별 연간 기록 · 관찰 기록 · 자율·진로·행발 AI 초안 · 저장 이력과 내려받기',
+    grade:'학급별 참여율 · 학년 학생부 · 교과세특 읽기 전용',
+    programs:'신청자 선발 · 명단 확정 · 중간·최종 보고서 검토와 보완 요청 · 활동 삭제',
+    create:'학생 검색 · 선착순 모집 · 선발 · 마감일 · 추가 질문',
+    activities:teacher?'학급 활동 피드백 · 공동 검토자 지정':'보고서 임시 저장 · 파일 첨부 · 제출과 재제출',
+    records:teacher?'학급 기록 CSV · 학생별 근거 JSON':'내 제출 내역과 선생님 피드백',
+    calendar:teacher?'진행 중인 활동 마감 일정':'참여가 확정된 활동 · 마감일 · 제출 완료 숨기기',
+    discover:'모집 중인 활동 · 신청 결과와 확정 대기',notices:'읽지 않은 알림과 기한 확인',profile:'내 정보 · 비밀번호 변경'
+  };
+  const tabs=schoolUI.tabs();
+  const tasks=tabs.map(([id,label,icon])=>({id,label,icon,note:descriptions[id]||''}));
+  function add(id,label,note,jump){
+    const tab=tabs.find(t=>t[0]===id);
+    if(tab)tasks.push({id,label,note,jump,icon:tab[2]});
+  }
+  if(admin)add('placement','지난 학년도 보관함','종료 학년도 보관 기록 CSV 내려받기','archive');
+  if(admin&&!workspace.yearPending){
+    add('placement','신입생 등록','가나다순 아이디 자동 발급 · 입학 명단 엑셀 양식','intake');
+    add('placement','진급 반배정표','기존 아이디 유지 · 학년·반·번호 일괄 변경','promote');
+    add('placement','배정 확인·확정','진급 대상과 배정안 검토','review');
+    add('usage','교사별 활동','선생님별 활동 개설과 제출 현황','usage-teachers');
+    add('usage','AI 사용량·비용','교사별 토큰과 예상 비용 · 공용·개인 키 구분','usage-ai');
+  }
+  if(teacher){
+    add('grade','담임 활용 현황','학년별 담임 관찰 및 학생부 작성 현황','grade-work');
+    add('grade','학년 활동 목록','담당 학년 교사별 활동 참여와 보고서','grade-activities');
+    add('profile','활동 휴지통','삭제한 활동 복원','trash');
+    add('profile','담당 교과목 관리','과목 선택·추가·제거','subjects');
+    if(workspace.rooms?.length)add('create','담당 반 전체 활동','학급 학생이 한 번 작성하는 기한 없는 활동','homeroom');
+  }
+  return tasks;
+}
+
+function findTasks(){
+  const tasks=taskIndex(),dialog=document.createElement('dialog');
+  dialog.className='task-finder';
+  dialog.setAttribute('aria-labelledby','finder-title');
+  dialog.innerHTML=`<div class="finder-heading"><h2 id="finder-title">업무 찾기</h2>
+    <button type="button" class="ed-link" data-finder-close>닫기</button></div>
+    <label class="finder-search">${icons.search}<input type="search" aria-label="업무나 메뉴 검색" placeholder="업무나 메뉴 이름을 입력하세요" maxlength="60" autocomplete="off" autofocus></label>
+    <p role="status"></p><div class="finder-list"></div>`;
+  const input=dialog.querySelector('input'),list=dialog.querySelector('.finder-list');
+  const normalize=v=>v.normalize('NFC').toLowerCase().replace(/[^a-z0-9가-힣]/g,'');
+  function filter(){
+    const q=normalize(input.value);
+    // Prioritize exact menu matches, then actions, then descriptions.
+    const matches=tasks.filter(row=>normalize(row.label+row.note).includes(q));
+    if(q){
+      const score=row=>{
+        const label=normalize(row.label);
+        return label===q?4:label.startsWith(q)?3:label.includes(q)?2:1;
+      };
+      matches.sort((a,b)=>score(b)-score(a));
+    }
+    dialog.querySelector('p').textContent=matches.length?'내 권한으로 열 수 있는 업무 '+matches.length+'개':'일치하는 업무가 없습니다. 다른 단어로 검색해 보세요.';
+    list.innerHTML=matches.map(row=>`<button type="button" data-panel="${row.id}" data-jump="${row.jump||''}">
+      ${icons[row.icon]}<span><b>${h(row.label)}</b><small>${h(row.note)}</small></span>${icons.next}</button>`).join('');
+    list.scrollTop=0;
+  }
+  input.addEventListener('input',filter);
+  input.addEventListener('keydown',e=>{
+    if(e.isComposing)return;
+    if(e.key==='Enter'){e.preventDefault();list.querySelector('button')?.click();}
+    if(e.key==='ArrowDown'){e.preventDefault();list.querySelector('button')?.focus();}
+  });
+  dialog.addEventListener('click',e=>{
+    if(e.target===dialog||e.target.closest('[data-finder-close]')){dialog.close();dialog.remove();}
+    else if(e.target.closest('button[data-panel]'))dialog.close();
+  });
+  dialog.addEventListener('cancel',()=>dialog.remove());
+  root.querySelectorAll('.task-finder').forEach(d=>d.remove());
+  root.append(dialog);filter();dialog.showModal();
+}
+
+async function jumpToTask(target,jump){
+  if(!jump||target!==panel||!workspace||workspace.passwordChangeRequired)return;
+  if(target==='accounts'&&workspace.user.role==='admin'&&jump.startsWith('teacher-room:')){
+    const id=jump.slice('teacher-room:'.length);
+    if(!workspace.accounts.some(a=>a.id===id&&a.role==='teacher'&&!a.paused))return;
+    editingAccount=id;render();root.querySelector('#assign-rooms select')?.focus();return;
+  }
+  if(target==='placement'&&jump==='archive'){
+    await placementUI.action('year');
+    const heading=root.querySelector('[data-year-archive]');
+    heading?.focus({preventScroll:true});heading?.scrollIntoView({block:'center'});return;
+  }
+  if(target==='placement'&&!workspace.yearPending&&['intake','promote','review'].includes(jump)){
+    await placementUI.action(jump);
+  }else if((target==='grade'&&['grade-work','grade-activities'].includes(jump))||
+           (target==='usage'&&['usage-teachers','usage-ai'].includes(jump))){
+    const action=root.querySelector('[data-do="'+jump+'"]');
+    if(action)await schoolUI.action(action);
+  }else if(target==='create'&&jump==='homeroom'&&workspace.rooms.length){
+    schoolUI.pickKind('class');render();
+  }else if(target==='profile'){
+    const section=root.querySelector(jump==='trash'?'[data-plan-trash]':'[data-plan-form="subjects"]');
+    if(section){section.tabIndex=-1;section.focus({preventScroll:true});section.scrollIntoView({block:'center'});}
+    return;
+  }
+  if(target===panel)root.querySelector('h1')?.focus({preventScroll:true});
+}
+
 function render() {
   if(document.hidden) conceal();
   if (workspace.passwordChangeRequired) {
@@ -670,7 +812,7 @@ function render() {
   if (!tabs.some(t => t[0] === panel)) panel = admin?'dashboard':tabs[0][0];
   const heading=schoolUI.heading();
   const refreshButton='<button id="refresh" class="btn btn-outline">새로고침</button>';
-  const pageActions=panel==='dashboard'
+  const pageActions=panel==='dashboard'&&!workspace.yearPending
     ? `<div class="dash-actions">${refreshButton}${usagePdfButton()}<button type="button" data-panel="accounts" class="btn btn-primary">${icons.users} 계정 관리</button></div>`
     : refreshButton;
   const title = editingAccount && panel === 'accounts' ? '계정 정보 수정' : tabs.find(t => t[0] === panel)[1];
@@ -678,11 +820,12 @@ function render() {
     <div class="signed-in-card"><div class="signed-in-person"><span class="avatar">${h(workspace.user.name[0])}</span>
     <span><b>${h(workspace.user.name)}</b><small>${admin ? '관리자 · v'+uiVersion : teacher ? schoolUI.roleName() : '학생'}</small></span></div>
     <button id="logout" class="btn btn-outline signout-button">로그아웃</button></div>
-    <nav class="nav-list">${tabs.map(([id,label,icon]) => `<button data-panel="${id}" class="nav-link ${panel === id ? 'active' : ''}"><span class="nav-icon">${icons[icon]}</span>${label}</button>`).join('')}</nav>
+    <nav class="nav-list">${tabs.map(([id,label,icon]) => `<button data-panel="${id}" aria-current="${panel===id?'page':'false'}" class="nav-link ${panel === id ? 'active' : ''}"><span class="nav-icon">${icons[icon]}</span>${label}</button>`).join('')}</nav>
     </aside><button type="button" class="nav-dismiss" aria-label="메뉴 닫기"></button><main class="main-area"><header class="topbar"><div class="topbar-left"><button class="mobile-menu" id="menu" aria-label="메뉴 열기">${icons.menu}</button><span class="crumb">${h(document.title)} / ${title}</span></div>
+    <button type="button" class="find-tasks" aria-label="업무 찾기" title="업무 찾기" aria-haspopup="dialog">${icons.search}<span>업무 찾기</span></button>
     ${admin?'':plannerUI.bell()}<span class="year-pill">${workspace.school.year}학년도</span><button type="button" id="return-home" class="return-home" aria-label="시작 화면으로 돌아가기" title="시작 화면으로 돌아가기">${icons.home}<span>시작 화면</span></button></header><div class="main-content">
     ${workspace.trial?'<div class="year-banner">시험 공간 · 운영 자료와 분리됨 '+(workspace.trialAI&&workspace.user.role!=='student'?'· 외부 AI 허용 · 가상 자료만 사용 ':'')+'<a href="../">운영 화면으로</a></div>':''}
-    ${admin&&workspace.yearPending&&panel!=='placement'?'<div class="year-banner">새 학년도 명단을 등록할 차례입니다. <button class="ed-link" data-panel="placement">학년도 시작</button></div>':''}
+    ${admin&&workspace.yearPending&&!['placement','dashboard'].includes(panel)?'<div class="year-banner">새 학년도 명단을 등록할 차례입니다. <button class="ed-link" data-panel="placement">학년도 시작</button></div>':''}
     <div class="page-heading"><div><h1 tabindex="-1">${heading.title||title}</h1><p>${heading.subtitle||schoolUI.description[panel] || ({accounts:'등록된 학생과 교사를 찾고, 반 배정과 계정 사용 여부와 비밀번호를 관리합니다.',import:'학생 명단으로 학급과 계정을 한 번에 등록합니다.','import-teachers':'교사 계정과 담당 반·교과목을 한 번에 등록합니다.',issue:'교사와 학생에게 학교 계정을 개별로 발급합니다.',activities:teacher?'담당 반의 제출 기록을 읽고 피드백을 남기세요.':'참여한 활동을 골라 내가 한 일과 배운 점을 적으세요.',records:teacher?'확정 기록을 CSV로 받거나 학생을 선택해 과제물이 연결된 세특 근거 자료를 받으세요.':'내가 작성한 기록과 선생님의 피드백을 확인하세요.',new:'학생들이 기록할 활동과 참여 학급을 지정하세요.'})[panel]}</p></div>${pageActions}</div>
     ${schoolUI.view(panel) || (panel === 'accounts' ? accountsPage() : ['import','import-teachers'].includes(panel) ? importPage(panel === 'import-teachers') : panel === 'issue' ? issueAccountPage() : panel === 'activities' ? activityPage(teacher) : panel === 'new' ? newActivity() : recordsPage(teacher))}
     </div></main></div>`;
@@ -838,7 +981,7 @@ root.addEventListener('submit', async event => {
   }
   const subjects = data.subjects?.trim() ? data.subjects.split('|') : [];
   const bulkImport = form.id === 'import-students' || form.id === 'import-teachers';
-  const controls = [...form.querySelectorAll(form.id === 'record' ? 'button:enabled, input:enabled, select:enabled, textarea:enabled' : 'button:enabled')];
+  const controls = [...form.querySelectorAll(form.id === 'record'||bulkImport ? 'button:enabled, input:enabled, select:enabled, textarea:enabled' : 'button:enabled')];
   form.dataset.submitting="true";
   controls.forEach(el => el.disabled = true);
   try {
@@ -880,8 +1023,20 @@ root.addEventListener('submit', async event => {
     } else if (bulkImport || form.id === 'reset-student') {
       issuing = true;
       const message = form.querySelector('.form-message');
+      const epoch=sessionEpoch;
+      if(bulkImport&&!rosterPreviews.has(form)){
+        message.textContent='아이디와 학급 배정을 확인하고 있습니다.';
+        const csv=await readRosterFile(data.file);
+        if(epoch!==sessionEpoch||!form.isConnected)return;
+        const {rows}=await api('admin/'+form.id,{csv,preview:true,year:workspace.school.year});
+        if(epoch!==sessionEpoch||!form.isConnected)return;
+        reviewRoster(form,csv,rows,form.id==='import-teachers');
+        message.textContent='';
+        return;
+      }
       message.textContent = '임시 비밀번호를 발급하고 있습니다. 이 화면에서 기다려 주세요.';
-      const result = bulkImport ? await api('admin/' + form.id,{csv:await readRosterFile(data.file)}) : await api('admin/reset-'+workspace.accounts.find(a=>a.id===resetTarget).role,{id:resetTarget});
+      const result = bulkImport ? await api('admin/' + form.id,{csv:rosterPreviews.get(form),year:workspace.school.year}) : await api('admin/reset-'+workspace.accounts.find(a=>a.id===resetTarget).role,{id:resetTarget});
+      if(epoch!==sessionEpoch||!form.isConnected)return;
       issuedCredentials = result.issued;
       resetTarget = '';
       render();
@@ -926,7 +1081,22 @@ root.addEventListener('submit', async event => {
   finally { delete form.dataset.submitting; issuing = false; controls.forEach(el => el.disabled = false); }
 });
 
+root.addEventListener('keydown',event=>{
+  if(event.key==='Enter'&&event.target.matches('[data-roster-query]'))event.preventDefault();
+});
 root.addEventListener('input', event => {
+  if(event.target.matches('[data-roster-query]')){
+    const box=event.target.closest('[data-roster-preview]');
+    const q=event.target.value.toLowerCase().replace(/\s/g,'');
+    let n=0;
+    for(const row of box.querySelectorAll('tbody tr')){
+      row.hidden=!row.textContent.toLowerCase().replace(/\s/g,'').includes(q);
+      if(!row.hidden)n++;
+    }
+    box.querySelector('.roster-inspect').scrollTop=0;
+    box.querySelector('[data-roster-found]').textContent=(q?'검색 결과 '+n+'명 · ':'')+'등록 대상은 전체 명단입니다.';
+    return;
+  }
   if(event.target.form?.id==='account-state'){
     const message=event.target.form.querySelector('.form-message');
     if(message.textContent) {
@@ -955,7 +1125,19 @@ root.addEventListener('input', event => {
     document.querySelector('#account-results').innerHTML = accountRows();
   }
 });
+// Selecting the same path again can produce a cancel event after a local edit.
+function invalidateRoster(event){
+  if(event.target.matches('#import-students input[type=file],#import-teachers input[type=file]')){
+    const form=event.target.form;
+    rosterPreviews.delete(form);
+    form.querySelector('[data-roster-preview]').replaceChildren();
+    form.querySelector('.form-message').textContent='';
+    form.querySelector('[type=submit]').textContent='명단 미리보기';
+  }
+}
+root.addEventListener('cancel',invalidateRoster,true);
 root.addEventListener('change',event => {
+  invalidateRoster(event);
   if (event.target.name==='categories'&&event.target.checked) {
     const set=workspace.areas;
     for (const el of event.target.form.querySelectorAll('[name=categories]')) {
@@ -1002,6 +1184,13 @@ root.addEventListener('click',async event => {
   const button = event.target.closest('button');
   if (!button || issuing) return;
   try {
+    if(button.classList.contains('find-tasks'))return findTasks();
+    if(button.hasAttribute('data-ticket-export')&&issuedCredentials.length){
+      if(!confirm('아이디와 임시 비밀번호가 포함됩니다. 본인에게만 개별 전달하고 발급표를 삭제하세요. 내려받을까요?'))return;
+      await loadAsset('year-ui.js');
+      if(button.isConnected&&issuedCredentials.length)yearUI.csv('임시비밀번호-발급표',[['이름','로그인 아이디','임시 비밀번호'],...issuedCredentials.map(a=>[a.name,a.id,a.password])]);
+      return;
+    }
     if (button.hasAttribute('data-usage-pdf')) return await downloadUsagePdf(button);
     if(button.dataset.adjacent){
       if(schoolUI.canLeave()) await schoolUI.adjacent(button.dataset.adjacent);
@@ -1069,7 +1258,7 @@ root.addEventListener('click',async event => {
     }
     else if (button.dataset.panel) {
       if (issuedCredentials.length && !confirm('임시 비밀번호를 다시 볼 수 없습니다. 전달을 마치고 이동할까요?')) return;
-      await navigate(button,button.dataset.panel);
+      if(await navigate(button,button.dataset.panel))await jumpToTask(button.dataset.panel,button.dataset.jump);
     }
     else if (button.dataset.activity) { selected = button.dataset.activity; studentFilter = ''; render(); }
     else if (button.dataset.open) {

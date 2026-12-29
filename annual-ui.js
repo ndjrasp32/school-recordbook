@@ -18,6 +18,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   const forget=r=>{for(const f of r.attachments||[]) documents.delete(f.id);};
   function fileActions(r) {
     if (!data.home || !available(r).length) return '';
+    if (!r.categories.some(a=>areas.includes(a))) return '<p class="ed-guidance">기타 활동은 학생부 AI 작성 근거에서 제외됩니다.</p>';
     if (!areas.includes(r.destination)) return '<p class="ed-guidance">학생부 영역을 배정하면 최종 보고서 본문을 선택할 수 있습니다.</p>';
     return `<div class="ed-files"><strong>AI 작성용 첨부 본문</strong>
       ${available(r).map(f=>`<div><span>${h(f.name)}</span>${button('document',documents.has(f.id)?'선택한 본문 확인':'본문 확인','btn btn-outline',`data-id="${h(f.id)}" ${generating||routing?'disabled':''}`)}</div>`).join('')}
@@ -194,7 +195,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
         const rows=e.reports||[],ids=eligible(e),some=ids.some(id=>picked.get(id)===e.destination);
         const multi=e.categories.length>1&&rows.some(r=>canPick(r)||available(r).length);
         const fileCount=rows.flatMap(included).length;
-        const fileHint=data.home&&rows.some(r=>available(r).length)?`<small class="doc-hint">${fileCount?'첨부 본문 '+fileCount+'개 선택됨':'첨부 본문 확인 가능'}</small>`:'';
+        const fileHint=data.home&&areas.includes(e.destination)&&rows.some(r=>available(r).length)?`<small class="doc-hint">${fileCount?'첨부 본문 '+fileCount+'개 선택됨':'펼쳐서 첨부 본문 선택'}</small>`:'';
         const state=rows.length===1?tag(rows[0].status):rows.length?`<span class="tag tag-blue">확정 ${rows.filter(r=>r.status==='approved').length}/${rows.length}</span>`:'<span class="tag tag-gray">미제출</span>';
         const name=e.note?'담임 관찰 기록':e.title;
         const action=data.home?`<div class="pick-side">${ids.length?`<input type="checkbox" name="entry" aria-label="${h(name)} 근거 선택" value="${h(e.id)}" ${ids.every(id=>picked.get(id)===e.destination)?'checked':some?'data-partial':''} ${routing||generating?'disabled':''}>`:''}</div>`:'';
@@ -218,11 +219,17 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   }
   function proofControls() {
     const b=buffer(area),g=grounds(area),reports=data.reports.filter(r=>r.categories.includes(area));
-    const hasEntries=reports.length||data.programs.some(p=>p.categories.includes(area))||data.observations.some(n=>n.area===area);
-    const hasExtra=reports.some(r=>r.status==='approved'&&hasAnswers(r));
+    const candidates=entries().filter(e=>e.destination===area||(!e.destination&&e.categories.includes(area)));
+    const hasExtra=reports.some(r=>r.destination===area&&r.status==='approved'&&hasAnswers(r));
+    const guide=g.n?'활동은 3개 안팎을 권장하며 개수 제한은 없습니다. 교사 평가도 함께 반영합니다.':
+      !candidates.length?'이 영역에 활동 기록이 없습니다.':
+      candidates.some(e=>eligible(e).length)?'연간 활동 기록에서 사용할 활동이나 관찰을 선택하세요.':
+      candidates.some(e=>!e.destination&&e.reports?.some(r=>r.status==='approved'))?'여러 영역에 해당하는 활동은 먼저 학생부 배정에서 한 영역을 정하세요.':
+      reports.some(r=>r.destination===area&&available(r).length)?'활동을 펼쳐 최종 보고서의 본문 확인을 누르고 필요한 구간을 선택하세요.':
+      hasExtra?'추가 질문과 답변을 포함한 후 활동을 선택하세요.':'아직 선택할 수 있는 확정 보고서가 없습니다. 담임 관찰 기록도 근거로 쓸 수 있습니다.';
     return `<div class="ed-proof">
       <div class="ed-row"><strong>${h(label(area))} 근거　활동 ${g.count}개 · 관찰 ${g.notes.length}건</strong>${g.n&&keys.length&&!generating&&!routing?link('preview-one','이 영역만 작성'):''}</div>
-      <div class="ed-guidance">${!hasEntries?'이 영역에 활동 기록이 없습니다.':!g.n?'연간 기록에서 사용할 활동이나 관찰을 선택하세요.':'활동은 3개 안팎을 권장하며 개수 제한은 없습니다. 교사 평가도 함께 반영합니다.'}</div>
+      <div class="ed-guidance">${guide}</div>
       ${hasExtra?`<label class="inline-check"><input type="checkbox" name="includeExtra" ${b.extra?'checked':''} ${generating?'disabled':''}>추가 질문과 답변도 포함</label>`:''}
       </div>`;
   }
@@ -266,12 +273,12 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       <div class="ed-over" role="alert" data-ed-warning>${warning(b.text)}</div>
       <p class="form-message" role="alert">${h(b.error||'')}</p>
       <div class="ed-row ed-foot"><div><span role="status" data-ed-status>${status()}</span>
-      ${button('undo','되돌리기','ed-link',(!changed(area)&&b.before===undefined)||b.saving?'hidden':'')} ${section(area)?.version>1?link('history','이전 저장본'):''}</div>
+      ${button('undo','되돌리기','ed-link',(!changed(area)&&b.before===undefined)||b.saving?'hidden':'')} ${section(area)?.version>1?link('history','저장 이력 · 이전 문장 복원'):''}</div>
       <button type="submit" class="btn btn-primary" ${b.saving||!changed(area)||!b.text.trim()||exceeds(b.text)?'disabled':''}>${h(short(area))} 저장</button></div></form>`;
   }
   function view() {
     return `<div class="ed-toolbar"><div>${sub('back','← 학급 명단')}<button class="ed-link ed-jump" type="button" data-do="ed-jump">학생부 작성 ↓</button></div>
-      <div>${link('json','확정 근거 JSON')}${sub('csv',icons.download+' 학생부 CSV')}</div></div>
+      <div>${link('json','확정 근거 JSON')}${sub('csv',icons.download+' 학생부 저장본 CSV')}</div></div>
       ${data.home?'<section class="batch-bar">'+batchBar()+'</section>':''}
       <section class="ed-spread"><div class="ed-list">${timeline()}</div><div class="ed-editor">${editor()}</div></section>
       <dialog class="q-modal annual-modal" aria-labelledby="ed-modal-title"></dialog>`;
@@ -338,7 +345,8 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
       for (const r of data.reports) if (idOf(r)===entry) {r.destination=next;forget(r);picked.delete(r.activity);}
       if (previous&&!grounds(previous).n) targets.delete(previous);
       if (next) {
-        if (filter&&filter!==next) {filter=next;area=next;}
+        if (filter) filter=next;
+        area=next;
         const ids=eligible(entries().find(r=>r.id===entry));
         if (ids.length) pick(ids,next,true);
       }
@@ -348,7 +356,13 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
   }
   function change(el) {
     if (el.name==='docPart') {updateDocumentSize();return;}
-    if (el.hasAttribute('data-ed-filter')) {filter=el.value;refreshList(true);return;}
+    if (el.hasAttribute('data-ed-filter')) {
+      filter=el.value;
+      if(areas.includes(filter)&&area!==filter){area=filter;redraw();}
+      refreshList(true);
+      root.querySelector('[data-ed-filter]')?.focus({preventScroll:true});
+      return;
+    }
     if (el.name==='allowRevision') return;
     if (el.name==='confirm') {modal().querySelector('[data-do=ed-generate]').disabled=!el.checked;return;}
     if (el.name==='draftIndex') {buffer(area).index=Number(el.value);redraw();return;}
@@ -417,7 +431,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
         if (!active()||!f.isConnected) return;
         data.observations.unshift(observation);
         modal().close();
-        filter=fields.area;refreshPicks();
+        filter=area=fields.area;redraw();refreshPicks();
         notify('관찰 기록을 저장했습니다.');
       } finally {f.elements.body.readOnly=false;}
       return;
@@ -538,6 +552,11 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active}) {
     else open(short(a)+' · 이전 저장본',`<p class="ed-caption">불러와도 현재 저장본은 유지됩니다. 검토 후 저장하면 새 버전이 됩니다.</p>${rows||'<p>이전 저장본이 없습니다.</p>'}${tail}`);
   }
   async function download(kind) {
+    if(kind==='csv'){
+      if(areas.some(a=>buffer(a).saving))return notify('저장이 끝난 뒤 내려받아 주세요.');
+      if(areas.some(a=>changed(a)||buffer(a).drafts.length)&&
+        !confirm('저장 전 문장과 미적용 초안은 CSV에 포함되지 않습니다. 마지막으로 저장한 내용만 내려받을까요?'))return;
+    }
     await privateDownload(kind==='json'?'evidence':'download',{student,room:data.student.room},
       kind==='json'?'확정근거.json':'학생부.csv',active);
   }
