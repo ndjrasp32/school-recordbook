@@ -24,10 +24,13 @@ const plannerUI=(()=>{
   const writable=r=>!r.done&&(r.revise||r.deadline>=workspace.planner.now);
   // Use the same personal, confirmed schedule as the calendar. An expired
   // intermediate round must not obscure an open final round or a return.
-  function nextRound(program) {
+  const actionText=r=>r.done?'제출 내역 보기':r.revise?'보완하기':!writable(r)?'마감 내역 보기':r.status==='draft'?'이어서 작성':'작성하기';
+  function roundAction(program) {
     const rows=workspace.planner.rows.filter(r=>r.program===program);
-    return (rows.find(writable)||rows.find(r=>r.done)||rows[0])?.activity||'';
+    const r=rows.find(writable)||rows.find(r=>r.done)||rows[0];
+    return r&&{activity:r.activity,label:r.label,action:actionText(r)};
   }
+  const nextRound=program=>roundAction(program)?.activity||'';
   function activityOrder() {
     const order=new Map(workspace.planner.rows.map((r,i)=>[r.activity,i]));
     const records=new Map(workspace.records.map(r=>[r.activity,r]));
@@ -55,7 +58,7 @@ const plannerUI=(()=>{
       <span class="plan-info"><span class="plan-time"><strong class="plan-status ${tone(r)}">${h(notice?r.notice:stamp(r))}</strong>
       ${r.deadline?`<time datetime="${h(r.deadline)}">${dateName(date)} (${weekday(date)}) ${h(r.deadline.slice(11))}</time>`:'<span>기한 없음</span>'}${notice&&r.unread?'<span class="plan-new">안 읽음</span>':''}</span>
       <b>${h(r.title)}</b><small>${h(r.label)}${detail?' · '+h(detail):''}</small></span>
-      <span class="plan-go">${teacher()?r.recruiting?'명단 조정':'제출 현황':r.done||(!r.revise&&r.phase==='past')?'기록 보기':r.revise?'보완하기':r.status==='draft'?'이어서 작성':'작성하기'} <i aria-hidden="true">›</i></span></button>`;
+      <span class="plan-go">${teacher()?r.recruiting?'명단 조정':'제출 현황':actionText(r)} <i aria-hidden="true">›</i></span></button>`;
   }
   function list(rows,notice=false) {
     if (rows.length) return rows.map(r=>row(r,notice)).join('');
@@ -87,18 +90,23 @@ const plannerUI=(()=>{
     const classwork=teacher()?[]:activityOrder().filter(a=>!a.program&&workspace.rooms.includes(a.room));
     const options=[['open','제출 기한'],['urgent','임박'+(teacher()?'':' · 보완')],['past','경과'],...teacher()?[]:[['done','완료']]];
     const first=filtered.find(writable);
-    const classTask=!first&&!day&&classwork.find(a=>!complete(workspace.records.find(r=>r.activity===a.id)));
     const corrections=workspace.planner.corrections||[];
+    const correction=!first&&!day&&corrections[0];
+    const classTask=!first&&!day&&!correction&&classwork.find(a=>!complete(workspace.records.find(r=>r.activity===a.id)));
     const pending=workspace.planner.pending||0;
+    const empty=!day&&!first&&!classTask&&!correction&&!workspace.planner.rows.length;
+    const classDraft=classTask&&workspace.records.some(r=>r.activity===classTask.id&&r.status==='draft');
     const due=first&&(first.revise?'보완 요청 · 다시 제출 가능':
       stamp(first)+' · '+dateName(first.deadline)+' '+first.deadline.slice(11)+'까지');
-    const summary=day?dateName(day)+' 작성할 보고서가 없습니다':rows.length&&rows.every(r=>r.done)?'기한이 있는 보고서를 모두 제출했습니다':
-      rows.some(r=>!r.done)?'남은 보고서의 기한이 지났습니다':'다가오는 제출 기한이 없습니다';
-    return `${teacher()?'':`<div class="next-work"><div><small>${first?h(due):classTask?'학급 활동 · 기한 없음':day?'선택한 날짜':'나의 제출 일정'}</small>
-      <b>${first?h(first.title+' · '+first.label):classTask?h(classTask.title):h(summary)}</b></div>
+    const summary=day?dateName(day)+' 작성할 보고서가 없습니다':empty?
+      (pending?'선생님이 명단을 확정하면 여기에 제출 일정이 표시됩니다.':'지금 제출할 보고서가 없습니다'):
+      workspace.planner.rows.some(r=>!r.done)?'남은 보고서의 기한이 지났습니다':'기한이 있는 보고서를 모두 제출했습니다';
+    return `${teacher()?'':`<div class="next-work"><div><small>${first?h(due):correction?'학급 활동 · 보완 요청':classTask?'학급 활동 · 기한 없음':day?'선택한 날짜':empty&&pending?'신청 완료':'나의 제출 일정'}</small>
+      <b>${first?h(first.title+' · '+first.label):correction?h(correction.title):classTask?h(classTask.title):h(summary)}</b></div>
       ${first?`<button class="btn btn-primary" data-plan="open" data-id="${h(first.activity)}">${first.revise?'보완하기':first.status==='draft'?'이어서 작성':'바로 작성'}</button>`:
-        classTask?`<button class="btn btn-primary" data-plan="classwork" data-id="${h(classTask.id)}">학급 활동 작성</button>`:''}
-      <button class="btn btn-outline" data-panel="discover">${pending?'신청 결과 · 확정 대기 '+pending+'건':'활동 신청 · 결과'}</button></div>`}
+        correction?`<button class="btn btn-primary" data-plan="open" data-id="${h(correction.activity)}">보완하기</button>`:
+        classTask?`<button class="btn btn-primary" data-plan="classwork" data-id="${h(classTask.id)}">${classDraft?'이어서 작성':'학급 활동 작성'}</button>`:''}
+      <button class="btn ${empty?'btn-primary':'btn-outline'}" data-panel="discover">${pending?'신청 결과 · 확정 대기 '+pending+'건':empty?'신청할 활동 찾기':'활동 신청 · 결과'}</button></div>`}
       ${corrections.length?`<section class="panel plan-list"><h2>학급 활동 보완 요청 ${corrections.length}건</h2>${list(corrections,true)}</section>`:''}
       <div class="plan-layout"><section class="panel plan-month" aria-label="월별 제출 일정">
       <div class="plan-head"><h2>${y}년 ${m}월</h2><div class="plan-move">
@@ -213,7 +221,7 @@ const plannerUI=(()=>{
         if (!exists) {render();return notify('일정이 바뀌었습니다. 목록을 다시 확인해 주세요.');}
         schoolUI.reset();studentFilter='';window.scrollTo(0,0);
         if (teacher()) {panel='programs';render();await schoolUI.loadProgram(item.program,id);root.querySelector('.plan-focus')?.scrollIntoView({block:'nearest',inline:'center'});}
-        else {panel='activities';selected=id;render();root.querySelector('#record')?.closest('section')?.scrollIntoView({block:'start'});}
+        else {panel='activities';selected=id;render();focusActivity();}
         return;
       }
       if (op==='unread'||op==='all-notices') onlyUnread=op==='unread';
@@ -279,5 +287,5 @@ const plannerUI=(()=>{
     if (id==='profile') return profile();
     return '';
   }
-  return {view,bell,activityOrder,nextRound,hideControl,removeButton,submit,action,start,reset,complete};
+  return {view,bell,activityOrder,nextRound,roundAction,hideControl,removeButton,submit,action,start,reset,complete};
 })();

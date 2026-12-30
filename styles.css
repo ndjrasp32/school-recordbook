@@ -1960,6 +1960,16 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 .edit-busy textarea[readonly],.edit-busy input[readonly] { background:#f4f6f8; }
 .edit-busy :is(button[type=submit],button:not([type])) { opacity:.55; cursor:not-allowed; }
 
+/* Keep the next action beside the report, including on a narrow screen. */
+.app-shell .annual-sheet .roster-scope {font-size:13px;color:#51647a;line-height:1.6;margin:0 0 12px}
+.report-tip,.report-followup {margin:8px 0 16px;line-height:1.55;font-size:14px;color:#394d60;word-break:keep-all;overflow-wrap:anywhere}
+.report-followup {display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 14px;background:#f3f6f9;border-radius:8px}
+.report-followup span {flex:1 1 230px}
+#record .report-error {margin:6px 0 0;color:#a21d39;font-size:14px;font-weight:600}
+#record textarea[aria-invalid=true] {border-color:#b62243}
+.journal-review {scroll-margin-top:95px}
+@media(max-width:560px){.report-followup button {width:100%}}
+
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

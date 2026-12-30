@@ -17,7 +17,7 @@ const schoolUI=(()=>{
     create:'활동 안내부터 학생에게 받을 보고서 질문까지 순서대로 설정하세요.',
     annual:'학생 이름을 눌러 연간 활동을 확인하고 관찰 기록과 학생부를 작성하세요.',
     grade:'학급을 누르면 반별 참여 현황을, 학생을 검색하면 개인별 기록을 볼 수 있습니다.',
-    discover:'활동 안내와 마감일을 확인하고 참여를 신청하세요.'
+    discover:'모집 중인 활동을 신청하거나 참여가 확정된 활동의 보고서를 확인하세요.'
   };
   const qs=o=>new URLSearchParams(o).toString();
   const get=(op,p)=>['search','annual','report','history','job'].includes(op)?api('school/'+op,p):api('school/'+op+'?'+qs(p));
@@ -88,6 +88,7 @@ const schoolUI=(()=>{
     return tabs;
   }
   function heading() {
+    if(panel==='create'&&state.createKind==='class')return {title:'학급 활동 만들기',subtitle:'활동 이름과 안내를 입력하고 참여 학급을 확인한 뒤 등록하세요.'};
     if(panel==='courses')return {subtitle:workspace.user.role==='admin'?'교사와 수강생을 학기별로 연결합니다. 결보강이나 교시 변경은 입력하지 않아도 됩니다.':'담당 수업반에서 자료를 수합하고 학생별 교과세특을 작성합니다.'};
     if (panel==='dashboard'&&workspace.dashboard) return {subtitle:h(workspace.dashboard.asOf)+' 기준 · 학교 전체 현황'};
     if (state.report) return {title:'보고서 검토',subtitle:'학생이 제출한 기록과 추가 답변을 확인하세요.'};
@@ -453,29 +454,38 @@ const schoolUI=(()=>{
     return `<div class="sch-line"><span class="tag tag-green">${activityArea(p)}</span><small>${p.grade?p.grade+'학년':'전교'} · ${modes[p.mode]}</small></div>
       <h2>${h(p.title)}</h2><p class="journal-text">${h(p.guide)}</p>`;
   }
+  function classReviewLink(){
+    if(!workspace.rooms.length&&!workspace.activities.some(a=>a.inherited))return '';
+    // Only reports already visible in this teacher's class review scope.
+    const n=workspace.records.filter(r=>r.status==='submitted').length;
+    return n?`<button type="button" class="btn btn-outline" data-panel="activities" data-jump="class-waiting">학급 제출 검토 · ${n}건</button>`:'';
+  }
   function programs() {
     if (state.detail) return detail();
     const all=workspace.programs;
     const list=state.waiting?all.filter(p=>p.waiting):all;
     const waiting=all.reduce((n,p)=>n+p.waiting,0);
+    const classroom=classReviewLink();
     return `<div class="sch-line"><div class="activity-counts"><strong>운영 활동 ${all.length}개</strong>
-      ${waiting||state.waiting?`<button type="button" class="btn btn-outline" aria-pressed="${!!state.waiting}" data-do="waiting">${state.waiting?'전체 활동 보기':'검토 대기 '+waiting+'건만 보기'}</button>`:'<span>검토 대기 없음</span>'}</div>${nav('create','+ 활동 개설')}</div>`+
+      ${waiting||state.waiting?`<button type="button" class="btn btn-outline" aria-pressed="${!!state.waiting}" data-do="waiting">${state.waiting?'전체 활동 보기':'검토 대기 '+waiting+'건만 보기'}</button>`:'<span>일반·교과 검토 대기 없음</span>'}${classroom}</div>${nav('create','+ 활동 개설')}</div>`+
       (list.length?table(['활동명 · 기록 영역','참여','선발 대기','검토 대기','최종 마감',''],list.map(p=>`<tr class="task-row program-list">
       <td><b>${h(p.title)}</b><br><small>${activityArea(p)} · ${p.grade?p.grade+'학년':'전교'} · ${modes[p.mode]}</small></td>
       <td data-label="참여">${p.recruiting?'후보 '+p.shortlisted:p.enrolled} / ${p.capacity}</td><td data-label="선발 대기">${p.recruiting?'명단 조정 중 · '+p.pending+'명':'—'}</td><td data-label="검토 대기"><span class="tag ${p.waiting?'tag-blue':'tag-gray'}">${p.waiting}건</span></td>
       <td data-label="마감">${when(p.finalDue)}</td><td>${button('program',p.recruiting?'참여 명단 확정':p.waiting?'보고서 검토 · '+p.waiting+'건':'명단과 제출 현황',p.id)} ${plannerUI.removeButton(p,'program')}</td></tr>`).join('')):
-      state.waiting?box('<h2>검토 대기 중인 보고서가 없습니다</h2><p>일반 활동과 교과 수업반에 새로 제출한 보고서가 여기에 표시됩니다.</p>'+(workspace.rooms.length||workspace.activities.some(a=>a.inherited)?nav('activities','학급 제출 검토'):'')):
+      state.waiting?box('<h2>일반·교과 활동에 검토할 보고서가 없습니다</h2><p>학생이 새로 제출한 보고서가 여기에 표시됩니다.</p>'+(!classroom&&(workspace.rooms.length||workspace.activities.some(a=>a.inherited))?nav('activities','학급 제출 검토'):'')):
       box('<h2>첫 활동을 개설하세요</h2><p>대회, 특강, 방과후수업처럼 여러 학급이 함께하는 활동을 운영할 수 있습니다. 직접 학생을 등록하거나 신청을 받아 보세요.</p>'));
   }
   function discover() {
     return (workspace.discovery||[]).map(p=>{
       const full=p.mode==='first'&&p.reserved>=p.capacity;
       const status={pending:'신청 접수 · 명단 확정 대기',accepted:'참여 확정',rejected:'미선발'}[p.state];
+      const next=p.state==='accepted'&&plannerUI.roundAction(p.id);
       return box(programHeader(p)+`<p>${h(p.teacher)} 선생님 · 활동일 ${h(p.day)} · 정원 ${p.capacity}명${p.mode==='first'&&p.reserved!==null&&!p.state?' (남은 자리 '+(p.capacity-p.reserved)+'명)':''}</p>
         <p>신청 마감 ${when(p.closes)} (한국 시간)${!p.state||p.state==='pending'?' · 담당 교사가 명단을 확정하고 활동을 시작하면 참여 학생에게 제출 일정이 열립니다.':''}</p>
         <div class="sch-line">${status?`<strong>${status}</strong>`:full?'정원 마감':button('apply','참여 신청',p.id,true)}
-        ${p.state==='accepted'?button('write','활동 기록 쓰기',p.id):''}</div>`);
-    }).join('')||box(empty('현재 신청할 수 있는 활동이 없습니다.'));
+        ${next?`<button type="button" class="btn btn-primary" data-plan="open" data-id="${h(next.activity)}">${h(next.label)} · ${next.action}</button>`:
+          p.state==='accepted'?nav('calendar','제출 일정 확인'):''}</div>`);
+    }).join('')||box('<h2>현재 모집 중인 활동이 없습니다</h2><p>선생님이 직접 배정한 활동과 교과 보고서는 제출 캘린더에서 확인하세요.</p>'+nav('calendar','제출 캘린더 보기'));
   }
   function picker(grade=0) {
     return `<div class="sch-picker"><div class="sch-search"><label>학급<select name="searchRoom">${opt('','전체 학급')}${opts(workspace.school.rooms.filter(r=>!grade||r.grade===grade).map(r=>r.room))}</select></label>
@@ -683,7 +693,8 @@ const schoolUI=(()=>{
     const links=`<div class="teacher-actions" aria-label="자주 하는 업무">
       <span>내 활동 바로가기</span>
       <div><button type="button" class="ed-link" data-panel="create">활동 개설</button>
-      <button type="button" class="ed-link" data-panel="programs" data-jump="waiting">보고서 검토${waiting?' '+waiting+'건':''}</button>
+      <button type="button" class="ed-link" data-panel="programs" data-jump="waiting">일반·교과 보고서 검토${waiting?' '+waiting+'건':''}</button>
+      ${classReviewLink()}
       ${workspace.hasCourses?'<button type="button" class="ed-link" data-panel="courses">교과세특</button>':''}</div></div>`;
     const toolbar=`<div class="annual-tools">
       <form data-school="roster" class="roster-filters">
@@ -693,7 +704,7 @@ const schoolUI=(()=>{
       <div class="annual-downloads">${gradeView?button('grade-activities','교사별 활동',parseInt(room,10))+button('grade-work','담임 활용 현황',parseInt(room,10)):''}<a class="btn btn-outline" data-bulk="${h(room)} · ${roster.length}명" href="${h(url)}" download>${icons.download} 학생부 CSV</a>
       <a class="btn btn-outline" data-bulk="${h(room)} · ${roster.length}명" href="${h(url)}&amp;kind=reports" download>${icons.download} 보고서 CSV</a></div></div>`;
     if (!state.roster) return box(toolbar+empty('명단을 불러오는 중입니다.'));
-    const summary=`<div class="annual-counts"><strong>${h(room)}</strong><span>학생 <b>${roster.length}명</b></span><span>참여 활동 <b>${sum(roster,'programs')}건</b></span><span>제출 보고서 <b>${sum(roster,'reports')}건</b></span><span>학생부 작성 <b>${sum(roster,'sections')} / ${roster.length*3}영역</b></span></div>`;
+    const summary=`<div class="annual-counts"><strong>${h(room)}</strong><span>학생 <b>${roster.length}명</b></span><span>일반 활동 참여 <b>${sum(roster,'programs')}건</b></span><span>제출 보고서 <b>${sum(roster,'reports')}건</b></span><span>학생부 작성 <b>${sum(roster,'sections')} / ${roster.length*3}영역</b></span></div>`;
     let body;
     if (all) {
       const g=parseInt(room,10);
@@ -702,16 +713,16 @@ const schoolUI=(()=>{
         return `<tr><td><button class="entry-link" type="button" data-do="room" data-id="${h(r.room)}">${r.grade}학년 ${r.num}반</button></td><td>${group.length}명</td><td>${sum(group,'programs')}건</td><td>${sum(group,'reports')}건</td>
           <td>${group.length?meter(sum(group,'sections'),group.length*3):'—'}</td><td>${button('room','학급 보기',r.room)}</td></tr>`;
       }).join('');
-      body=`<div data-grade-classes>${table(['학급','학생 수','참여 활동','제출 보고서','학생부 작성 영역',''],grouped)}</div>
+      body=`<div data-grade-classes>${table(['학급','학생 수','일반 활동 참여','제출 보고서','학생부 작성 영역',''],grouped)}</div>
         <div data-grade-hits hidden>${table(['학급 · 번호','이름','아이디','기록'],roster.map(s=>`<tr data-student-line="${h(searchText(s))}">
           <td>${h(shortRoom(s.room))} · ${s.number||'—'}</td><td>${h(s.name)}</td><td>${h(s.id)}</td><td>${button('student','기록 열기',s.id)}</td></tr>`).join(''))}
         <p data-no-results hidden>일치하는 학생이 없습니다.</p></div>`;
     } else {
-      body=roster.length?table(['번호','이름','아이디','참여 활동','제출 보고서','학생부 작성 영역',''],roster.map(s=>
+      body=roster.length?table(['번호','이름','아이디','일반 활동 참여','제출 보고서','학생부 작성 영역',''],roster.map(s=>
         `<tr data-student-line="${h(s.id+' '+s.name+' '+studentCode(s.room,s.number))}"><td>${s.number||'—'}</td><td><button class="entry-link" type="button" data-do="student" data-id="${h(s.id)}">${h(s.name)}</button><small class="seat-compact">${h(studentCode(s.room,s.number)||s.id)}</small></td><td>${h(s.id)}</td><td>${s.programs}개</td><td>${s.reports}건</td><td>${meter(s.sections,3)}</td><td>${button('student','기록 열기',s.id)}</td></tr>`).join(''))+
         '<p data-no-results hidden>일치하는 학생이 없습니다.</p>':empty('이 반에 등록된 학생이 없습니다.');
     }
-    return box(links+toolbar+summary+body,'annual-sheet '+(all?'grade-table':'class-table'));
+    return box(links+toolbar+summary+'<p class="roster-scope">보고서는 일반 활동과 학급 활동을 합산합니다. 교과세특은 제외합니다.</p>'+body,'annual-sheet '+(all?'grade-table':'class-table'));
   }
   function input(el) {
     if(el.hasAttribute('data-duty-query')){
@@ -1016,13 +1027,6 @@ const schoolUI=(()=>{
         catch(e) {if (e.status===409&&state===current) await loadProgram(id);throw e;}
         if (state===current) {await loadProgram(id);notify('명단이 확정되어 참여 학생에게 제출 일정을 공개했습니다.');}
       }
-      if (op==='write') {
-        await loadMenu('activities');
-        if(state!==current||!b.isConnected)return;
-        selected=plannerUI.nextRound(id);
-        if(!selected)return notify('현재 작성할 수 있는 회차가 없습니다. 제출 캘린더를 확인하세요.');
-        panel='activities';reset();render();
-      }
       if (['accept','reject','remove'].includes(op)) {
         const program=state.detail.program.id;
         if (op==='remove'&&!confirm('참여 명단에서 제외할까요?')) return;
@@ -1110,7 +1114,17 @@ const schoolUI=(()=>{
         const steps=[...values.getAll('middle'),data.finalDue].map(deadline=>({deadline}));
         const {id}=await post(op,{title:data.title,categories:values.getAll('categories'),day:data.day,subject:data.subject,guide:data.guide,
           grade:+data.grade,capacity:+data.capacity,mode:data.mode,closes:data.closes,steps,questions,fileMode:data.fileMode,students:data.mode==='direct'?[...state.picked.keys()]:[]});
-        if (state===current) {panel='programs';await refresh();if (state===current) await loadProgram(id);}
+        if (state===current) {
+          panel='programs';await refresh();
+          if (state===current) {
+            await loadProgram(id);
+            if(state===current&&state.detail?.program.id===id){
+              window.scrollTo(0,0);
+              root.querySelector('h1')?.focus({preventScroll:true});
+              notify(data.mode==='direct'?(state.detail.students.length?'활동을 개설하고 참여 학생에게 일정을 공개했습니다.':'활동을 개설했습니다. 참여 학생을 검색해 추가하세요.'):'신청을 받기 시작했습니다. 참여 명단을 확정하면 제출 일정이 공개됩니다.');
+            }
+          }
+        }
       } else if (op==='add') {
         const program=state.detail.program.id;
         await post('participants',{program,action:'add',students:[...state.picked.keys()]});
@@ -1129,6 +1143,9 @@ const schoolUI=(()=>{
         } else {
           const text=f.parentElement.querySelector('[data-school=revise]');
           if ([...text.querySelectorAll('textarea')].some(t=>t.value!==t.defaultValue)) throw Error('수정한 본문을 먼저 저장해 주세요.');
+          if(trigger.value==='returned'&&!payload.feedback?.trim()){
+            f.elements.feedback.focus();throw Error('보완할 내용을 학생에게 알려 주세요.');
+          }
           await api('review',{...payload,status:trigger.value});
           if (state===current) {
             if (state.detail) {

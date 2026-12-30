@@ -226,9 +226,11 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     const activity = {room:'1학년 1반',title:'환경 관찰',guide:'배운 점을 적어 보세요',category:'자율활동',day:'2027-05-03'};
     assert.equal((await request('api/activity',t,{...activity,day:'2027-02-28'})).status,400);
     assert.equal((await request('api/activity',t,{...activity,day:'2028-03-01'})).status,400);
-    assert.equal((await request('api/activity',t,activity)).status,200);
+    const created=await request('api/activity',t,activity);
+    assert.equal(created.status,200);
     const get = async cookie => (await request('api/workspace',cookie)).json();
     const id = (await get(s)).activities[0].id;
+    assert.deepEqual(await created.json(),{ok:true,id});
     assert.deepEqual((await get(other)).activities,[]);
     assert.deepEqual((await get(s)).roster,[]);
     const record = {activity:id,version:0,status:'draft',doing:'관찰',learning:'배움',next:''};

@@ -311,9 +311,32 @@ async function saveReport(payload, message) {
       await retryTransfer(error,++failures,message);
     }
   }
-  if (submitted&&workspace.planner.hideDone) selected='';
-  render();
+  if (submitted&&workspace.planner.hideDone) {
+    selected='';panel='calendar';plannerUI.reset();render();window.scrollTo(0,0);
+    root.querySelector('h1')?.focus({preventScroll:true});
+  } else {render();focusActivity();}
   notify(savedMessage);
+}
+
+function reportHint(mode) {
+  if(mode==='required')return '최종 보고서 파일을 꼭 첨부하세요. 아래 두 칸은 선택 사항입니다.';
+  if(mode==='none'||mode==='progress')return '‘내가 한 일’과 ‘배운 점’을 모두 적어 주세요.';
+  return '파일을 첨부하거나 ‘내가 한 일’과 ‘배운 점’을 모두 적어 주세요.';
+}
+
+// Match the server's file-or-text rule. A draft may be incomplete.
+function missingReportField(data,mode,hasFiles){
+  if(hasFiles)return;
+  if(mode==='required')return ['assignment-picker','최종 보고서 파일을 한 개 이상 첨부하세요.'];
+  if(!data.doing?.trim())return ['doing','내가 한 일을 적어 주세요.'];
+  if(!data.learning?.trim())return ['learning','배운 점과 새롭게 알게 된 점을 적어 주세요.'];
+}
+
+function clearReportError(form){
+  const invalid=form.querySelector('[aria-errormessage="report-error"]');
+  invalid?.removeAttribute('aria-invalid');
+  invalid?.removeAttribute('aria-errormessage');
+  form.querySelector('.report-error')?.remove();
 }
 
 function write(a) {
@@ -329,12 +352,15 @@ function write(a) {
     ${correcting?'<p class="notice">이전 반에서 제출한 기록입니다. 선생님이 요청한 내용을 보완해 다시 제출하세요.</p>':previousRoom ? '<p class="notice">이전 반에서 작성한 기록입니다. 열람만 할 수 있습니다.</p>' : ''}
     <div class="prompt-note"><b>활동 안내</b><div class="journal-text">${h(a.guide)}</div></div>
     ${r?.feedback ? `<div class="notice journal-text"><b>교사 피드백</b> ${h(r.feedback)}</div>` : ''}
+    ${locked?`<div class="report-followup"><span>${plannerUI.complete(r)?r.status==='approved'?'선생님이 기록을 확정했습니다.':'제출이 끝났습니다. 선생님이 보완을 요청하면 알림에서 다시 작성할 수 있습니다.':closed?'기한이 지나 제출할 수 없습니다. 제출이 필요하면 담당 선생님께 문의하세요.':'이 기록은 읽기만 가능합니다.'}</span>
+      <button type="button" class="btn btn-outline" data-panel="calendar">제출 캘린더 보기</button></div>`:''}
     <form id="record" ${locked?'':'data-copy="report"'} data-pupil="${h(workspace.user.id)}" data-questions="${a.questionVersion||0}" data-entry="${h(a.id)}" data-version="${r?.version || 0}" data-activity="${h(a.id)}">
+    ${locked?'':`<p class="report-tip">${r?.status==='draft'?'임시 저장한 내용입니다. 작성 후 제출 버튼을 눌러 주세요. ':''}${reportHint(a.fileMode)}</p>`}
     ${textarea('doing','내가 한 일',r?.doing,locked)}${textarea('learning','배운 점과 새롭게 알게 된 점',r?.learning,locked)}
     ${textarea('next','다음에 더 해보고 싶은 것 (선택)',r?.next,locked)}
     ${reportQuestions.fields(a.questions,r?.answers,locked)}
     ${attachmentField(r?.attachments || [], locked, a.fileMode)}
-    ${locked ? '' : '<div class="footer-actions"><button name="status" value="draft" class="btn btn-outline">임시 저장</button><button name="status" value="submitted" class="btn btn-primary">교사에게 제출</button></div>'}
+    ${locked?'':`<div class="footer-actions"><button name="status" value="draft" class="btn btn-outline">임시 저장</button><button name="status" value="submitted" class="btn btn-primary">${r?.reviewer?'보완 후 다시 제출':'교사에게 제출'}</button></div>`}
     </form></section>`;
 }
 
@@ -347,13 +373,14 @@ function teacherActivity(a) {
       <form id="class-reviewers" data-activity="${h(a.id)}"><p>이 활동에서만 제출 원문 열람, 확정, 보완 요청, 다운로드를 허용합니다.</p>
       ${a.peers.map(t=>`<label class="sch-chip"><input type="checkbox" name="reviewer" value="${h(t.id)}" ${a.reviewers.includes(t.id)?'checked':''}><span>${h(t.name)} · ${h(t.id)}</span></label>`).join('')}
       <button class="btn btn-outline">공동 검토자 저장</button></form></details>`:''}
-    ${plannerUI.removeButton(a,'classwork')}<div class="section-head"><h3>학생 기록</h3><span>${h(a.room)}</span></div>${students.map(s => {
+    ${plannerUI.removeButton(a,'classwork')}<div class="section-head"><h3>학생 기록</h3><span>${h(a.room)}</span></div>
+    <p class="report-tip">${!students.length?'이 학급에 학생이 보이지 않으면 관리자에게 학급 배정을 확인해 주세요.':submitted.size?'검토 대기 중인 학생의 이름을 눌러 보고서를 확인하세요.':'학생이 보고서를 제출하면 이름 옆에 ‘검토 대기’가 표시됩니다.'}</p>${students.map(s => {
       const r = workspace.records.find(row => row.activity === a.id && row.student === s.id);
       return `<details class="journal-review"><summary><strong>${h(s.name)}</strong> <small>${h(s.id)}</small> ${r ? tag(r.status) : '<span class="tag tag-gray">제출 전</span>'}</summary>
         ${r ? `<dl>${[['내가 한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['교사 피드백',r.feedback]].filter(([,v]) => v).map(([k,v]) => `<dt>${k}</dt><dd class="journal-text">${h(v)}</dd>`).join('')}</dl>
         ${r.attachments?.length ? '<h4>제출 과제물</h4>' + attachmentList(r.attachments) : ''}
         ${r.status === 'submitted' ? `<form class="review" data-copy="review" data-pupil="${h(s.id)}" data-entry="${h(a.id)}" data-activity="${h(a.id)}" data-student="${h(s.id)}" data-version="${r.version}">
-          ${textarea('feedback','교사 관찰·피드백',r.feedback)}<div class="footer-actions">
+          ${textarea('feedback','학생에게 보낼 의견 (보완 요청 시 필수)',r.feedback)}<div class="footer-actions">
           <button name="status" value="returned" class="btn btn-outline">보완 요청</button><button name="status" value="approved" class="btn btn-primary">기록 확정</button></div></form>` : ''}` : '<p>아직 제출된 기록이 없습니다.</p>'}
       </details>`;
     }).join('')}</section>`;
@@ -372,6 +399,14 @@ function refreshClassReviews(){
   }
 }
 
+function focusActivity() {
+  const section=root.querySelector('.write-layout>.journal-panel');
+  if(!section)return;
+  const title=section.querySelector('h2');
+  if(title){title.tabIndex=-1;title.focus({preventScroll:true});}
+  section.scrollIntoView({block:'start'});
+}
+
 function activityPage(teacher) {
   const statuses = new Map(), counts = new Map();
   for (const r of workspace.records) {
@@ -384,7 +419,7 @@ function activityPage(teacher) {
   const current = activities.find(a => a.id === selected) || activities[0];
   selected = current?.id || '';
   if (!current && !teacher && workspace.activities.length) return `<section class="panel empty-state"><h2>남은 보고서가 없습니다</h2><p>숨긴 기록은 언제든 다시 볼 수 있습니다.</p>${plannerUI.hideControl()}</section>`;
-  if (!current) return `<section class="panel empty-state"><h2>아직 등록된 활동이 없습니다</h2>${teacher ? '<button class="btn btn-primary" data-panel="create">활동 개설</button>' : '<button class="btn btn-outline" data-panel="discover">신청할 활동 찾기</button><p>활동에 참여하면 이곳에서 기록을 시작할 수 있어요.</p>'}</section>`;
+  if (!current) return `<section class="panel empty-state"><h2>아직 등록된 활동이 없습니다</h2>${teacher ? (workspace.rooms.length?'<p>담당 반 학생 모두에게 기한 없이 한 번씩 보고서를 받습니다.</p><button class="btn btn-primary" data-panel="create" data-jump="homeroom">학급 활동 만들기</button>':'<p>담당 학급이 지정되면 이곳에서 학급 보고서를 검토할 수 있습니다.</p>') : '<button class="btn btn-outline" data-panel="discover">신청할 활동 찾기</button><p>활동에 참여하면 이곳에서 기록을 시작할 수 있어요.</p>'}</section>`;
   return `<div class="write-layout"><section class="panel activity-list"><div class="activity-list-head"><strong>${teacher ? '담당 반 활동' : '참여 활동'}</strong><span>${activities.length}개</span></div>
      ${teacher?'':'<div class="plan-extra">'+plannerUI.hideControl()+'</div>'}<div class="activity-list-scroll">${activities.map(a => `<button data-activity="${h(a.id)}" class="activity-select-card journal-item ${a.id === selected ? 'selected' : ''}">${activityLabel(a)}${teacher ? `<small>검토 대기 ${waiting(a.id)}건</small>` : a.rejoining?'<span class="tag tag-gray">재참여 대기 · 읽기 전용</span>':a.former?'<span class="tag tag-gray">이전 수업 · 읽기 전용</span>':['submitted','approved'].includes(statusOf(a.id))?'<span class="tag tag-green">제출 완료</span>':tag(statusOf(a.id))}</button>`).join('')}</div></section>
     ${teacher ? teacherActivity(current) : write(current)}</div>`;
@@ -396,10 +431,11 @@ function newActivity() {
     <div class="field"><label>활동 이름<input name="title" required maxlength="160"></label></div>
     <div class="field"><label>참여 학급<select name="room">${options(workspace.rooms)}</select></label></div>
     <div class="field"><label>교과목 (선택)<select name="subject"><option value="">미지정</option>${options(workspace.subjects || [])}</select></label>
-      ${workspace.subjects?.length ? '' : '<small>담당 교과목은 관리자가 계정 정보에서 지정할 수 있습니다.</small>'}</div>
+      ${workspace.subjects?.length ? '' : '<small>교과목은 ‘내 계정’에서 추가할 수 있습니다. 지금은 미지정으로 등록해도 됩니다.</small>'}</div>
     ${categoryFields(workspace.categories)}
     <div class="field"><label>활동일<input type="date" name="day" min="${workspace.school.from}" max="${schoolUI.lastDay()}" value="${defaultActivityDay()}" required></label></div>
-    ${textarea('guide','활동 안내')}<button class="btn btn-primary">활동 등록</button></form>`;
+    <div class="field"><label>활동 안내<textarea name="guide" maxlength="4000" required placeholder="학생에게 어떤 경험을 적어야 할지 안내해 주세요."></textarea></label></div>
+    <button class="btn btn-primary">학급 활동 등록</button></form>`;
 }
 
 function handbookLabel(rules) {
@@ -774,7 +810,8 @@ function taskIndex(){
     waiting:'과제 확인 채점 보고서 확인하기 검토하기 피드백 쓰기 반려 승인 제출물 확인 제출 검토 미확인',
     courses:teacher?'교과 세특 작성 교과활동 만들기 수행평가 교과별 자료 수합 수강생 수업 과제 받기':'교과별 학생 명단 시간표 올리기',
     homeroom:'우리 반 전체 담임 반 학급 활동 만들기',
-    activities:teacher?'우리 반 제출물 확인 학급 보고서 검토':'과제물 올리기 보고서 쓰기 과제 제출',
+    activities:teacher?'우리 반 제출물 확인 학급 보고서 검토 학급 과제 확인':'과제물 올리기 보고서 쓰기 과제 제출 보완하기 수정하기',
+    discover:'동아리 신청 신청 결과 확인 참여 신청 모집 중인 활동 찾기',
     profile:'비번 바꾸기 비밀번호 바꾸기 암호 변경',subjects:'내 과목 바꾸기 담당과목 수정',
     trash:'삭제 활동 되살리기 복구',calendar:'마감 기한 제출 일정 달력',
     accounts:'비번 초기화 탈퇴 교사 찾기 학생 찾기 연락처 수정',roles:'담임 반 지정 학년 부장 권한 부여'
@@ -845,6 +882,15 @@ function findTasks(){
 
 async function jumpToTask(target,jump){
   if(!jump||target!==panel||!workspace||workspace.passwordChangeRequired)return;
+  if(target==='activities'&&jump==='class-waiting'&&workspace.user.role==='teacher'){
+    const review=root.querySelector('.journal-review:has(form.review)');
+    if(review){
+      review.open=true;
+      review.querySelector('summary').focus({preventScroll:true});
+      review.scrollIntoView({block:'start'});
+    }else notify('지금 검토를 기다리는 학급 보고서가 없습니다.');
+    return;
+  }
   if(target==='programs'&&jump==='waiting'){
     schoolUI.showWaiting();
     root.querySelector('h1')?.focus({preventScroll:true});return;
@@ -1049,8 +1095,20 @@ root.addEventListener('submit', async event => {
   if (form.id==='record') {
     const task=workspace.activities.find(a=>a.id===form.dataset.activity);
     try {
-      if (status==='submitted' && task.fileMode==='required' && !retainedIds(form).length && !pendingFiles.get(form)?.length)
-        throw new Error('최종 보고서에 파일을 한 개 이상 첨부하세요.');
+      clearReportError(form);
+      const missing=status==='submitted'&&missingReportField(data,task.fileMode,retainedIds(form).length||pendingFiles.get(form)?.length);
+      if(missing){
+        const [name,message]=missing;
+        const input=form.elements.namedItem(name);
+        const block=input.closest('.field,.assignment-field');
+        const error=document.createElement('p');
+        error.className='report-error';error.id='report-error';error.setAttribute('role','alert');error.textContent=message;
+        block.append(error);
+        input.setAttribute('aria-invalid','true');
+        input.setAttribute('aria-errormessage',error.id);
+        input.focus({preventScroll:true});block.scrollIntoView({block:'center'});
+        return;
+      }
       data.questionVersion=task.questionVersion||0;
       data.answers=reportQuestions.collect(form,values,task.questions,status==='submitted');
       if(status==='draft'&&!retainedIds(form).length&&!pendingFiles.get(form)?.length&&
@@ -1058,6 +1116,9 @@ root.addEventListener('submit', async event => {
         throw Error('저장할 내용이 없습니다. 글이나 답변을 입력하거나 파일을 첨부하세요. 기존 저장본은 유지됩니다.');
       for (const k of Object.keys(data)) if (k.startsWith('answer-')) delete data[k];
     } catch(error) {failed(error);return;}
+  }
+  if(form.matches('form.review')&&status==='returned'&&!data.feedback?.trim()){
+    form.elements.feedback.focus();notify('보완할 내용을 학생에게 알려 주세요.');return;
   }
   const subjects = data.subjects?.trim() ? data.subjects.split('|') : [];
   const bulkImport = form.id === 'import-students' || form.id === 'import-teachers';
@@ -1131,9 +1192,17 @@ root.addEventListener('submit', async event => {
       await api('admin/rooms', { id: target.id, name:data.personName, previousName:target.name, previousRooms: target.rooms, previousSubjects: target.subjects, rooms: values.getAll('room').filter(s=>s.trim()), subjects, profile:{number:data.seat,phone:data.phone}, previousProfile:{number:target.number,phone:target.phone} });
       editingAccount = '';
     } else if (form.id === 'activity') {
-      await api('activity',{...data,categories:values.getAll('categories')});
-      selected = '';
-      panel = 'activities';
+      const created=await api('activity',{...data,categories:values.getAll('categories')});
+      if(!form.isConnected)return;
+      selected=created.id;
+      studentFilter='';
+      panel='activities';
+      await refresh();
+      if(panel==='activities'&&selected===created.id){
+        focusActivity();
+        notify(data.room+'에 활동을 등록했습니다. 이 화면에서 제출물을 확인하세요.');
+      }
+      return;
     } else {
       const payload = { ...data, ...form.dataset, version: Number(form.dataset.version), status };
       if (form.id === 'record') {
@@ -1145,7 +1214,7 @@ root.addEventListener('submit', async event => {
       await api('review',payload);
     }
     await refresh();
-    notify('서버에 저장했습니다.');
+    notify(form.matches('form.review')?(status==='returned'?'학생에게 보완을 요청했습니다.':'보고서를 확정했습니다.'):'서버에 저장했습니다.');
   } catch (error) {
     const message = form.querySelector('.form-message');
     if (message) message.textContent = error.message;
@@ -1349,7 +1418,7 @@ root.addEventListener('click',async event => {
       if (issuedCredentials.length && !confirm('임시 비밀번호를 다시 볼 수 없습니다. 전달을 마치고 이동할까요?')) return;
       if(await navigate(button,button.dataset.panel))await jumpToTask(button.dataset.panel,button.dataset.jump);
     }
-    else if (button.dataset.activity) { selected = button.dataset.activity; studentFilter = ''; render(); }
+    else if (button.dataset.activity) { selected = button.dataset.activity; studentFilter = ''; render(); focusActivity(); }
     else if (button.dataset.open) {
       selected = button.dataset.open;
       studentFilter = button.dataset.student;
@@ -1358,6 +1427,12 @@ root.addEventListener('click',async event => {
       document.querySelector('.journal-review')?.setAttribute('open','');
     }
   } catch (error) { failed(error); }
+});
+
+root.addEventListener('input',event=>{
+  const field=event.target,form=field.form;
+  if(form?.id==='record'&&(field.hasAttribute('aria-errormessage')||field.id==='assignment-picker'||field.hasAttribute('data-drop-file')))
+    clearReportError(form);
 });
 
 // Recovery stays in the encrypted school database. Never cache a form in browser storage.
@@ -1385,7 +1460,9 @@ root.addEventListener('click',async event => {
       b.textContent=text;b.addEventListener('click',action);bar.append(b);
     }
     const initial=JSON.stringify(read());
-    const hint=kind==='report'?'작성 내용만 자동 보관 · 파일 첨부와 제출은 별도입니다.':'작성 내용은 7일간 자동 보관됩니다. 완료하려면 저장하세요.';
+    const hint=kind==='report'?'입력한 글은 자동 보관됩니다. 파일은 임시 저장하거나 제출할 때 올라갑니다.':
+      kind==='review'?'의견은 7일간 자동 보관됩니다. 학생에게 보내려면 보완 요청이나 기록 확정을 누르세요.':
+      '작성 내용은 7일간 자동 보관됩니다. 완료하려면 저장하세요.';
     let token='',busy=false,ready=false,timer,snapshot,blocked=false,restoring=false;
     let retries=0,retryTimer,uncertain,compare=false;
     function retry(error,operation){
@@ -1419,7 +1496,7 @@ root.addEventListener('click',async event => {
       try{
         const result=await send('put',{token,fields,retry:replay});
         uncertain=null;retries=0;token=result.token;
-        if(!snapshot)say(result.empty?'빈 보관본을 정리했습니다. 정식 저장본은 유지됩니다.':'자동 보관됨 · '+(kind==='report'?'제출 전입니다.':'최종 저장 전입니다.'));
+        if(!snapshot)say(result.empty?'빈 보관본을 정리했습니다. 정식 저장본은 유지됩니다.':'자동 보관됨 · '+(kind==='report'?'제출 전입니다.':kind==='review'?'학생에게 보내기 전입니다.':'최종 저장 전입니다.'));
       }catch(error){
         if(retry(error,flush))uncertain=fields;
         else fail(error);

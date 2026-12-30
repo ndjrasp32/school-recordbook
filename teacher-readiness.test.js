@@ -190,3 +190,43 @@ test('학생 캘린더가 선택 날짜와 보완 상태에 맞는 과제만 바
   workspace.activities.push({room:'가상 학급',title:'독서',id:'reading'});
   assert.match(top(),/data-plan="classwork" data-id="reading"/);
 });
+
+test('신청 결과의 버튼은 실제 열리는 회차와 제출 상태를 따른다',()=>{
+  const item={program:'topic',activity:'first',deadline:'2027-04-26T15:00',label:'중간 보고'};
+  const workspace={planner:{rows:[item],now:'2027-04-26T10:00'}};
+  const ui=vm.runInNewContext(source('planner-ui.js')+'\nplannerUI',{workspace});
+  const action=()=>ui.roundAction('topic').action;
+  assert.equal(ui.roundAction('unconfirmed'),undefined);
+  assert.equal(action(),'작성하기');
+  item.status='draft';assert.equal(action(),'이어서 작성');
+  workspace.planner.now='2027-04-26T15:01';assert.equal(action(),'마감 내역 보기');
+  item.revise=true;assert.equal(action(),'보완하기');
+  item.done=true;assert.equal(action(),'제출 내역 보기');
+  workspace.planner.rows.push({...item,activity:'second',label:'최종 보고',done:false,revise:false,status:null,deadline:'2027-05-03T17:00'});
+  assert.equal(ui.roundAction('topic').activity,'second');assert.equal(action(),'작성하기');
+});
+
+test('제출 전에는 글과 파일 조건에 따라 필요한 첫 번째 항목을 표시한다',()=>{
+  const src=source('journal-ui.js');
+  const missing=vm.runInNewContext(src.slice(src.indexOf('function missingReportField'),src.indexOf('function clearReportError'))+'\nmissingReportField');
+  const text={doing:'관찰',learning:'변화의 원인'};
+  for(const mode of ['none','progress','optional',null]){
+    assert.equal(missing({...text,doing:'   '},mode,false)[0],'doing');
+    assert.equal(missing({...text,learning:''},mode,false)[0],'learning');
+    assert.equal(missing(text,mode,false),undefined);
+  }
+  assert.equal(missing(text,'required',false)[0],'assignment-picker');
+  assert.equal(missing({},'required',true),undefined);
+  assert.equal(missing({},'optional',true),undefined);
+});
+
+test('학급 제출 검토와 일반·교과 검토 건수는 서로 섞이지 않는다',()=>{
+  const workspace={user:{role:'teacher'},rooms:['가상 학급'],activities:[],programs:[],records:[
+    {status:'approved'},{status:'returned'},{status:'submitted'}]};
+  const app=vm.createContext({workspace,panel:'programs',h:String,URLSearchParams});
+  const ui=vm.runInContext(source('school-ui.js')+'\nschoolUI',app);
+  const page=()=>ui.view('programs');
+  assert.match(page(),/data-jump="class-waiting">학급 제출 검토 · 1건/);
+  assert.match(page(),/일반·교과 검토 대기 없음/);
+  workspace.records.pop();assert.doesNotMatch(page(),/class-waiting/);
+});

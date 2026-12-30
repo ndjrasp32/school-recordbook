@@ -139,9 +139,10 @@ function createJournal(options={}) {
       programs.checkDate(data.day,...yearSpan(db));
       const subject = field(data.subject ?? '', 80, false);
       if (subject && !subjectsOf(db, user.id).includes(subject)) reject(400, '현재 배정된 담당 교과목을 선택해 주세요.');
-      db.prepare('INSERT INTO activities(id,owner,room,title,category,day,guide,subject) VALUES (?,?,?,?,?,?,?,?)').run(crypto.randomUUID(), user.id, data.room,
+      const id=crypto.randomUUID();
+      db.prepare('INSERT INTO activities(id,owner,room,title,category,day,guide,subject) VALUES (?,?,?,?,?,?,?,?)').run(id, user.id, data.room,
         field(data.title, 160), category, data.day, field(data.guide, 4000), subject);
-      return;
+      return {ok:true,id};
     }
     const studentEdit = route === '/api/record';
     if (studentEdit !== (user.role === 'student')) reject(403, '이 작업에 필요한 권한이 없습니다.');
@@ -615,7 +616,7 @@ function createJournal(options={}) {
         if (!active || active.must_change_password) reject(401, '다시 로그인해 주세요.');
         if (route === '/api/files/start') result = assignments.start(db,active,data);
         else if (binary || route === '/api/files/chunk') result = assignments.append(db,active,data,binary);
-        else change(active,route,data);
+        else result = change(active,route,data) ?? result;
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');
