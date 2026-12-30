@@ -47,11 +47,20 @@ function snapshot(db,user,now=kstMinute()) {
     FROM live_participants m JOIN active_programs p ON p.id=m.program JOIN program_steps s ON s.program=p.id
     LEFT JOIN records r ON r.activity=s.activity AND r.student=m.student
     WHERE m.student=? AND m.state='accepted'`).all(user.id);
+  // A returned class report follows its author across room changes. Keep it
+  // out of dated tasks, including while the student saves a revised draft.
+  const corrections=teacher?[]:db.prepare(`SELECT r.activity,a.title,r.status,r.version,'' deadline,
+      '학급 활동' label,1 reviewed
+    FROM records r JOIN active_activities a ON a.id=r.activity
+    WHERE r.student=? AND r.reviewer IS NOT NULL AND r.status IN ('returned','draft')
+      AND a.category!='교과세특' AND NOT EXISTS(SELECT 1 FROM program_steps s WHERE s.activity=a.id)
+      AND EXISTS(SELECT 1 FROM memberships m WHERE m.account=r.student)
+    ORDER BY r.updated DESC,r.activity`).all(user.id);
   const seen=new Map(db.prepare('SELECT activity,token FROM notification_reads WHERE account=?').all(user.id).map(r=>[r.activity,r.token]));
   const hideDone=!teacher && !!db.prepare('SELECT hide_done FROM planner_preferences WHERE account=?').get(user.id)?.hide_done;
   const reminders={new:'새 제출 기한',soon:'마감 임박',tomorrow:'내일 마감',today:'오늘 마감',past:'기한 경과'};
   let unread=0;
-  for (const r of rows) {
+  for (const r of [...rows,...corrections]) {
     r.phase=phase(r.deadline,now);
     r.done=!teacher && ['approved','submitted'].includes(r.status);
     r.revise=!teacher && (r.status==='returned'||(r.status==='draft'&&!!r.reviewed));
@@ -63,13 +72,14 @@ function snapshot(db,user,now=kstMinute()) {
     const state=teacher?[r.phase,r.recruiting,r.total,r.received,r.waiting,r.version]:
       r.done||r.revise?[r.notice,r.version]:[r.phase];
     r.token=createHash('sha256').update(JSON.stringify([user.id,r.activity,r.deadline,...state])).digest('hex');
-    r.unread=!!r.notice && seen.get(r.activity)!==r.token;
+    // Saving one's own revision is not a new request from the teacher.
+    r.unread=!!r.notice && !(r.revise&&r.status==='draft') && seen.get(r.activity)!==r.token;
     if (r.unread) unread++;
     delete r.version;delete r.reviewed;
   }
   const group=r=>r.done?3:r.phase==='past'&&!r.revise?2:1;
   rows.sort((a,b)=>group(a)-group(b)||(group(a)>=2?-1:1)*a.deadline.localeCompare(b.deadline)||a.title.localeCompare(b.title,'ko')||a.activity.localeCompare(b.activity));
-  return {rows,now,hideDone,unread};
+  return {rows,corrections,now,hideDone,unread};
 }
 
 // All writes are inside the journal's BEGIN IMMEDIATE transaction.
@@ -81,7 +91,8 @@ function update(db,user,op,data) {
     const wanted=new Set(data.tokens);
     const save=db.prepare(`INSERT INTO notification_reads VALUES(?,?,?)
       ON CONFLICT(account,activity) DO UPDATE SET token=excluded.token`);
-    for (const r of snapshot(db,user).rows)
+    const {rows,corrections}=snapshot(db,user);
+    for (const r of [...rows,...corrections])
       if (r.unread&&wanted.has(r.token)) save.run(user.id,r.activity,r.token);
     return {ok:true};
   }

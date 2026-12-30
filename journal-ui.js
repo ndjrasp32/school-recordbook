@@ -321,11 +321,11 @@ function write(a) {
   const previousRoom = !a.program && !workspace.rooms.includes(a.room);
   const closed=a.deadline && a.deadline<workspace.serverNow && r?.status!=='returned' && !(r?.status==='draft'&&r.reviewer);
   const correcting=previousRoom&&a.category!=='교과세특'&&r?.reviewer&&['returned','draft'].includes(r.status);
-  const locked = a.former || (previousRoom&&!correcting) || closed || ['approved','submitted'].includes(r?.status);
+  const locked = a.former || a.rejoining || (previousRoom&&!correcting) || closed || ['approved','submitted'].includes(r?.status);
   return `<section class="panel journal-panel">
     <div class="form-title-row"><div><small>${h(a.room)} · ${h(a.teacher)} 선생님 · ${activityArea(a)}</small><h2>${h(a.title)}</h2></div>${plannerUI.complete(r)?'<span class="tag tag-green">제출 완료 · '+(r.status==='approved'?'교사 확정':'검토 대기')+'</span>':tag(r?.status)}</div>
     ${a.deadline ? '<p class="notice">제출 기한 '+h(a.deadline.replace('T',' '))+' (한국 시간)'+(closed?' · 마감':'')+'</p>' : ''}
-    ${a.former?'<p class="notice">이전 수업반에서 제출한 보고서입니다. 읽기만 가능합니다.</p>':''}
+    ${a.rejoining?'<p class="notice">재참여 대기 중입니다. 이전에 제출한 보고서와 첨부파일을 읽을 수 있습니다.</p>':a.former?'<p class="notice">이전 수업반에서 제출한 보고서입니다. 읽기만 가능합니다.</p>':''}
     ${correcting?'<p class="notice">이전 반에서 제출한 기록입니다. 선생님이 요청한 내용을 보완해 다시 제출하세요.</p>':previousRoom ? '<p class="notice">이전 반에서 작성한 기록입니다. 열람만 할 수 있습니다.</p>' : ''}
     <div class="prompt-note"><b>활동 안내</b><div class="journal-text">${h(a.guide)}</div></div>
     ${r?.feedback ? `<div class="notice journal-text"><b>교사 피드백</b> ${h(r.feedback)}</div>` : ''}
@@ -386,7 +386,7 @@ function activityPage(teacher) {
   if (!current && !teacher && workspace.activities.length) return `<section class="panel empty-state"><h2>남은 보고서가 없습니다</h2><p>숨긴 기록은 언제든 다시 볼 수 있습니다.</p>${plannerUI.hideControl()}</section>`;
   if (!current) return `<section class="panel empty-state"><h2>아직 등록된 활동이 없습니다</h2>${teacher ? '<button class="btn btn-primary" data-panel="create">활동 개설</button>' : '<button class="btn btn-outline" data-panel="discover">신청할 활동 찾기</button><p>활동에 참여하면 이곳에서 기록을 시작할 수 있어요.</p>'}</section>`;
   return `<div class="write-layout"><section class="panel activity-list"><div class="activity-list-head"><strong>${teacher ? '담당 반 활동' : '참여 활동'}</strong><span>${activities.length}개</span></div>
-     ${teacher?'':'<div class="plan-extra">'+plannerUI.hideControl()+'</div>'}<div class="activity-list-scroll">${activities.map(a => `<button data-activity="${h(a.id)}" class="activity-select-card journal-item ${a.id === selected ? 'selected' : ''}">${activityLabel(a)}${teacher ? `<small>검토 대기 ${waiting(a.id)}건</small>` : a.former?'<span class="tag tag-gray">이전 수업 · 읽기 전용</span>':['submitted','approved'].includes(statusOf(a.id))?'<span class="tag tag-green">제출 완료</span>':tag(statusOf(a.id))}</button>`).join('')}</div></section>
+     ${teacher?'':'<div class="plan-extra">'+plannerUI.hideControl()+'</div>'}<div class="activity-list-scroll">${activities.map(a => `<button data-activity="${h(a.id)}" class="activity-select-card journal-item ${a.id === selected ? 'selected' : ''}">${activityLabel(a)}${teacher ? `<small>검토 대기 ${waiting(a.id)}건</small>` : a.rejoining?'<span class="tag tag-gray">재참여 대기 · 읽기 전용</span>':a.former?'<span class="tag tag-gray">이전 수업 · 읽기 전용</span>':['submitted','approved'].includes(statusOf(a.id))?'<span class="tag tag-green">제출 완료</span>':tag(statusOf(a.id))}</button>`).join('')}</div></section>
     ${teacher ? teacherActivity(current) : write(current)}</div>`;
 }
 
@@ -442,7 +442,7 @@ function recordsPage(teacher) {
       : '학생을 선택하면 세특용 확정 자료를 받을 수 있습니다.'}</div></div>` : ''}
     <div class="record-grid">${rows.map(r => {
       const a = workspace.activities.find(a => a.id === r.activity);
-      return `<article class="record-row"><div>${tag(r.status)}<h3>${h(a.title)}</h3><p>${h(r.studentName)} · ${activityArea(a)} · ${h(a.day)}</p></div>
+      return `<article class="record-row"><div>${tag(r.status)}${a.rejoining?'<small> 재참여 대기 · 읽기 전용</small>':a.former?'<small> 이전 수업 · 읽기 전용</small>':''}<h3>${h(a.title)}</h3><p>${h(r.studentName)} · ${activityArea(a)} · ${h(a.day)}</p></div>
         <button data-open="${h(a.id)}" data-student="${h(r.student)}" class="btn btn-outline">기록 보기</button></article>`;
     }).join('') || '<div class="panel empty-state">저장된 기록이 없습니다.</div>'}</div>`;
 }

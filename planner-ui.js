@@ -10,6 +10,7 @@ const plannerUI=(()=>{
   const today=()=>workspace.planner.now.slice(0,10);
   const visible=r=>!workspace.planner.hideDone||!r.done;
   const complete=r=>['submitted','approved'].includes(r?.status);
+  const allNotices=planner=>[...(planner.corrections||[]),...planner.rows];
   function bell() {
     const n=workspace.planner.unread;
     return `<button type="button" class="plan-bell" data-panel="notices" aria-label="알림, 읽지 않은 알림 ${n}개" title="알림">${icons.bell}<span>알림</span>${n?`<b>${n>99?'99+':n}</b>`:''}</button>`;
@@ -52,7 +53,7 @@ const plannerUI=(()=>{
       r.done?(r.status==='approved'?'교사 확정':'검토 대기'):r.status==='draft'?'임시 저장':r.revise?'다시 제출 가능':'';
     return `<button type="button" class="plan-row ${notice&&r.unread?'unread':''}" data-plan="open" data-id="${h(r.activity)}">
       <span class="plan-info"><span class="plan-time"><strong class="plan-status ${tone(r)}">${h(notice?r.notice:stamp(r))}</strong>
-      <time datetime="${h(r.deadline)}">${dateName(date)} (${weekday(date)}) ${h(r.deadline.slice(11))}</time>${notice&&r.unread?'<span class="plan-new">안 읽음</span>':''}</span>
+      ${r.deadline?`<time datetime="${h(r.deadline)}">${dateName(date)} (${weekday(date)}) ${h(r.deadline.slice(11))}</time>`:'<span>기한 없음</span>'}${notice&&r.unread?'<span class="plan-new">안 읽음</span>':''}</span>
       <b>${h(r.title)}</b><small>${h(r.label)}${detail?' · '+h(detail):''}</small></span>
       <span class="plan-go">${teacher()?r.recruiting?'명단 조정':'제출 현황':r.done||(!r.revise&&r.phase==='past')?'기록 보기':'작성하기'} <i aria-hidden="true">›</i></span></button>`;
   }
@@ -86,9 +87,12 @@ const plannerUI=(()=>{
     const classwork=teacher()?[]:activityOrder().filter(a=>!a.program&&workspace.rooms.includes(a.room));
     const options=[['open','제출 기한'],['urgent','임박'+(teacher()?'':' · 보완')],['past','경과'],...teacher()?[]:[['done','완료']]];
     const first=rows.find(writable);
+    const corrections=workspace.planner.corrections||[];
     return `${teacher()?'':`<div class="next-work"><div><small>${workspace.pending?'명단 확정 대기 '+workspace.pending+'건':'나의 제출 일정'}</small><b>${first?h(first.title+' · '+first.label)+' · '+h(first.deadline.replace('T',' ')):'다가오는 제출 기한이 없습니다'}</b></div>
       ${first?`<button class="btn btn-primary" data-plan="open" data-id="${h(first.activity)}">바로 작성</button>`:''}
-      <button class="btn btn-outline" data-panel="discover">활동 신청 · 결과</button></div>`}<div class="plan-layout"><section class="panel plan-month" aria-label="월별 제출 일정">
+      <button class="btn btn-outline" data-panel="discover">활동 신청 · 결과</button></div>`}
+      ${corrections.length?`<section class="panel plan-list"><h2>학급 활동 보완 요청 ${corrections.length}건</h2>${list(corrections,true)}</section>`:''}
+      <div class="plan-layout"><section class="panel plan-month" aria-label="월별 제출 일정">
       <div class="plan-head"><h2>${y}년 ${m}월</h2><div class="plan-move">
         <button type="button" data-plan="prev" aria-label="이전 달">‹</button><button type="button" data-plan="today">오늘</button>
         <button type="button" data-plan="next" aria-label="다음 달">›</button></div></div>
@@ -102,8 +106,8 @@ const plannerUI=(()=>{
       ${list(filtered)}</section></div>`;
   }
   function notices() {
-    const {rows,unread}=workspace.planner;
-    const alerts=rows.filter(r=>r.notice&&(!onlyUnread||r.unread)).sort((a,b)=>Number(b.unread)-Number(a.unread));
+    const {unread}=workspace.planner;
+    const alerts=allNotices(workspace.planner).filter(r=>r.notice&&(!onlyUnread||r.unread)).sort((a,b)=>Number(b.unread)-Number(a.unread));
     return `<section class="panel plan-list"><div class="plan-head"><div class="plan-switch">
       <button type="button" data-plan="all-notices" aria-pressed="${!onlyUnread}">전체</button>
       <button type="button" data-plan="unread" aria-pressed="${onlyUnread}">안 읽음 ${unread}</button></div>
@@ -183,10 +187,10 @@ const plannerUI=(()=>{
         await post('hide-done',{hide:!workspace.planner.hideDone});
         if (epoch===sessionEpoch) {selected='';await refresh();}return;
       }
-      if (op==='read') {await read(workspace.planner.rows);if(epoch===sessionEpoch) await refresh();return;}
+      if (op==='read') {await read(allNotices(workspace.planner));if(epoch===sessionEpoch) await refresh();return;}
       if (op==='open'||op==='classwork') {
         const classwork=op==='classwork'&&!teacher();
-        const item=workspace.planner.rows.find(r=>r.activity===id);
+        const item=allNotices(workspace.planner).find(r=>r.activity===id);
         if (!item&&!classwork) return;
         await loadMenu(teacher()?'programs':'activities');
         if(epoch!==sessionEpoch||!b.isConnected)return;
@@ -197,7 +201,7 @@ const plannerUI=(()=>{
         if(latest.accessStamp!==workspace.accessStamp)return login();
         workspace=latest;
         if (latest.passwordChangeRequired) return render();
-        const exists=classwork?latest.activities.some(a=>a.id===id&&!a.program&&latest.rooms.includes(a.room)):latest.planner.rows.some(r=>r.activity===id);
+        const exists=classwork?latest.activities.some(a=>a.id===id&&!a.program&&latest.rooms.includes(a.room)):allNotices(latest.planner).some(r=>r.activity===id);
         if (!exists) {render();return notify('일정이 바뀌었습니다. 목록을 다시 확인해 주세요.');}
         schoolUI.reset();studentFilter='';window.scrollTo(0,0);
         if (teacher()) {panel='programs';render();await schoolUI.loadProgram(item.program,id);root.querySelector('.plan-focus')?.scrollIntoView({block:'nearest',inline:'center'});}
@@ -249,7 +253,7 @@ const plannerUI=(()=>{
       const data=await api('school/planner',null,15000);
       if (view!==workspace||epoch!==sessionEpoch) return;
       if (data.account!==workspace.user.id) return login();
-      const changed=JSON.stringify(data.rows)!==JSON.stringify(view.planner.rows)||data.hideDone!==view.planner.hideDone||view.planner.now.slice(0,10)!==data.now.slice(0,10);
+      const changed=JSON.stringify(allNotices(data))!==JSON.stringify(allNotices(view.planner))||data.hideDone!==view.planner.hideDone||view.planner.now.slice(0,10)!==data.now.slice(0,10);
       if (changed) {
         view.planner=data;
         if (panel==='calendar'||panel==='notices') render();

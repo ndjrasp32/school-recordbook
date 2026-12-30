@@ -794,6 +794,58 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     await school('other','restore',(await get('other')).profile.trash.find(r=>r.id===legacy.id));
     assert.ok((await get('peer')).activities.some(a=>a.id===legacy.id));
   });
+  await t.test('복귀 대기 중에는 본인 제출물만 읽고, 반 이동 후에도 학급 보완 알림에서 다시 제출한다',async()=>{
+    const student='peer';
+    const {id}=await school('owner','create',{...activity,title:'재참여 검증',capacity:1,students:[student]});
+    const [first,last]=db.prepare('SELECT activity FROM program_steps WHERE program=? ORDER BY position').pluck().all(id);
+    const report={doing:'관찰',learning:'확인',next:'',attachments:[]};
+    await call(student,'record',{...report,activity:first,version:0,status:'draft'});
+    await call(student,'record',{...report,activity:last,version:0,status:'submitted'});
+    await call('owner','review',{student,activity:last,version:1,status:'approved',feedback:'확인'});
+    const change=async action=>call('admin','admin/lifecycle',{id:student,confirm:student,action,
+      revision:(await call('admin','admin/summary',{id:student})).revision});
+    await change('pause');
+    await school('owner','participants',{program:id,students:['s002'],action:'add'});
+    await change('resume');
+    const signed=await send(student,'login',{id:student,password});
+    assert.equal(signed.status,200);cookies[student]=signed.headers.get('set-cookie').split(';')[0];
+    const w=await get(student);
+    assert.deepEqual(w.activities.filter(a=>a.program===id).map(a=>[a.id,a.rejoining,a.deadline]),[[last,1,null]]);
+    assert.equal(w.records.find(r=>r.activity===last).status,'approved');
+    assert(!w.planner.rows.some(r=>r.program===id));
+    assert(!(await get('s002')).records.some(r=>r.activity===last));
+    await call(student,'record',{...report,activity:last,version:2,status:'draft'},404);
+    await school('owner','participants',{program:id,students:['s002'],action:'remove'});
+    await school('owner','participants',{program:id,students:[student],action:'add'});
+    assert.equal((await get(student)).planner.rows.filter(r=>r.program===id).length,2);
+    const title='기한 없는 학급 보완';
+    await call('other','activity',{room,title,day,category:area,guide:'학급 활동'});
+    const aid=(await get(student)).activities.find(a=>a.title===title).id;
+    const revise=(status,version)=>call(student,'record',{...report,activity:aid,status,version});
+    const transfer=(from,to)=>call('admin','admin/rooms',{id:student,previousRooms:[from],rooms:[to]});
+    const alerts=async who=>(await school(who,'planner')).corrections.filter(r=>r.activity===aid);
+    await revise('submitted',0);
+    await call('other','review',{student,activity:aid,version:1,status:'returned',feedback:'보완'});
+    await transfer(room,'1학년 2반');
+    const [tip]=await alerts(student);
+    assert(tip.unread&&tip.revise&&!tip.deadline);
+    assert.deepEqual(await alerts('s001'),[]);
+    assert.deepEqual(await alerts('other'),[]);
+    await school(student,'read-notices',{tokens:[tip.token]});
+    assert.equal((await alerts(student))[0].unread,false);
+    await revise('draft',2);
+    assert.equal((await alerts(student)).length,1);
+    assert.equal((await alerts(student))[0].unread,false);
+    await revise('submitted',3);
+    assert.deepEqual(await alerts(student),[]);
+    await transfer('1학년 2반',room);
+    await call('other','review',{student,activity:aid,version:4,status:'returned',feedback:'다시 보완'});
+    await school(student,'read-notices',{tokens:[tip.token]});
+    assert.equal((await alerts(student))[0].unread,true);
+    await school('other','trash',{kind:'classwork',id:aid});
+    assert.deepEqual(await alerts(student),[]);
+  });
+
   await t.test('내 교과목은 본인만, 기존 활동·배정은 보존하고 비밀번호 변경 시 모든 세션 종료',async()=>{
     const old=await get('owner');
     const update={subjects:['정보','인공지능'],previous:old.subjects,id:'other',rooms:[room]};

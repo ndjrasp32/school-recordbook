@@ -78,12 +78,15 @@ function createJournal(options={}) {
       WHERE v.teacher=? ORDER BY a.day DESC,a.title,a.id`).all(user.id)
     :db.prepare(`SELECT a.*, t.name AS teacher,step.program,step.deadline,step.label AS stepLabel,step.fileMode,
       EXISTS(SELECT 1 FROM course_programs x JOIN former_course_members f ON f.course=x.course
-        WHERE x.program=step.program AND f.student=:id) AS former
+        WHERE x.program=step.program AND f.student=:id) AS former,
+      EXISTS(SELECT 1 FROM participants p JOIN active_programs g ON g.id=p.program
+        WHERE p.program=step.program AND p.student=:id AND p.state='pending' AND g.mode='direct'
+          AND NOT EXISTS(SELECT 1 FROM course_programs c WHERE c.program=p.program)) AS rejoining
       FROM active_activities a JOIN accounts t ON t.id=a.owner LEFT JOIN submission_steps step ON step.activity=a.id
       WHERE (step.program IS NULL AND (EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=:id)
         OR EXISTS(SELECT 1 FROM records WHERE activity=a.id AND student=:id)))
         OR EXISTS(SELECT 1 FROM live_participants WHERE program=step.program AND student=:id)
-        OR (former AND EXISTS(SELECT 1 FROM records WHERE activity=a.id AND student=:id AND status!='draft'))
+        OR ((former OR rejoining) AND EXISTS(SELECT 1 FROM records WHERE activity=a.id AND student=:id AND status!='draft'))
       ORDER BY a.day DESC,step.deadline,a.title,a.id`).all({id:user.id});
     let records = db.prepare(`SELECT r.*, s.name AS studentName, t.name AS teacherName FROM records r
       JOIN active_activities a ON a.id=r.activity
@@ -114,7 +117,7 @@ function createJournal(options={}) {
     assignments.populate(db, records);
     if (!teacher) {
       for (const a of activities) if (a.program) {
-        if(a.former)a.deadline=null;
+        if(a.former||a.rejoining)a.deadline=null;
         a.questions=forms.questions(db,a.id);
         a.questionVersion=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(a.id)?.question_version||0;
       }
