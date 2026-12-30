@@ -494,7 +494,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
       f.elements.body.readOnly=true;
       try {
         const id=f.dataset.entry;
-        const {observation}=await post('observation',{...fields,student,...(id?{observation:id,version:Number(f.dataset.version)}:{})});
+        const {observation}=await post('observation',{...fields,student,editToken:f.dataset.editToken,...(id?{observation:id,version:Number(f.dataset.version)}:{})});
         if (!active()||!f.isConnected) return;
         if(id){
           data.observations=data.observations.filter(o=>o.id!==id);
@@ -519,7 +519,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     b.saving=true;b.error='';
     f.elements.body.readOnly=true;
     try {
-      const {section:row}=await post('section',{student,area:a,body:b.text,version:b.version,basis:b.basis});
+      const {section:row}=await post('section',{student,area:a,body:b.text,version:b.version,basis:b.basis,editToken:f.dataset.editToken});
       if (!active()) return;
       data.sections=data.sections.filter(s=>s.area!==a).concat(row);
       Object.assign(b,{version:row.version,text:row.body,ai:false});

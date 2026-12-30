@@ -494,6 +494,30 @@ test('복귀한 이전 수강생은 재배정 전 읽기만 가능하고 검토 
   assert.equal(current().former,0);assert.deepEqual(db.pragma('foreign_key_check'),[]);
 });
 
+test('같은 교사의 새 탭은 본래 탭의 편집권과 자동 보관본을 바꾸지 못하고 다른 영역은 편집한다',t=>{
+  const {db,teacher,write,pupil}=dutyFixture(t);
+  const copies=require('./work-copy'),access=require('./access-control');
+  const student=pupil.id,area='진로활동',one='first-window-01234',two='second-window-56789';
+  const req=(token,op,entry=area,extra={})=>db.transaction(()=>copies.handle(db,teacher,{
+    kind:'section',student,entry,base:0,year:2027,stamp:access.stamp(db,teacher),token,op,...extra})).immediate();
+  const save=editToken=>write(teacher,'section',{student,area,editToken,body:'첫 번째 탭의 문장',version:0});
+  assert(req(one,'lock').locked);
+  assert(req(two,'peek').others[0].ownTab);
+  assert.equal(req(two,'lock').locked,false);
+  assert.deepEqual(req(one,'peek').others,[]);
+  assert(req(two,'lock','자율활동').locked);
+  req(two,'release');
+  assert.throws(()=>save(two),{status:409});
+  assert.throws(()=>save(undefined),{status:409});
+  assert.throws(()=>req('','put',area,{editToken:two,fields:[['body','다른 탭']]}),{status:409});
+  assert(req('','put',area,{editToken:one,fields:[['body','기존 초안']]}).token);
+  assert.equal(save(one).section.version,1);
+  assert.equal(req(two,'peek').stale,true);
+  assert.throws(()=>save(two),{status:409});
+  assert.equal(db.prepare('SELECT body FROM student_sections WHERE student=? AND area=?').pluck().get(student,area),'첫 번째 탭의 문장');
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+});
+
 test('공동 담임의 같은 기록 편집만 잠그고 권한 해제·만료·저장 뒤에는 풀린다',t=>{
   const {db,teacher,other,write,edit,room,pupil}=dutyFixture(t);
   const copies=require('./work-copy'),access=require('./access-control');
@@ -506,7 +530,7 @@ test('공동 담임의 같은 기록 편집만 잠그고 권한 해제·만료·
   assert.equal(note(teacher).locked,true);
   assert.deepEqual(note(other,'peek').others,[{same:true,name:'가상전임',label:'관찰 기록'}]);
   assert.equal(note(other).locked,false);
-  const change=u=>write(u,'observation',{...data,observation:id,version:1,body:'후임이 추가한 근거'});
+  const change=u=>write(u,'observation',{...data,editToken:'dummy-0123456789-'+u.id,observation:id,version:1,body:'후임이 추가한 근거'});
   assert.throws(()=>change(other),{status:409});
   assert.throws(()=>req(other,'note',id,'put',1,{token:'',fields:[['body','충돌']]}),{status:409});
   assert.throws(()=>req(pupil,'note',id),{status:400});
@@ -519,7 +543,7 @@ test('공동 담임의 같은 기록 편집만 잠그고 권한 해제·만료·
   req(other,'section',area,'release',0,{token:'old-token-00000000'});
   assert.equal(section(teacher).locked,false);
   section(other,'release');assert.equal(section(teacher).locked,true);
-  write(teacher,'section',data);
+  write(teacher,'section',{...data,editToken:'dummy-0123456789-'+teacher.id});
   assert.equal(section(other).stale,true);assert.throws(()=>write(other,'section',data),{status:409});
   db.exec("UPDATE edit_locks SET expires=0 WHERE kind='note'");
   assert.equal(note(other).locked,true);note(other,'release');note(teacher);
@@ -531,7 +555,7 @@ test('공동 담임의 같은 기록 편집만 잠그고 권한 해제·만료·
   edit(['next'],['old','next']);
   db.prepare("INSERT INTO activities VALUES('c','old',?,'가상 학급 활동','자율활동','2027-04-12','설명','')").run(room);
   db.exec("INSERT INTO records VALUES('c','pupil',1,'submitted','최초 원문','배움','','',NULL,'2027-04-12')");
-  const revise=u=>write(u,'revise',{activity:'c',student,version:1,doing:'편집한 내용',learning:'배움',next:''});
+  const revise=u=>write(u,'revise',{editToken:'dummy-0123456789-'+u.id,activity:'c',student,version:1,doing:'편집한 내용',learning:'배움',next:''});
   assert.equal(req(other,'revision','c').locked,true);
   assert.throws(()=>revise(teacher),{status:409});revise(other);
   assert.equal(req(teacher,'revision','c').stale,true);

@@ -167,3 +167,26 @@ test('활동 개설 중 고른 학생은 고정 아이디로 다시 조회하고
   assert.doesNotMatch(chosen.innerHTML,/가상제외/);
   assert.match(msg.textContent,/1명을 제외/);
 });
+
+test('학생 캘린더가 선택 날짜와 보완 상태에 맞는 과제만 바로 열고 신청 대기를 구분한다',async()=>{
+  const rows=[
+    {activity:'middle',title:'탐구',label:'중간 보고',phase:'today',deadline:'2027-03-08T16:00'},
+    {activity:'final',title:'탐구',label:'최종 보고',phase:'soon',deadline:'2027-03-10T10:30'}
+  ];
+  const workspace={user:{role:'student'},planner:{rows,now:'2027-03-08T09:00',hideDone:true,pending:1},
+    rooms:['가상 학급'],records:[],activities:[]};
+  const ui=vm.runInNewContext(source('planner-ui.js')+'\nplannerUI',{workspace,panel:'calendar',icons:{check:'',calendar:''},
+    sessionEpoch:1,selected:'',h:String,render(){},matchMedia:()=>({matches:false})});
+  const top=()=>ui.view('calendar').split('<div class="plan-layout">')[0];
+  const date=id=>ui.action({dataset:{plan:'date',id}});
+  assert.match(top(),/오늘 마감.*16:00/);
+  assert.match(top(),/data-id="middle"/);
+  assert.match(top(),/data-panel="discover".*확정 대기 1건/);
+  await date('2027-03-09');assert.doesNotMatch(top(),/data-plan="open"/);
+  await date('2027-03-10');assert.match(top(),/data-id="final"/);
+  rows[1].done=true;assert.doesNotMatch(top(),/data-plan="open"/);
+  Object.assign(rows[1],{done:false,revise:true});assert.match(top(),/보완하기/);
+  await date('2027-03-10');rows.length=0;
+  workspace.activities.push({room:'가상 학급',title:'독서',id:'reading'});
+  assert.match(top(),/data-plan="classwork" data-id="reading"/);
+});

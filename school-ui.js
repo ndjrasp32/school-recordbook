@@ -13,7 +13,7 @@ const schoolUI=(()=>{
     placement:'학년도 시작과 종료, 명단 확인, 입학과 진급 업무를 관리합니다.',
     structure:'학교의 학년도와 학년별 학급 수를 설정하세요.',
     ai:'학교 공용 키와 개인 키를 구분해 관리합니다. 초안을 만들기 전에 보낼 내용을 확인할 수 있습니다.',
-    programs:'직접 개설한 활동의 참여 명단과 중간·최종 보고서를 관리하세요.',
+    programs:'활동을 개설한 뒤 참여 학생을 정하고, 명단과 제출 현황에서 보고서를 검토하세요.',
     create:'활동 안내부터 학생에게 받을 보고서 질문까지 순서대로 설정하세요.',
     annual:'학생 이름을 눌러 연간 활동을 확인하고 관찰 기록과 학생부를 작성하세요.',
     grade:'학급을 누르면 반별 참여 현황을, 학생을 검색하면 개인별 기록을 볼 수 있습니다.',
@@ -463,7 +463,7 @@ const schoolUI=(()=>{
       (list.length?table(['활동명 · 기록 영역','참여','선발 대기','검토 대기','최종 마감',''],list.map(p=>`<tr class="task-row program-list">
       <td><b>${h(p.title)}</b><br><small>${activityArea(p)} · ${p.grade?p.grade+'학년':'전교'} · ${modes[p.mode]}</small></td>
       <td data-label="참여">${p.recruiting?'후보 '+p.shortlisted:p.enrolled} / ${p.capacity}</td><td data-label="선발 대기">${p.recruiting?'명단 조정 중 · '+p.pending+'명':'—'}</td><td data-label="검토 대기"><span class="tag ${p.waiting?'tag-blue':'tag-gray'}">${p.waiting}건</span></td>
-      <td data-label="마감">${when(p.finalDue)}</td><td>${button('program',p.recruiting?'참여 명단 확정':'명단과 제출 현황',p.id)} ${plannerUI.removeButton(p,'program')}</td></tr>`).join('')):
+      <td data-label="마감">${when(p.finalDue)}</td><td>${button('program',p.recruiting?'참여 명단 확정':p.waiting?'보고서 검토 · '+p.waiting+'건':'명단과 제출 현황',p.id)} ${plannerUI.removeButton(p,'program')}</td></tr>`).join('')):
       state.waiting?box('<h2>검토 대기 중인 보고서가 없습니다</h2><p>일반 활동과 교과 수업반에 새로 제출한 보고서가 여기에 표시됩니다.</p>'+(workspace.rooms.length||workspace.activities.some(a=>a.inherited)?nav('activities','학급 제출 검토'):'')):
       box('<h2>첫 활동을 개설하세요</h2><p>대회, 특강, 방과후수업처럼 여러 학급이 함께하는 활동을 운영할 수 있습니다. 직접 학생을 등록하거나 신청을 받아 보세요.</p>'));
   }
@@ -1117,7 +1117,7 @@ const schoolUI=(()=>{
         if (state===current) await loadProgram(program);
       } else if (op==='revise'||op==='review') {
         const {student,activity,version}=state.report.current;
-        const payload={...data,activity,student,version};
+        const payload={...data,activity,student,version,editToken:f.dataset.editToken};
         if (op==='revise') {
           const feedback=root.querySelector('[data-school=review] textarea')?.value;
           await post(op,payload);

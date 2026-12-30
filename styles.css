@@ -1387,8 +1387,10 @@ button:disabled { opacity:.62; cursor: default; }
   .app-shell .plan-info b {font-size:15px}
 }
 @media(max-width:390px) {
-  .app-shell .plan-go {font-size:0}
-  .app-shell .plan-go i {font-size:22px}
+  .app-shell .plan-row {flex-wrap:wrap;gap:4px}
+  .app-shell .plan-row .plan-info {flex-basis:100%}
+  .app-shell .plan-go {margin-left:auto;font-size:12px}
+  .app-shell .plan-go i {font-size:18px}
   .app-shell .plan-filter {font-size:12px;padding:0}
   .plan-field {grid-template-columns:minmax(0,1fr) 82px}
   .app-shell .plan-field .btn {padding-inline:6px}

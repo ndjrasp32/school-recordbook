@@ -1372,7 +1372,7 @@ root.addEventListener('click',async event => {
     const {copy:kind,pupil:student,entry='',version}=f.dataset,epoch=sessionEpoch;
     const context={kind,student,entry,questions:Number(f.dataset.questions||0),base:Number(version),year:workspace.school.year,stamp:workspace.accessStamp};
     const current=()=>epoch===sessionEpoch&&workspace?.accessStamp===context.stamp;
-    const send=(op,extra={})=>api('work-copy',{...context,op,...extra},12000);
+    const send=(op,extra={})=>api('work-copy',{...context,op,...extra,editToken:f.dataset.editToken},12000);
     const read=()=>[...new FormData(f)].filter(([k,v])=>wanted[kind].test(k)&&typeof v==='string');
     const bar=document.createElement('div'),label=document.createElement('span');
     bar.className='copy-status';label.setAttribute('role','status');bar.append(label);f.prepend(bar);
@@ -1515,6 +1515,7 @@ root.addEventListener('click',async event => {
     if(f.dataset.school==='review'&&f.parentElement.querySelector('form[data-school=revise][data-entry]'))return;
     const forms=peer?[f,peer]:[f],epoch=sessionEpoch;
     const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+    for(const el of forms)el.dataset.editToken=token;
     const context={student,entry,kind,token,base:Number(version),stamp:workspace.accessStamp,year:workspace.school.year};
     const send=op=>api('work-copy',{...context,op},10000);
     const current=()=>epoch===sessionEpoch&&workspace?.accessStamp===context.stamp;
@@ -1548,7 +1549,7 @@ root.addEventListener('click',async event => {
         if(ended||!watch()){release();return;}
         const same=state.others.find(r=>r.same);
         if(banner){
-          const text=[...new Set(state.others.map(r=>r.name+' 선생님이 '+r.label+' 수정 중'))].join(' · ');
+          const text=[...new Set(state.others.map(r=>r.ownTab?'내 다른 탭에서 '+r.label+' 수정 중':r.name+' 선생님이 '+r.label+' 수정 중'))].join(' · ');
           if(banner.textContent!==text)banner.textContent=text;
           banner.hidden=!text;
         }
@@ -1560,7 +1561,8 @@ root.addEventListener('click',async event => {
           else{again.textContent='최신 저장본 확인';again.dataset.do='ed-latest';}
         }else if(same){
           held=false;last=0;
-          status(same.name+' 선생님이 수정 중입니다. 지금은 읽기만 가능하며, 편집이 끝나면 다시 열립니다.',true);
+          const who=same.ownTab?'다른 탭이나 창에서 이 항목을':same.name+' 선생님이';
+          status(who+' 수정 중입니다. 지금은 읽기만 가능하며, 편집이 끝나면 다시 열립니다.',true);
         }else{
           if(acquire)updated=Date.now();
           status('',false);
@@ -1582,7 +1584,10 @@ root.addEventListener('click',async event => {
     function end(){
       ended=true;clearInterval(timer);live.delete(f);release();
       for(const el of fields){el.removeEventListener('focus',start);el.removeEventListener('input',start);}
-      for(const el of forms)el.removeEventListener('submit',prevent,true);
+      for(const el of forms){
+        el.removeEventListener('submit',prevent,true);
+        if(el.dataset.editToken===token)delete el.dataset.editToken;
+      }
       status('',false);bar.remove();
     }
     for(const el of fields){el.addEventListener('focus',start);el.addEventListener('input',start);}

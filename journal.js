@@ -123,7 +123,8 @@ function createJournal(options={}) {
       }
       forms.populate(db,records);
     }
-    return { ...common, pending:teacher?0:db.prepare("SELECT count(*) n FROM participants m JOIN active_programs p ON p.id=m.program JOIN recruitments q ON q.program=p.id WHERE m.student=? AND q.started=''").get(user.id).n, planner:planner.snapshot(db,user), profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, hasCourses:teacher&&require('./courses').assigned(db,user.id), programs:programs.listPrograms(db,user),
+    const plan=planner.snapshot(db,user);
+    return { ...common, pending:plan.pending, planner:plan, profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, hasCourses:teacher&&require('./courses').assigned(db,user.id), programs:programs.listPrograms(db,user),
       areas:programs.areas,programCategories:programs.categories,serverNow:kstMinute(),fileLimits: assignments.limits, rooms: roomsOf(user.id), subjects: teacher ? subjectsOf(db, user.id) : [], categories, activities, records, roster };
   }
 
@@ -188,7 +189,7 @@ function createJournal(options={}) {
     } else {
       if (!previous || previous.status !== 'submitted') reject(409, '제출된 기록을 선택해 주세요.');
       if (!['approved','returned'].includes(data.status)) reject(400, '검토 상태를 확인해 주세요.');
-      copies.guard(db,user,'revision',student,activity.id);
+      copies.guard(db,user,'revision',student,activity.id,data.editToken);
       db.prepare('UPDATE records SET version=version+1,status=?,feedback=?,reviewer=?,updated=? WHERE activity=? AND student=?')
         .run(data.status, field(data.feedback, 4000, data.status === 'returned'), user.id, now, activity.id, student);
     }

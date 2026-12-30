@@ -71,14 +71,17 @@ function active(db,kind,entry,student){
 }
 // Short-lived, per-record editing rights. Only the teacher and the revision
 // are shared. No draft text is disclosed, and the version check still applies.
-function editing(db,user,{kind,student,entry}){
+function editing(db,user,{kind,student,entry,token}){
   const year=db.prepare('SELECT year FROM school_settings').pluck().get();
   const rows=db.prepare(`SELECT l.*,a.name FROM edit_locks l JOIN accounts a ON a.id=l.account
-    WHERE l.student=? AND l.year=? AND l.expires>? AND l.account!=?
-    AND NOT EXISTS(SELECT 1 FROM account_holds h WHERE h.account=l.account)`).all(student,year,Date.now(),user.id);
+    WHERE l.student=? AND l.year=? AND l.expires>?
+    AND NOT EXISTS(SELECT 1 FROM account_holds h WHERE h.account=l.account)`).all(student,year,Date.now());
   const result=[];
   for(const row of rows){
     const same=row.kind===kind&&row.entry===entry;
+    // An editor in another tab cannot renew this tab's lease.
+    const mine=row.account===user.id;
+    if(mine&&(!same||row.token===token))continue;
     if(!same){
       // Never advertise observations to grade-only or subject-only staff.
       if(kind!=='section'||!['section','note'].includes(row.kind))continue;
@@ -90,12 +93,13 @@ function editing(db,user,{kind,student,entry}){
       if([403,404].includes(e.status))continue; // The previous teacher lost this student.
       throw e;
     }
-    result.push({same,name:row.name,label:row.kind==='section'?row.entry:row.kind==='note'?'관찰 기록':'제출 보고서'});
+    result.push({same,...(mine?{ownTab:true}:{}),name:row.name,label:row.kind==='section'?row.entry:row.kind==='note'?'관찰 기록':'제출 보고서'});
   }
   return result;
 }
-function guard(db,user,kind,student,entry,finish=true){
-  const other=editing(db,user,{kind,student,entry}).find(r=>r.same);
+function guard(db,user,kind,student,entry,editToken,finish=true){
+  const other=editing(db,user,{kind,student,entry,token:editToken}).find(r=>r.same);
+  if(other?.ownTab)reject(409,'다른 탭이나 창에서 이 항목을 수정 중입니다. 먼저 열었던 화면에서 저장해 주세요.');
   if(other)reject(409,other.name+' 선생님이 수정 중입니다. 편집이 끝난 뒤 다시 시도하세요.');
   if(finish)db.prepare('DELETE FROM edit_locks WHERE student=? AND kind=? AND entry=?').run(student,kind,entry);
 }
@@ -128,7 +132,7 @@ function handle(db,user,d){
   if(lock)return edit(db,user,d);
   const base=version(db,user,d);
   if(d.op==='put'&&['section','note','review'].includes(d.kind)&&d.entry)
-    guard(db,user,d.kind==='review'?'revision':d.kind,d.student,d.entry,false);
+    guard(db,user,d.kind==='review'?'revision':d.kind,d.student,d.entry,d.editToken,false);
   if(base!==d.base)reject(409,'새 저장본이 있습니다. 다시 열어 확인하세요.');
   const key=[user.id,year,d.kind,d.student,d.entry],now=Date.now();
   const where=' WHERE account=? AND year=? AND kind=? AND student=? AND entry=?';

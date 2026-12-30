@@ -66,7 +66,7 @@ function snapshot(db,user,now=kstMinute()) {
     r.revise=!teacher && (r.status==='returned'||(r.status==='draft'&&!!r.reviewed));
     r.notice=teacher ? (r.recruiting?'명단 확정 전':r.waiting ? '검토 대기 '+r.waiting+'건' : r.phase==='new'?'제출 일정 등록':reminders[r.phase])
       : r.revise?'보완 요청':r.status==='approved'?'기록 확정':r.done?'':reminders[r.phase];
-    if(!teacher&&!r.revise&&!r.done&&r.rescheduled) r.notice='기한 변경 · '+r.notice;
+    if(!teacher&&!r.revise&&!r.done&&r.rescheduled) r.notice=r.phase==='new'?'기한 변경':'기한 변경 · '+r.notice;
     // A read receipt covers only this state. A new deadline phase, return or
     // submission must surface even if an older tab marks its list as read.
     const state=teacher?[r.phase,r.recruiting,r.total,r.received,r.waiting,r.version]:
@@ -79,7 +79,8 @@ function snapshot(db,user,now=kstMinute()) {
   }
   const group=r=>r.done?3:r.phase==='past'&&!r.revise?2:1;
   rows.sort((a,b)=>group(a)-group(b)||(group(a)>=2?-1:1)*a.deadline.localeCompare(b.deadline)||a.title.localeCompare(b.title,'ko')||a.activity.localeCompare(b.activity));
-  return {rows,corrections,now,hideDone,unread};
+  const pending=teacher?0:db.prepare("SELECT count(*) n FROM participants m JOIN active_programs p ON p.id=m.program JOIN recruitments q ON q.program=p.id WHERE m.student=? AND q.started=''").get(user.id).n;
+  return {rows,corrections,pending,now,hideDone,unread};
 }
 
 // All writes are inside the journal's BEGIN IMMEDIATE transaction.

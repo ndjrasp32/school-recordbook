@@ -386,7 +386,7 @@ function revise(db,user,data) {
   if (!canEdit) reject(403,'활동 담당 교사 또는 학년부장만 수정할 수 있습니다.');
   if (data.version!==current.version) reject(409,'다른 화면에서 보고서를 수정했습니다. 새로고침하세요.');
   const now=new Date().toISOString();
-  require('./work-copy').guard(db,user,'revision',current.student,current.activity);
+  require('./work-copy').guard(db,user,'revision',current.student,current.activity,data.editToken);
   const fields=['doing','learning','next'].map(k=>field(data[k],4000,false));
   if (!fields.some(Boolean) && !current.attachments.length) reject(400,'원문을 모두 지울 수 없습니다.');
   db.prepare('INSERT INTO report_edits VALUES (?,?,?,?,?,?)').run(current.activity,current.student,current.version,user.id,now,
@@ -455,7 +455,7 @@ function writeAnnual(db,user,data,observation) {
       const old=db.prepare(observationQuery+' AND o.student=? AND o.id=?').get(student,id);
       if(!old)reject(404,'해당 학생의 관찰 기록을 찾을 수 없습니다.');
       if(old.version!==data.version)reject(409,'다른 화면에서 수정했습니다. 작성한 내용을 복사한 뒤 새로고침하세요.');
-      require('./work-copy').guard(db,user,'note',student,id);
+      require('./work-copy').guard(db,user,'note',student,id,data.editToken);
       if(old.body!==body||old.area!==data.area||old.day!==data.day){
         db.prepare('INSERT INTO observation_edits VALUES (?,?,?,?,?,?,?)')
           .run(id,old.version+1,user.id,data.area,data.day,body,now);
@@ -480,7 +480,7 @@ function writeAnnual(db,user,data,observation) {
         reject(409,'선택한 보고서나 관찰 기록이 변경되었습니다. 최신 근거를 확인한 뒤 다시 작성하세요.');
     }
     const body=sectionBody(db,data.body,data.area);
-    require('./work-copy').guard(db,user,'section',student,data.area);
+    require('./work-copy').guard(db,user,'section',student,data.area,data.editToken);
     if (old) db.prepare(`INSERT INTO section_history(student,area,version,body,editor,updated)
       SELECT student,area,version,body,editor,updated FROM student_sections
       WHERE student=? AND area=? AND version=?`).run(student,data.area,old.version);

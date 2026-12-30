@@ -709,6 +709,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
   });
   await t.test('선착순·심사 후보는 시작 전 비공개, 교사 추가·제외, 명단 충돌과 시작 후 신청 차단',async()=>{
     for (const mode of ['first','select']) {
+      const initialPending=(await school('s001','planner')).pending;
       const id=(await school('owner','create',{...activity,mode,students:[],capacity:2,closes:year+'-05-01T13:00'})).id;
       const details=()=>school('owner','program?id='+id);
       const before=await details();
@@ -727,6 +728,8 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       await school('peer','apply',{program:id});
       await school('s001','apply',{program:id});
       const applied=await details();
+      assert.equal((await school('s001','planner')).pending,(await get('s001')).pending);
+      assert.equal((await school('s001','planner')).pending,initialPending+1);
       assert.equal(applied.students.filter(s=>s.chosen).length,mode==='first'?2:0);
       if (mode==='select') {
         await school('owner','launch',{program:id,revision:applied.recruitment.revision},409);
@@ -744,6 +747,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       await school('other','launch',request,404);
       await school('peer','launch',request,403);
       assert.equal((await school('owner','launch',request)).count,2);
+      assert.equal((await school('s001','planner')).pending,initialPending);
       assert.equal((await school('admin','usage')).totals.participations,waiting+2);
       await school('owner','launch',request,409);
       await school('s003','apply',{program:id},409);
