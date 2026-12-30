@@ -8,7 +8,7 @@ const courses=require('./courses');
 function parse(files){
   return new Promise((resolve,fail)=>{
     const worker=execFile('/usr/bin/python3',['-I','-B',path.join(__dirname,'course-forms.py')],
-      {env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8'},cwd:'/',timeout:20000,killSignal:'SIGKILL',maxBuffer:5*1024**2},(err,out)=>{
+      {env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8'},cwd:'/',timeout:20000,killSignal:'SIGKILL',maxBuffer:12*1024**2},(err,out)=>{
         try {
           if(err)throw err;
           resolve(JSON.parse(out));
@@ -41,6 +41,7 @@ function manager(db){
     if(user.role!=='admin')reject(403,'관리자만 사용할 수 있습니다.');
     check();
     if(data.op==='list')return courses.list(db,user);
+    if(data.op==='discard')return require('./timetable').discard(db,user,data,courses.list);
     if(data.op==='version')return require('./timetable').review(db,user,data.seq,courses.list(db,user));
     if(data.op==='begin'){
       const {sizes,kind}=data;

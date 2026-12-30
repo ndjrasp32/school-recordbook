@@ -118,6 +118,9 @@ function match(db,user,parsed) {
       // An updated workbook may differ only in spacing. Keep the established
       // label (possibly already referenced by reports) for this same subject.
       c.subject=prev.subject;
+      // After the initial match the schedule is only evidence of the section,
+      // never a source of day-to-day room or period updates.
+      c.slots=prev.slots;c.location=prev.location;
     }
     const teacher=matched?byName.get(clean(rawTeacher)):'';
     const students=[],missing=[];
@@ -142,7 +145,7 @@ function match(db,user,parsed) {
     if(c.id&&teacher&&prev.teacher!==teacher)c.reviewTeacher=true;
     return {...c,teacher:teacher||'',students,missing,rawTeacher,rawSubject,matched,source:true};
   });
-  return {...base,term:parsed.term,duplicates:parsed.duplicates,skipped:parsed.skipped,incoming:[...incoming,...currentClasses.filter(c=>!seen.has(c.id))]};
+  return {...base,term:parsed.term,duplicates:parsed.duplicates,skipped:parsed.skipped,incoming:[...incoming,...currentClasses.filter(c=>!seen.has(c.id)).map(c=>({...c,omitted:true}))]};
 }
 function compactSuffix(raw,sub){
   const r=raw.replace(/\s/g,''),s=sub.replace(/\s/g,'');
@@ -165,7 +168,10 @@ function sync(db,old,next) {
       WHERE cp.course=? AND (EXISTS(SELECT 1 FROM records WHERE student=? AND activity=ps.activity)
         OR EXISTS(SELECT 1 FROM assignment_files WHERE student=? AND activity=ps.activity)) LIMIT 1`)
       .get(old.id,student,old.id,student,old.id,student,student);
-    if(data)fail(old.subject+' '+old.code+'에 작성한 자료가 있는 학생은 제외할 수 없습니다. 자료를 보존하고 명단을 확인하세요.');
+    const copies=require('./work-copy');
+    if(data||copies.active(db,'course',old.id,student)||ids.some(({program})=>
+      db.prepare('SELECT activity FROM program_steps WHERE program=?').all(program).some(({activity})=>copies.active(db,'report',activity,student))))
+      fail(old.subject+' '+old.code+'에 작성한 자료가 있는 학생은 제외할 수 없습니다. 자료를 보존하고 명단을 확인하세요.');
   }
   for(const {program} of ids){
     db.prepare('UPDATE programs SET owner=?,subject=?,capacity=?,grade=? WHERE id=?').run(next.teacher,next.subject,next.students.length,next.grade,program);
@@ -181,12 +187,12 @@ function publish(db,user,data){
 }
 function commit(db,user,data,base,preview){
     const {term,classes}=data,normalized=[];
-    if(![1,2].includes(term)||!Array.isArray(classes)||classes.length>500)reject(400,'수업반과 학기를 확인하세요.');
+    if(![1,2].includes(term)||!Array.isArray(classes)||classes.length>2000)reject(400,'수업반과 학기를 확인하세요.');
     if(data.token!==base.token||data.year!==base.year)fail('명단이나 기존 배정이 변경됐습니다. 새로고침 후 다시 대조하세요.');
     if(data.confirm!==true)fail('검토한 수업반을 확인하세요.');
     const before=new Map(base.classes.filter(c=>c.term===term).map(c=>[c.id,c]));
     const staff=new Set(base.teachers.map(x=>x.id)), people=new Map(base.students.map(x=>[x.id,x.grade]));
-    const stamps=new Set(),taken=new Set(),keys=new Set(),used=new Set(),counts=structure(db).counts;
+    const identical=new Map(),stamps=new Set(),keys=new Set(),used=new Set(),counts=structure(db).counts;
     const put=db.prepare('INSERT INTO courses VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET grade=excluded.grade,subject=excluded.subject,code=excluded.code,location=excluded.location,slots=excluded.slots,teacher=excluded.teacher,revision=excluded.revision');
     const insert=db.prepare('INSERT INTO course_members VALUES (?,?)');
     let total=0;
@@ -195,7 +201,7 @@ function commit(db,user,data,base,preview){
       const prev=x.id?before.get(field(x.id,80)):null;
       if(x.id&&(!prev||used.has(x.id)))fail('현재 학기의 수업반을 다시 확인하세요.');
       const c={id:prev?.id||randomUUID(),year:base.year,term,grade:x.grade,subject:field(x.subject,80),
-        code:field(x.code,20).toUpperCase(),location:field(x.location,60),slots:field(x.slots,150).replace(/[,，\s]+/g,' '),teacher:field(x.teacher,64)};
+        code:field(x.code,20).toUpperCase(),location:field(x.location??'',60,false),slots:field(x.slots??'',150,false).replace(/[,，\s]+/g,' '),teacher:field(x.teacher,64)};
       // A paused account in an untouched class must not block work in
       // another class. Only an exact carry-over is exempt from re-assignment.
       const fields=['grade','subject','code','location','slots','teacher'];
@@ -209,31 +215,39 @@ function commit(db,user,data,base,preview){
       keys.add(ident(c));used.add(c.id);
       if(!unchanged&&c.students.some(a=>people.get(a)!==c.grade))
         reject(400,c.subject+' '+c.code+' 수강생의 학년과 계정 상태를 확인하세요.');
-      for(const slot of c.slots.split(' ')){
-        if(!/^[월화수목금토일]([1-9]|1\d|20)$/.test(slot))reject(400,'교시는 월1 수3 금5 형식으로 입력하세요.');
-        for(const who of [c.teacher,...c.students]){
-          const k=JSON.stringify([slot,who]);
-          if(taken.has(k))fail(slot+'교시의 교사 또는 학생이 중복됩니다. 겹치는 수업반을 확인하세요.');
-          taken.add(k);
-        }
-      }
+      const group=JSON.stringify([c.grade,subjectKey(c.subject),c.teacher,c.students]);
+      if(identical.has(group)&&(!unchanged||!identical.get(group)))fail(c.subject+'의 담당 교사와 수강생이 같은 분반이 있습니다. 중복 수업반인지 확인하세요.');
+      identical.set(group,!!unchanged);
+      if(total+c.students.length>60000)reject(400,'한 학기 수강 배정은 60,000건까지 가능합니다.');
+      // A timetable is an intake aid. Period overlap is not an enrolment rule.
       normalized.push(c);
       total+=c.students.length;
       if(unchanged)continue;
-      if(prev&&(prev.requests||prev.saved||prev.drafts)&&(c.grade!==prev.grade||c.subject!==prev.subject))
+      const samePeople=prev&&prev.teacher===c.teacher&&same(sortIds(prev.students),c.students);
+      if(samePeople&&prev.grade===c.grade&&prev.code===c.code&&prev.subject===c.subject){
+        // Legacy files can still supply room/period metadata. Never rotate
+        // edit revisions or rights for metadata alone.
+        db.prepare('UPDATE courses SET location=?,slots=? WHERE id=?').run(c.location,c.slots,c.id);
+        continue;
+      }
+      if(prev&&(prev.requests||prev.saved||prev.drafts||require('./work-copy').active(db,'course',prev.id))&&(c.grade!==prev.grade||c.subject!==prev.subject))
         fail('수합을 시작한 수업반의 학년·과목은 바꿀 수 없습니다.');
       if(prev) {
         sync(db,prev,c);
         if(!preview&&prev.teacher!==c.teacher)access.audit(db,user.id,'수업반 정식 인계',JSON.stringify([prev.id,prev.teacher,c.teacher]),c.students.length);
-        for(const id of [prev.teacher,...prev.students])stamps.add(id);
+        if(prev.teacher!==c.teacher)stamps.add(prev.teacher);
+        const remain=new Set(c.students);
+        for(const id of prev.students)if(!remain.has(id))stamps.add(id);
       }
       put.run(c.id,c.year,c.term,c.grade,c.subject,c.code,c.location,c.slots,c.teacher,(prev?.revision||0)+1);
       db.prepare('DELETE FROM course_members WHERE course=?').run(c.id);
       for(const id of c.students)insert.run(c.id,id);
-      for(const id of [c.teacher,...c.students])stamps.add(id);
+      if(!samePeople)stamps.add(c.teacher);
+      const existing=new Set(prev?.students);
+      for(const id of c.students)if(!existing.has(id))stamps.add(id);
     }
     for(const prev of before.values())if(!used.has(prev.id)){
-      if(prev.requests||prev.saved||prev.drafts)fail('자료 수합 또는 저장 기록이 있는 수업반은 삭제할 수 없습니다.');
+      if(prev.requests||prev.saved||prev.drafts||require('./work-copy').active(db,'course',prev.id))fail('자료 수합 또는 저장 기록이 있는 수업반은 삭제할 수 없습니다.');
       if(!Array.isArray(data.removed)||!data.removed.includes(prev.id))fail('삭제할 수업반을 확인하세요.');
       db.prepare('DELETE FROM courses WHERE id=?').run(prev.id);
       for(const id of [prev.teacher,...prev.students])stamps.add(id);
@@ -293,6 +307,7 @@ function save(db,user,data){
   const budget=writingBudget(db,c,student),bytes=Buffer.byteLength(body);
   if(bytes>budget.limit)reject(400,'교과세특 '+(budget.paired?'공통과목 1·2 합산 ':'')+'한도는 1,500바이트입니다. 현재 수업에서 '+budget.limit+'바이트까지 쓸 수 있습니다. '+(bytes-budget.limit)+'바이트를 줄여 주세요.');
   db.prepare('INSERT INTO course_notes VALUES (?,?,?,?,?,?)').run(c.id,student,version+1,body,user.id,new Date().toISOString());
+  db.prepare("DELETE FROM writing_drafts WHERE account=? AND student=? AND kind='course' AND entry=?").run(user.id,student,c.id);
   access.audit(db,user.id,'교과세특 저장',c.id);
   return {version:version+1};
 }

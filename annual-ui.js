@@ -263,7 +263,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     const next=nextStudent?.();
     return `<div class="ed-row ed-head"><h2>학생부 작성</h2>${link('summary','저장본 보기 '+saved()+' / 3')}</div>
       <div class="ed-tabs" role="group" aria-label="학생부 영역">${tabs()}</div>
-      <form data-school="section" autocomplete="off">${data.home?proofControls():''}
+      <form data-school="section" data-copy="section" data-pupil="${h(student)}" data-entry="${h(area)}" data-version="${b.version||0}" autocomplete="off">${data.home?proofControls():''}
       ${b.drafts.length?`<section class="ed-proposal">
         <div class="ed-row"><strong>AI 초안 · 적용 전</strong>${b.drafts.length>1?`<select name="draftIndex" aria-label="비교할 초안">${b.drafts.map((d,i)=>`<option value="${i}" ${i===b.index?'selected':''}>초안 ${b.drafts.length-i} · ${h(d.time)}</option>`).join('')}</select>`:''}</div>
         <small class="draft-sources">작성 근거　${h(draft.sources)}</small>
@@ -433,7 +433,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     ${dirty()?'<p>저장 전 변경 사항은 이 화면과 CSV에 포함되지 않습니다.</p>':''}`);
   }
   function note() {
-    open('담임 관찰 기록 추가',`<form data-school="observation" autocomplete="off"><div class="sch-pair">
+    open('담임 관찰 기록 추가',`<form data-school="observation" data-copy="note" data-pupil="${h(student)}" data-version="${data.observations.filter(o=>o.author===workspace.user.id).length}" autocomplete="off"><div class="sch-pair">
       <label>관찰일<input name="day" type="date" required min="${h(workspace.school.from)}" max="${h(lastDay())}" value="${defaultActivityDay()}"></label>
       <label>관련 영역<select name="area">${workspace.areas.map(a=>`<option ${area===a?'selected':''}>${h(a)}</option>`).join('')}</select></label></div>
       <label>관찰 내용<textarea name="body" rows="5" required maxlength="4000" placeholder="관찰한 행동과 상황을 구체적으로 기록하세요."></textarea></label>

@@ -160,8 +160,9 @@ function closeYear(db,user,current) {
     db.prepare(`INSERT INTO closed_entries SELECT ?,e.id,? FROM ${table} e
       WHERE NOT EXISTS (SELECT 1 FROM closed_entries WHERE kind=? AND id=e.id)`).run(kind,year,kind);
   }
+  db.prepare("DELETE FROM timetable_versions WHERE year=? AND state='draft'").run(year);
   // All snapshots and the replacement roster are part of one transaction.
-  db.exec(`DELETE FROM student_sections; DELETE FROM section_history;
+  db.exec(`DELETE FROM writing_drafts; DELETE FROM student_sections; DELETE FROM section_history;
     DELETE FROM memberships; DELETE FROM staff_roles;
     INSERT INTO memberships(account,room) SELECT student,new_room FROM next_placements;
     UPDATE student_profiles SET number=(SELECT new_number FROM next_placements WHERE student=account)

@@ -134,7 +134,7 @@ def parse(files):
                 except (KeyError,StopIteration,IndexError,zipfile.BadZipFile,ET.ParseError) as e:
                     raise ValueError(f'{label} · 첫 시트와 파일 형식을 확인하세요.') from e
                 count+=1;total+=len(students)
-                check(total<=15000,'수강 명단은 한 번에 15,000건까지 읽습니다.')
+                check(total<=60000,'수강 명단은 한 번에 60,000건까지 읽습니다.')
                 sections.append((g,subject,b,d,room,students))
             check(count,f'ZIP {bundle}에서 읽을 수 있는 분반 XLSX가 없습니다.')
     # A missing room suffix can be a second export of the identical class.
@@ -187,7 +187,7 @@ def parse(files):
                    slots=' '.join(row.pop('times')),groups=sorted(row['groups']))
         out.append(row)
     check(out or not skipped,'시간표에 이동수업만 있습니다. 분반 ZIP을 시간표와 함께 올리세요.')
-    check(len(out)<=500,'수업반이 500개를 넘습니다. 학년별로 나누어 주세요.')
+    check(len(out)<=2000,'한 학기 수업반은 2,000개까지 등록할 수 있습니다.')
     return dict(year=year,term=term,classes=out,duplicates=duplicates,
                 skipped=[dict(grade=g,band=b,count=len(rooms)) for (g,b),rooms in sorted(skipped.items())])
 

@@ -81,7 +81,7 @@ test('교과 재업로드 변경 표시, 이전 담당 반 유지, 중지 계정
   const base=courses.list(db,a),next={...row,subject:'정보',code:'B1',slots:'화3',students:['one']};
   assert.throws(()=>save(base,[...base.classes,{...next,students:['two']}]),{status:400});
   assert.throws(()=>save(base,[{...base.classes[0],teacher:'new'}]),{status:400});
-  assert.throws(()=>save(base,[...base.classes,{...next,slots:'월1'}]),{status:409});
+  assert.throws(()=>save(base,[...base.classes,{...next,code:row.code,subject:row.subject}]),{status:409});
   assert.equal(save(base,[...base.classes,next]).classes,2);
   const kept=courses.list(db,a).classes.find(c=>c.code==='A1');
   assert.equal(kept.revision,1);
@@ -112,5 +112,13 @@ test('교과 재업로드 변경 표시, 이전 담당 반 유지, 중지 계정
   assert.equal(state().classes.find(c=>c.id===updated.id).slots,'화3');
   db.prepare('INSERT INTO course_drafts VALUES(?,?,?,?,?)').run(updated.id,'one','가상 초안','old',new Date().toISOString());
   assert.throws(()=>schedule('all',state().classes.filter(c=>c.id!==updated.id),{removed:[updated.id]}),{status:409});
+  assert.ok(db.prepare('SELECT 1 FROM course_drafts WHERE course=?').get(updated.id));
+  schedule('draft',[...state().classes,{...added,subject:'체육',teacher:'',code:'미확인'}]);
+  const now=state(),drop={seq:now.versions[0].seq,term:1,confirm:true,token:now.token};
+  assert.throws(()=>versions.discard(db,teacher,drop,courses.list),{status:403});
+  assert.throws(()=>versions.discard(db,a,{...drop,token:before.token},courses.list),{status:409});
+  versions.discard(db,a,drop,courses.list);
+  assert.equal(state().versions[0].state,'live');
+  assert.equal(state().classes.length,3);
   assert.ok(db.prepare('SELECT 1 FROM course_drafts WHERE course=?').get(updated.id));
 });

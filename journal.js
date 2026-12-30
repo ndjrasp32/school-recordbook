@@ -44,9 +44,11 @@ function createJournal(options={}) {
   const courseImports=require('./course-import').manager(db);
   const transfers = createUploadQueue();
   const jobs = ai.createJobs(db);
+  const copies=require('./work-copy');
+  copies.expire(db);
   assignments.expire(db);
   setInterval(() => {
-    try { assignments.expire(db); }
+    try { copies.expire(db); assignments.expire(db); }
     catch (error) { console.error('임시 과제물 정리 지연', error.code); }
   }, 60 * 60 * 1000).unref();
   const dummySalt = crypto.randomBytes(16).toString('hex');
@@ -171,6 +173,8 @@ function createJournal(options={}) {
       db.prepare('UPDATE records SET version=version+1,status=?,feedback=?,reviewer=?,updated=? WHERE activity=? AND student=?')
         .run(data.status, field(data.feedback, 4000, data.status === 'returned'), user.id, now, activity.id, student);
     }
+    db.prepare('DELETE FROM writing_drafts WHERE account=? AND kind=? AND entry=? AND student=?')
+      .run(user.id,studentEdit?'report':'review',activity.id,student);
   }
 
   async function handle(req, res, url, readBody, json, readBytes) {
@@ -270,6 +274,13 @@ function createJournal(options={}) {
       }
       if(cycle.waiting(db)&&req.method==='POST'&&!['/api/admin/year','/api/admin/placement','/api/admin/audit'].includes(route))
         reject(409,'새 학년도 시작을 먼저 완료하세요.');
+      if(req.method==='POST'&&route==='/api/work-copy'){
+        const data=await readBody(req,90*1024);
+        const active=sessionUser();
+        if(!active||active.id!==user.id||active.must_change_password)reject(401,'다시 로그인해 주세요.');
+        const run=db.transaction(()=>copies.handle(db,active,data));
+        return json(res,200,data?.op==='get'?run():run.immediate());
+      }
       if(req.method==='GET'&&route==='/api/access-state') return json(res,200,{stamp:access.stamp(db,user)});
       if (req.method==='GET' && route==='/api/school/planner')
         return json(res,200,{account:user.id,...planner.snapshot(db,user)});

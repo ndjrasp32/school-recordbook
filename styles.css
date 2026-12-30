@@ -1931,6 +1931,13 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 .cr .cr-versions select{max-width:100%;min-height:42px}
 @media(max-width:720px){.year-path{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.cr .cr-versions label{width:100%;min-width:0}}
 
+.copy-status { display:flex; flex-wrap:wrap; align-items:center; gap:8px; color:#385766; font-size:.84rem; margin:6px 0 12px; }
+.copy-status:has(button), .copy-alert { padding:10px 12px; border-radius:8px; background:#edf6f4; }
+.copy-alert { background:#fff3e5; color:#8b4219; }
+.copy-status span { flex:1 1 210px; }
+.year-recheck > summary { cursor:pointer; font-weight:700; padding:16px 0; }
+.cr-pagination { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:12px; padding:12px 0; }
+
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

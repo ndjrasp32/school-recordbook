@@ -277,7 +277,7 @@ function editProgram(db,user,op,data) {
   if(op==='change-questions') {
     const step=steps.find(s=>s.activity===data.activity);
     if(!step) reject(404,'활동 회차를 확인하세요.');
-    if(db.prepare('SELECT 1 FROM records WHERE activity=? LIMIT 1').get(step.activity))
+    if(db.prepare('SELECT 1 FROM records WHERE activity=? LIMIT 1').get(step.activity)||require('./work-copy').active(db,'report',step.activity))
       reject(409,'이미 작성 중이거나 제출된 답변이 있어 질문을 수정할 수 없습니다.');
     const version=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(step.activity)?.question_version||0;
     if(version!==data.version) reject(409,'질문이 변경되었습니다. 새로고침하세요.');
@@ -410,6 +410,7 @@ function writeAnnual(db,user,data,observation) {
     checkDate(data.day,...yearSpan(db));
     const id=randomUUID();
     db.prepare('INSERT INTO observations VALUES (?,?,?,?,?,?,?)').run(id,student,user.id,data.area,data.day,field(data.body,4000),now);
+    db.prepare('DELETE FROM writing_drafts WHERE account=? AND kind=? AND student=? AND entry=?').run(user.id,'note',student,'');
     return {ok:true,observation:db.prepare('SELECT o.*,a.name AS authorName FROM observations o JOIN accounts a ON a.id=o.author WHERE o.id=?').get(id)};
   } else {
     const old=db.prepare('SELECT version FROM student_sections WHERE student=? AND area=?').get(student,data.area);
@@ -422,6 +423,7 @@ function writeAnnual(db,user,data,observation) {
     db.prepare(`INSERT INTO student_sections VALUES (?,?,?,?,?,1) ON CONFLICT(student,area)
       DO UPDATE SET body=excluded.body,editor=excluded.editor,updated=excluded.updated,version=version+1`)
       .run(student,data.area,body,user.id,now);
+    db.prepare('DELETE FROM writing_drafts WHERE account=? AND kind=? AND student=? AND entry=?').run(user.id,'section',student,data.area);
     return {ok:true,section:db.prepare('SELECT s.*,a.name AS editorName FROM student_sections s JOIN accounts a ON a.id=s.editor WHERE s.student=? AND s.area=?').get(student,data.area)};
   }
 }
@@ -481,4 +483,3 @@ function write(db,user,op,data) {
 }
 
 module.exports={read,write,recordRulesFor,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};
-

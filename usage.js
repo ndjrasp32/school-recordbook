@@ -46,7 +46,7 @@ function dashboard(db,user,school) {
     FROM courses c LEFT JOIN course_members m ON c.id=m.course
     LEFT JOIN account_holds t ON c.teacher=t.account WHERE c.year=?`).get(school.year);
   teaching.activeStaff=db.prepare("SELECT count(*) n FROM accounts WHERE role='teacher' AND id NOT IN (SELECT account FROM account_holds)").get().n;
-  return {asOf:asOfKst(),totals,grades:grades.filter(g=>g.grade||g.students),missing,teaching};
+  return {progress:require('./year-cycle').progress(db,school),asOf:asOfKst(),totals,grades:grades.filter(g=>g.grade||g.students),missing,teaching};
 }
 
 // Count each scope once, including shared duties. The report gets only counts.
@@ -217,4 +217,3 @@ function teacherUsage(db,user,grade=null) {
   return {year,grade,teachers:teachers.filter(t=>t.activities.length),homerooms};
 }
 module.exports={dashboard,usage,pdf,teacherUsage};
-

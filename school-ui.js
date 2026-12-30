@@ -88,7 +88,7 @@ const schoolUI=(()=>{
     return tabs;
   }
   function heading() {
-    if(panel==='courses')return {subtitle:workspace.user.role==='admin'?'시간표와 수강 명단을 대조하고, 검토가 끝난 수업반을 학기별로 적용합니다.':'담당 수업반에서 자료를 수합하고 학생별 교과세특을 작성합니다.'};
+    if(panel==='courses')return {subtitle:workspace.user.role==='admin'?'교사와 수강생을 학기별로 연결합니다. 결보강이나 교시 변경은 입력하지 않아도 됩니다.':'담당 수업반에서 자료를 수합하고 학생별 교과세특을 작성합니다.'};
     if (panel==='dashboard'&&workspace.dashboard) return {subtitle:h(workspace.dashboard.asOf)+' 기준 · 학교 전체 현황'};
     if (state.report) return {title:'보고서 검토',subtitle:'학생이 제출한 기록과 추가 답변을 확인하세요.'};
     if (state.annual) {
@@ -186,21 +186,25 @@ const schoolUI=(()=>{
       <p>명단을 확정하면 교사와 학생이 다시 로그인할 수 있습니다. 계정 관리, 교사 권한, 교과 수업반과 사용 통계도 함께 열립니다.</p>
       <div class="sch-line"><button class="btn btn-primary" type="button" data-panel="placement">새 학년도 명단 확인</button>
       <button class="btn btn-outline" type="button" data-panel="placement" data-jump="archive">지난 학년도 보관함</button></div>`);
-    const setup=!t.students||!teaching.activeStaff;
+    const progress=workspace.dashboard.progress,setup=!progress.active;
     const stages=[
       ['structure','학년·학급 설정',counts.length+'개 학년 · '+rooms.length+'개 반'],
       ['placement','학년도 명단',`학생 ${t.students}명 · 교사 ${teaching.activeStaff}명`],
       ['roles','담임·학년부장',missing.home.length||missing.lead.length?`미배정 ${missing.home.length}반 · ${missing.lead.length}개 학년`:'배정 완료'],
-      ['courses','교과 수업반',teaching.classes?`${teaching.classes}개 반 · 교사 ${teaching.teachers}명`:'시간표와 수강 명단']
+      ['courses','교과 수업반',teaching.classes?`${teaching.classes}개 반 · 교사 ${teaching.teachers}명`:'학기 초 교사·수강생 연결']
     ];
     const next=setup?1:missing.home.length||missing.lead.length?2:!teaching.classes?3:-1;
     return `<div class="admin-dashboard">
       <section class="setup-path" aria-label="학년도 운영 순서">
-        <div class="setup-heading"><h2>${workspace.school.year}학년도 ${setup?'시작 준비':'운영 현황'}</h2>
+        <div class="setup-heading"><h2>${workspace.school.year}학년도 ${progress.phase}</h2>
           <button type="button" class="ed-link" data-panel="accounts">계정 관리 ${icons.next}</button>
         </div>
         <div class="setup-stages">${stages.map(([id,label,summary],i)=>`<button type="button" data-panel="${id}" class="${next===i?'suggested':''}"><span>${i+1}</span><span><b>${label}</b><small>${summary}</small></span>${icons.next}</button>`).join('')}</div>
         ${setup?`<p>학교 전체 명단은 2단계에서 학생 명단과 업무분장을 함께 올리세요. 엑셀·CSV로 추가 등록할 때는 아래에서 명단을 고르세요.</p>`:''}
+        <div class="setup-inline next-enrol"><span>다음 업무</span>
+          ${next===1?nav('placement','전체 학생·교사 명단 대조'):next===2?nav('roles','미배정 담임·학년부장 확인'):next===3&&!progress.provisional.length?nav('courses','교과 수업반 연결'):''}
+          ${progress.provisional.length?nav('courses',progress.provisional[0]+'학기 수업반 배정 이어하기'):next<0?nav('placement','학년도 관리 열기'):''}
+        </div>
         <div class="setup-inline"><span>추가 등록</span>
           <button type="button" data-panel="import-teachers">교사 명단</button><button type="button" data-panel="import">학생 명단</button>
           <button type="button" data-panel="placement" data-jump="intake">신입생 등록</button><button type="button" data-panel="placement" data-jump="promote">진급 반배정표</button></div>
@@ -552,7 +556,7 @@ const schoolUI=(()=>{
       ${reportQuestions.review(r)}${r.attachments.length?attachmentList(r.attachments):''}
       ${canEdit?save('본문 수정 저장'):''}</form>
       ${edits.length?`<details><summary>교사 수정 전 기록 ${edits.length}건</summary>${edits.map(e=>`<p>${h(e.name)} · ${h(localTime(e.edited))}</p><div class="journal-text">${h(Object.values(JSON.parse(e.original)).join('\n'))}</div>`).join('')}</details>`:''}
-      ${manage&&r.status==='submitted'?`<form data-school="review"><p>보완을 요청하려면 의견을 적어 주세요. 확정할 때는 의견을 비워도 됩니다.</p>${textarea('feedback','학생에게 보낼 검토 의견',r.feedback)}<div class="sch-line"><button class="btn btn-outline" value="returned">보완 요청</button><button class="btn btn-primary" value="approved">기록 확정</button></div><p class="form-message"></p></form>`:`<p class="journal-text">${h(r.feedback)}</p>`}`);
+      ${manage&&r.status==='submitted'?`<form data-school="review" data-copy="review" data-pupil="${h(student.id)}" data-entry="${h(task.id)}" data-version="${r.version}"><p>보완을 요청하려면 의견을 적어 주세요. 확정할 때는 의견을 비워도 됩니다.</p>${textarea('feedback','학생에게 보낼 검토 의견',r.feedback)}<div class="sch-line"><button class="btn btn-outline" value="returned">보완 요청</button><button class="btn btn-primary" value="approved">기록 확정</button></div><p class="form-message"></p></form>`:`<p class="journal-text">${h(r.feedback)}</p>`}`);
   }
 
   function meter(value,total) {

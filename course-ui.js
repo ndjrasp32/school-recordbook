@@ -15,13 +15,23 @@ const courseUI=(()=>{
   const person=a=>`${a.grade}-${a.room} · ${a.number}번　${a.name} (${a.id})`;
   const crName=c=>`${c.subject} ${c.code} · ${c.term}학기`;
   const data=()=>s.plan||workspace.courseData;
-  const term=()=>s.term||data().term||data().classes.at(-1)?.term||1;
+  function draftFor(d,term){
+    const last=d.versions?.find(v=>v.term===term);
+    return last?.state==='draft'?last:null;
+  }
+  const term=()=>s.term||data().term||data().versions?.find(v=>draftFor(data(),v.term)===v)?.term||data().classes.at(-1)?.term||1;
   const sections=()=>data().incoming||data().classes.filter(c=>c.term===term());
   const me=()=>workspace.courseData.classes.find(c=>c.id===s.id);
   const selectedStudent=()=>s.info?.student.id;
   const time=t=>new Date(t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'short',timeStyle:'short'});
   const launch=(panel,label)=>`<button type="button" class="btn btn-outline" data-panel="${panel}">${label}</button>`;
-  const previous=c=>c.id&&data().classes.find(old=>old.id===c.id);
+  const classIndex=new WeakMap();
+  function previous(c){
+    if(!c.id)return;
+    const rows=data().classes;
+    if(!classIndex.has(rows))classIndex.set(rows,new Map(rows.map(a=>[a.id,a])));
+    return classIndex.get(rows).get(c.id);
+  }
   const sameRoster=(a,b)=>a.length===b.length&&a.every(id=>b.includes(id));
   const recordKey=a=>a.number?a.grade+String(a.room).padStart(2,'0')+String(a.number).padStart(2,'0'):'';
   const queryBox=(key,label,hint,extra='')=>`<div class="cr-tools">
@@ -37,10 +47,19 @@ const courseUI=(()=>{
     s.issues=issues;
     const rows=root.querySelectorAll('[data-cr-row]');
     s.onlyChanges=!!root.querySelector('[data-cr-changes]')?.checked;
-    let count=0;
-    for(const row of rows){
-      row.hidden=!tidy(row.textContent+' '+row.dataset.crRow).includes(query)||issues&&!row.querySelector('.cr-warn')||s.onlyChanges&&row.dataset.crChanged!=='1';
-      if(!row.hidden)count++;
+    const matches=[...rows].filter(row=>tidy(row.textContent+' '+row.dataset.crRow).includes(query)&&
+      (!issues||row.querySelector('.cr-warn'))&&(!s.onlyChanges||row.dataset.crChanged==='1'));
+    const count=matches.length,size=60,pages=Math.ceil(count/size);
+    s.page=Math.max(0,Math.min(s.page||0,pages-1));
+    const visible=new Set(matches.slice(s.page*size,(s.page+1)*size));
+    for(const row of rows)row.hidden=!visible.has(row);
+    root.querySelector('.cr-pagination')?.remove();
+    if(pages>1){
+      const nav=document.createElement('nav');
+      nav.className='cr-pagination';nav.setAttribute('aria-label','목록 페이지');
+      nav.innerHTML=(s.page?btn('page','이전',s.page-1):'')+'<span>'+(s.page+1)+' / '+pages+'쪽 · 총 '+count+'개</span>'+
+        (s.page+1<pages?btn('page','다음',s.page+1):'');
+      input.closest('.cr-tools').after(nav);
     }
     root.querySelector('[data-course="clear-filter"]').hidden=!query&&!issues&&!s.onlyChanges;
     root.querySelector('[data-cr-count]').textContent=query||issues||s.onlyChanges?(count?count+' / '+rows.length+'개 표시':'조건에 맞는 항목이 없습니다.'):'';
@@ -52,7 +71,7 @@ const courseUI=(()=>{
     return `<div class="school-ui cr">${workspace.user.role==='admin'?(s.editor?edit():overview()):teaching()}</div>`;
   }
   function validate(rows){
-    const problems=rows.map(()=>new Set()),seen=new Map();
+    const problems=rows.map(()=>new Set()),seen=new Map(),groups=new Map();
     const students=new Map(data().students.map(x=>[x.id,x])),teachers=new Set(data().teachers.map(x=>x.id));
     function detect(key,i,text){
       const k=JSON.stringify(key);
@@ -63,7 +82,7 @@ const courseUI=(()=>{
       const old=previous(c);
       const unchanged=old&&['grade','subject','code','location','slots','teacher'].every(k=>old[k]===c[k])&&sameRoster(old.students,c.students);
       if(!unchanged&&!teachers.has(c.teacher))problems[i].add('교사 확인');
-      if(!c.location||!c.slots)problems[i].add('장소·교시 확인');
+      if(c.needsReview)problems[i].add('배정 확인');
       if(!/^[A-Z가-힣0-9_-]{1,20}$/.test(c.code))problems[i].add('분반 기호 확인');
       if(c.reviewRoster)problems[i].add('수강생 변경');
       if(c.reviewTeacher)problems[i].add('담당 교사 변경');
@@ -71,11 +90,16 @@ const courseUI=(()=>{
       if(!c.students.length)problems[i].add('명단 없음');
       if(c.missing?.length)problems[i].add('미연결 '+c.missing.length+'명');
       detect([c.grade,c.subject.replace(/\s/g,''),c.code.toUpperCase()],i,'분반 중복');
-      if(!unchanged)for(const a of c.students)if(students.get(a)?.grade!==c.grade)problems[i].add('계정·학년 확인');
-      for(const t of c.slots.split(/[,，\s]+/).filter(Boolean)){
-        if(!/^[월화수목금토일]([1-9]|1\d|20)$/.test(t))problems[i].add('교시 형식');
-        for(const a of [c.teacher,...c.students].filter(Boolean))detect([t,a],i,t+' '+(a===c.teacher?'교사':students.get(a)?.name||a)+' 중복');
+      if(c.teacher&&c.students.length){
+        const key=JSON.stringify([c.grade,c.subject.replace(/\s/g,''),c.teacher,[...c.students].sort()]);
+        const prior=groups.get(key);
+        if(prior&&(!unchanged||!prior.unchanged)){
+          if(!unchanged)problems[i].add('동일 교사·명단 중복');
+          if(!prior.unchanged)problems[prior.i].add('동일 교사·명단 중복');
+        }
+        groups.set(key,{i,unchanged});
       }
+      if(!unchanged)for(const a of c.students)if(students.get(a)?.grade!==c.grade)problems[i].add('계정·학년 확인');
     });
     return problems;
   }
@@ -83,7 +107,7 @@ const courseUI=(()=>{
     const old=previous(c);
     if(!old)return '<strong>신규 수업반</strong>';
     const diff=[];
-    for(const [key,label] of [['grade','학년'],['subject','과목'],['code','분반'],['location','장소'],['slots','교시']]){
+    for(const [key,label] of [['grade','학년'],['subject','과목'],['code','분반']]){
       if(c[key]!==old[key])diff.push(h(label+' '+old[key]+' → '+c[key]));
     }
     if(c.teacher!==old.teacher)diff.push('<strong>'+h('담당 '+(staff.get(old.teacher)||old.teacher)+' → '+(staff.get(c.teacher)||'확인 필요'))+'</strong>');
@@ -96,8 +120,9 @@ const courseUI=(()=>{
     if(!versions.length)return '';
     const latest=versions[0];
     const label=v=>`${v.state==='live'?'확정':v.state==='before'?'도입 전':'임시'} #${v.seq} · ${time(v.at)} · ${v.size}개 반`;
-    return box(`<div class="cr-head"><h2>${term()}학기 시간표 변경 이력</h2>${btn('version',latest.state==='draft'?'임시안 이어서 검토':'최근 확정본 검토',latest.seq,latest.state==='draft')}</div>
+    return box(`<div class="cr-head"><h2>${term()}학기 수업반 배정 이력</h2>${btn('version',latest.state==='draft'?'배정안 이어서 검토':'최근 확정본 검토',latest.seq,latest.state==='draft')}</div>
       <p class="cr-version-note">${h(label(latest))}${latest.state==='draft'?'　관리자에게만 보입니다. 기존 확정 수업은 그대로 운영됩니다.':''}</p>
+      ${latest.state==='draft'?line(btn('drop-plan','미확정 배정안 삭제',latest.seq)):''}
       <details class="cr-versions"><summary>이전 버전 비교 · 복원</summary>
       <p>이전 배정과 현재 확정본을 비교합니다. 이후 추가된 수업반과 작성한 기록은 유지합니다. 검토 후 확정해야 반영됩니다.</p>
       ${line(`<label>버전 선택<select data-cr-version>${versions.map(v=>option(v.seq,label(v),latest.seq)).join('')}</select></label>`+btn('version','비교 열기'))}</details>`);
@@ -116,21 +141,27 @@ const courseUI=(()=>{
     const kind=c=>c.homeRoom||/^원반\d+-\d+$/.test(c.code)?'원반':
       c.source&&!c.restored?'이동수업':c.restored?'저장 분반':c.id?'기존':'신규';
     const changes=differences.filter(Boolean).length;
+    const eligible=rows.filter((c,i)=>differences[i]&&!checks[i].size).length;
+    const omitted=rows.filter(c=>c.omitted);
+    const terms=line([1,2].map(v=>btn('term',v+'학기'+(draftFor(d,v)?' · 검토 중':''),v,v===term())).join(''));
     const top=s.plan?box(`<h2>${term()}학기 적용 전 검토${d.restoring?' · 버전 #'+d.restoring:''}</h2>
-      <p class="year-totals"><b>신규 ${rows.filter(c=>!c.id).length}개</b><b>변경 ${rows.filter((c,i)=>c.id&&differences[i]).length}개</b><span>그대로 ${rows.length-changes}개</span></p><p>${d.duplicates?'동일한 명단 '+d.duplicates+'개를 중복에서 제외했습니다. ':''}파일에 없는 기존 수업반도 유지됩니다. 수업반·담당 교사와 수강 인원을 확인하세요.</p>
+      <p class="year-totals"><b>신규 ${rows.filter(c=>!c.id).length}개</b><b>변경 ${rows.filter((c,i)=>c.id&&differences[i]).length}개</b><span>동일 ${rows.length-changes-omitted.length}개</span><span>파일 누락 · 유지 ${omitted.length}개</span></p><p>${d.duplicates?'동일한 명단 '+d.duplicates+'개를 중복에서 제외했습니다. ':''}파일에 없는 기존 수업반도 유지됩니다. 수업반·담당 교사와 수강 인원을 확인하세요.</p>
       <p class="year-totals">${['원반','이동수업','저장 분반','기존','신규'].map(label=>{
         const n=rows.filter(c=>kind(c)===label).length;
         return n?`<span>${label} ${n}개</span>`:'';
       }).join('')}</p>
+      ${omitted.length?'<details class="cr-proof"><summary>파일에 없는 기존 수업반 '+omitted.length+'개 · 배정 유지</summary><p>'+omitted.map(c=>h(c.subject+' '+c.code)).join(' · ')+'</p></details>':''}
       ${d.skipped?.length?'<p class="cr-warn">명단이 없어 새로 배정하지 않은 그룹 · '+d.skipped.map(a=>h(a.grade+'학년 '+a.band+' ('+a.count+'개 교실)')).join(', ')+'<br>이동수업을 배정하려면 해당 그룹의 분반 ZIP도 함께 올리세요.</p>':''}
-      <p>임시안은 관리자만 볼 수 있습니다. 확정한 수업반만 교과 활동을 시작할 수 있습니다. 대강·일시 교체는 편집에서 기존 담당자를 유지하세요.</p>
+      <p>검토 중인 배정안은 관리자만 볼 수 있습니다. 확인이 끝난 반부터 확정하면 나머지는 자동으로 보관됩니다.</p>
       <p>정식 인계 시 이전 보고서와 교과세특 열람 권한이 새 담당자에게 넘어갑니다. 새 수강생에게 과거 과제를 소급 배정하지 않습니다. 기록이 있는 학생은 제외할 수 없습니다.</p>
       ${count?`<p class="cr-warn">확인할 수업반이 ${count}개 있습니다. 아래에서 ‘확인 필요’만 골라 편집한 뒤 검토 목록에 반영하세요.</p>`:''}
       ${d.removed.length?`<p class="cr-warn">적용하면 기존 수업반 ${d.removed.length}개가 삭제됩니다.</p>`:''}
-      ${line(btn('discard','검토 취소')+`<button type="button" class="btn btn-outline" data-course="draft" ${count||d.removed.length||!rows.length?'disabled':''}>임시 시간표 저장</button>
-      <button type="button" class="btn btn-outline" data-course="partial" ${count||d.removed.length||!changes?'disabled':''}>선택한 반만 확정</button>
-      <button type="button" class="btn btn-primary" data-course="apply" ${count||(!rows.length&&!d.removed.length)?'disabled':''}>전체 확정 · ${rows.length}개 반</button>`)}`):
-      versions(d)+box(`<h2>시간표와 수강 명단 불러오기</h2>
+      ${line(btn('discard','검토 취소')+`<button type="button" class="btn btn-outline" data-course="draft" ${d.removed.length||!rows.length?'disabled':''}>배정안 임시 저장</button>
+      <button type="button" class="btn btn-outline" data-course="partial" ${d.removed.length||!eligible?'disabled':''}>선택한 반만 확정</button>
+      ${count&&eligible&&!d.removed.length?btn('ready','확인된 '+eligible+'개 반 먼저 확정','',true):''}
+      <button type="button" class="btn btn-primary" data-course="apply"  ${count||(!changes&&!d.removed.length)?'disabled':''}>전체 확정 · ${rows.length}개 반</button>`)}`):
+      terms+versions(d)+box(`<h2>학기 초 수업반 배정</h2>
+      <p>시간표는 과목·분반과 교사를 찾는 데만 씁니다. 확정 후 결보강이나 교시·교실 변경은 반영할 필요가 없습니다. 시간표 없이 아래에서 수업반을 추가할 수도 있습니다.</p>
       <p>${d.year}학년도 · 연결 가능한 교사 ${d.teachers.length}명 · 학급과 번호가 있는 학생 ${d.students.length}명</p>
       ${ready?'':`<p class="cr-warn">먼저 교사와 학생 계정을 등록하고 학생의 학급과 번호를 확인하세요.</p>${line(launch('placement','학년도 관리')+launch('accounts','계정 관리'))}`}
       <p>원반은 시간표의 학반과 현재 학급 명단을 연결합니다. 이동수업은 분반 ZIP의 명단만 사용합니다. 소속 학급과 담임은 바뀌지 않습니다.</p>
@@ -142,12 +173,12 @@ const courseUI=(()=>{
       <p>파일당 8MB, 합계 24MB까지 가능합니다. 일치하는 이름이 여러 개이거나 시간표와 과목명이 다르면 직접 연결하세요.</p></details>
       ${line(save('자동 매칭 미리보기')+msg)}</form>`);
     return top+box(`<div class="cr-head"><h2>${term()}학기 ${s.plan?'검토할':'확정된'} 수업반 <span>${rows.length}개</span></h2>
-      ${line((s.plan?'':[1,2].map(v=>btn('term',v+'학기',v,v===term())).join(''))+btn('edit','＋ 수업반 추가',-1))}</div>
-      ${queryBox('classQuery','수업반 검색','과목·교사·분반·장소 검색',`<label class="cr-check"><input type="checkbox" data-cr-issues ${s.issues?'checked':''}> 확인 필요 ${count}개만 보기</label>${s.plan?`<label class="cr-check"><input type="checkbox" data-cr-changes ${s.onlyChanges?'checked':''}>변경된 반만 보기 · ${changes}개</label>`:''}`)}
-      ${rows.length?wrap(['과목 · 분반','담당 교사','수업 장소','교시','수강생','확인','수정'],rows.map((c,i)=>`<tr class="task-row course-admin" data-cr-row data-cr-changed="${differences[i]?1:0}">
-      <td><b>${h(c.subject)} ${h(c.code)}</b><br>${c.grade}학년 · ${kind(c)}
-      ${differences[i]?`<div class="cr-delta">${differences[i]}</div><label class="cr-check"><input type="checkbox" data-cr-select="${i}" ${c.chosen?'checked':''}>우선 확정</label>`:''}</td>
-      <td data-label="담당">${h(staff.get(c.teacher)||c.rawTeacher||'미배정')}</td><td data-label="장소">${h(c.location||'미지정')}</td><td data-label="교시">${h(c.slots||'—')}</td><td data-label="수강생">${c.students.length}명</td>
+      ${line(btn('edit','＋ 수업반 추가',-1))}</div>
+      ${queryBox('classQuery','수업반 검색','과목·교사·분반 검색',`<label class="cr-check"><input type="checkbox" data-cr-issues ${s.issues?'checked':''}> 확인 필요 ${count}개만 보기</label>${s.plan?`<label class="cr-check"><input type="checkbox" data-cr-changes ${s.onlyChanges?'checked':''}>변경된 반만 보기 · ${changes}개</label>`:''}`)}
+      ${rows.length?wrap(['과목 · 분반','담당 교사','수강생','확인','수정'],rows.map((c,i)=>`<tr class="task-row course-admin" data-cr-row data-cr-changed="${differences[i]?1:0}">
+      <td><b>${h(c.subject)} ${h(c.code)}</b><br>${c.grade}학년 · ${kind(c)}${c.omitted?" · 파일 누락, 기존 유지":""}
+      ${differences[i]?`<div class="cr-delta">${differences[i]}</div>${checks[i].size?'':'<label class="cr-check"><input type="checkbox" data-cr-select="'+i+'" '+(c.chosen?'checked':'')+'>우선 확정</label>'}`:''}</td>
+      <td data-label="담당">${h(staff.get(c.teacher)||c.rawTeacher||'미배정')}</td><td data-label="수강생">${c.students.length}명</td>
       <td data-label="상태">${checks[i].size?`<span class="cr-warn">${h([...checks[i]].join(' · '))}</span>`:retained(c)?'기존 유지 · 계정 확인':'<span class="cr-ok">확인됨</span>'}</td><td>${btn('edit','편집',i)}</td></tr>`).join('')):'<p class="sch-empty">시간표와 명단을 올리거나 수업반을 직접 추가하세요.</p>'}`);
   }
   function plan(){
@@ -164,16 +195,16 @@ const courseUI=(()=>{
       <form data-course-form="edit">
       <div class="cr-grid"><label>수강 학년<select name="grade">${workspace.school.counts.map((_,n)=>option(n+1,n+1+'학년',c.grade)).join('')}</select></label>
       ${input('과목','subject',80)}${input('분반 기호 · 예시 A1','code',20)}
-      ${input('수업 장소','location',60)}${input('교시 · 예시 월1 수3','slots',150)}
+
       <label>담당 교사<select name="teacher" required>${option('','교사 선택',c.teacher)+d.teachers.map(t=>option(t.id,t.name+' ('+t.id+')',c.teacher)).join('')}</select></label></div>
-      ${c.source?`<p>시간표 원문　${h(c.rawSubject||'과목 미확인')} · ${h(c.rawTeacher||'교사 미확인')}</p>`:''}
+      ${c.source?`<p>최초 매칭 자료　${h(c.location||'')} · ${h(c.rawSubject||'과목 미확인')} · ${h(c.rawTeacher||'교사 미확인')}</p>`:''}
       ${old?`<div class="cr-proof"><b>기존 배정 · ${h(old.subject)} ${h(old.code)} · ${h(d.teachers.find(t=>t.id===old.teacher)?.name||'계정 확인')} (${h(old.teacher)}) · ${old.students.length}명</b>
       ${added.length||removed.length?`<p>추가 ${added.length}명　${people(added)}</p><p>제외 ${removed.length}명　${people(removed)}</p>`:''}
-      ${c.source?btn('keep-prior','기존 배정 유지'):''}${old.teacher!==c.teacher?btn('keep-teacher','대강 · 기존 담당자 유지'):''}</div>`:''}
+      ${c.source?btn('keep-prior','기존 배정 유지'):''}${old.teacher!==c.teacher?btn('keep-teacher','기존 담당자 유지'):''}</div>`:''}
       ${c.candidate?`<div class="cr-proof"><b>${c.groups.length?h(c.groups.join(', '))+'그룹 시간에 분반 명단이 없는 교실입니다.':'기존 수강생과 현재 학급 명단이 다릅니다.'}</b>
       <p>실제 원반 수업인지 확인하세요. 이동수업이라면 명단을 추가하거나 이 수업반을 제외하고 ZIP을 다시 올리세요.</p>
       ${btn('use-home',c.location+' 원반 '+c.candidate.length+'명 불러오기')}</div>`:''}
-      <h3>수강생 ${c.students.length}명</h3><p>학생 옆의 학급은 소속 학급입니다. 수업 장소를 바꿔도 명단은 바뀌지 않습니다.</p>
+      <h3>수강생 ${c.students.length}명</h3><p>학생 옆의 학급은 소속 학급입니다. 수강생을 변경해도 소속 학급은 바뀌지 않습니다.</p>
       ${(c.missing||[]).map((m,i)=>`<div class="cr-missing">${h(m.room+'반 '+m.number+'번 '+m.name)} · 미연결
         ${btn('resolve','대상 찾기',i)}${btn('exclude','이 행 제외',i)}</div>`).join('')}
       <label>${s.resolve!=null?'미연결 학생 '+h(c.missing[s.resolve].name)+'의 계정 선택':'수강생 추가'}<input type="search" data-cr-search placeholder="이름·학번·아이디 검색"></label>
@@ -206,13 +237,13 @@ const courseUI=(()=>{
   }
 
 
-  const lessonSummary=c=>`<p>${c.term}학기 · ${c.grade}학년 · 수업 장소 <b>${h(c.location)}</b> · ${h(c.slots)} · 수강생 ${c.students.length}명</p>`;
+  const lessonSummary=c=>`<p>${c.term}학기 · ${c.grade}학년 · 수강생 ${c.students.length}명</p>`;
   function teaching(){
     const c=me(),classes=data().classes;
     if(!c)return box(`<h2>담당 수업반 <span>${classes.length}개</span></h2>
-      ${classes.length?'<p>‘수업 열기’에서 교과 활동을 개설하거나 학생별 교과세특을 직접 작성하세요.</p>'+queryBox('classQuery','담당 수업반 검색','학기·과목·분반·장소 검색'):''}
-      ${classes.length?wrap(['학기','과목 · 분반','수업 장소','교시','수강생','수합 활동','교과세특 저장',''],classes.map(a=>`<tr class="task-row course-list" data-cr-row>
-        <td data-label="">${a.term}학기</td><td><b>${h(a.subject)} ${h(a.code)}</b><br>${a.grade}학년</td><td data-label="장소">${h(a.location)}</td><td data-label="교시">${h(a.slots)}</td>
+      ${classes.length?'<p>‘수업 열기’에서 교과 활동을 개설하거나 학생별 교과세특을 직접 작성하세요.</p>'+queryBox('classQuery','담당 수업반 검색','학기·과목·분반 검색'):''}
+      ${classes.length?wrap(['학기','과목 · 분반','수강생','수합 활동','교과세특 저장',''],classes.map(a=>`<tr class="task-row course-list" data-cr-row>
+        <td data-label="">${a.term}학기</td><td><b>${h(a.subject)} ${h(a.code)}</b><br>${a.grade}학년</td>
         <td data-label="수강생">${a.students.length}명</td><td data-label="수합">${a.work.length}건${a.work.some(w=>w.waiting)?` <span class="cr-warn">검토 대기 ${a.work.reduce((n,w)=>n+w.waiting,0)}건</span>`:''}</td><td data-label="저장">${a.saved} / ${a.students.length}명</td><td>${btn('open','수업 열기',a.id,true)}</td></tr>`).join('')):
         '<p>아직 배정된 수업반이 없습니다. 관리자가 교과 수업반에 담당 교사와 수강생을 등록하면 여기에 표시됩니다.</p>'}`);
     if(s.info)return writer(c);
@@ -284,7 +315,7 @@ const courseUI=(()=>{
       <label class="cr-check"><input type="checkbox" data-cr-confirm>위 내용을 선택한 외부 AI에 보내는 데 동의합니다.</label>
       ${btn('generate','교과세특 초안 만들기','',true)}</div>`:''}`;
     return box(`<div class="cr-head"><h2>${h(a.name)} · ${h(c.subject+' '+c.code)}</h2>${btn('back','수업반으로')}</div>
-      <div class="cr-head"><p>소속 ${h(a.room)} ${a.number}번　·　수업 장소 ${h(c.location)}　·　${c.term}학기</p>${btn('focus-body','교과세특 직접 작성')}</div>`)+
+      <div class="cr-head"><p>소속 ${h(a.room)} ${a.number}번　·　${c.term}학기</p>${btn('focus-body','교과세특 직접 작성')}</div>`)+
       `<div class="cr-split">${box(`<h2>수업 근거 <span>확정 ${reports.length}건</span></h2>
         ${reports.length?`<p>이번 수업반에서 확정한 보고서를 골라 주세요. PDF·HWPX·TXT는 직접 선택한 본문만 포함합니다.</p>
         ${line(btn('pick','모두 선택')+btn('clear','선택 해제'))}
@@ -297,7 +328,7 @@ const courseUI=(()=>{
         ${draft.original?`<details><summary>다듬기 전 첫 응답 · 화면 이동 전 확인</summary><p>${h(draft.original)}</p></details>`:''}
         ${draft.review?'<p class="ed-over">첫 응답을 보존했습니다. 분량과 교사 평가를 직접 확인하세요.</p>':''}
         ${line(btn('take','편집창에 넣기')+btn('append','뒤에 추가'))}</div>`:''}
-        <form data-course-form="save"><label>${history.length?'저장본 v'+history[0].version+stamp(history[0]):'교사 작성 문장'}
+        <form data-course-form="save" data-copy="course" data-pupil="${h(selectedStudent())}" data-entry="${h(s.id)}" data-version="${history[0]?.version||0}"><label>${history.length?'저장본 v'+history[0].version+stamp(history[0]):'교사 작성 문장'}
         <textarea rows="10" maxlength="6000" name="body" data-cr-body placeholder="수업에서 관찰한 탐구 과정과 학생의 성장을 적어 주세요." required>${h(s.body)}</textarea></label>
         ${line(save('검토한 문장 저장')+`<span data-cr-bytes aria-live="polite" class="${new TextEncoder().encode(s.body).length>s.info.budget.limit?'ed-over':''}">${budgetText(s.body)}</span>`+msg)}</form>
         ${history.length?`<details><summary>저장 이력 ${history.length}개</summary>${history.map(v=>`<p><b>v${v.version}${stamp(v)}</b><br>${h(v.body)}</p>${btn('prior','편집창으로 복사',v.version)}`).join('')}</details>`:''}
@@ -321,12 +352,11 @@ const courseUI=(()=>{
 
 
   function syncEdit(form){
-    const {subject,grade,code,teacher,location,slots}=Object.fromEntries(new FormData(form));
-    Object.assign(s.editor,{subject:subject.trim(),grade:+grade,code:code.trim().toUpperCase(),teacher,location:location.trim(),slots:slots.trim()});
+    const {subject,grade,code,teacher}=Object.fromEntries(new FormData(form));
+    Object.assign(s.editor,{subject:subject.trim(),grade:+grade,code:code.trim().toUpperCase(),teacher});
   }
   function redraw(top=false){
     render();
-    filterRows();
     if(top)window.scrollTo(0,0);
   }
   async function submit(form){
@@ -341,20 +371,20 @@ const courseUI=(()=>{
         if(f.getAll('lists').filter(file=>file.size||file.name).length>12)throw Error('분반 ZIP은 한 번에 12개까지 선택하세요.');
         const result=await transfer('files',[v.table,...f.getAll('lists').filter(file=>file.size||file.name)],note);
         if(current!==s)return;
-        s.plan={...result,removed:[]};s.term=result.term;s.classQuery='';s.issues=false;
+        s.plan={...result,removed:[]};s.term=result.term;s.classQuery='';s.issues=false;s.onlyChanges=false;s.page=0;
         redraw(true);
       }
       if(op==='edit'){
         syncEdit(form);
         const old=previous(s.editor);
         if(!/^[A-Z가-힣0-9_-]{1,20}$/.test(s.editor.code))throw Error('분반 기호는 공백 없이 한글, 영문, 숫자, - 또는 _를 사용하세요.');
-        if(!s.editor.subject||!s.editor.location||!s.editor.slots)throw Error('과목, 수업 장소와 교시를 입력하세요.');
+        if(!s.editor.subject)throw Error('과목을 입력하세요.');
         if(old&&(old.requests||old.saved||old.drafts)&&(old.grade!==s.editor.grade||old.subject!==s.editor.subject))
           throw Error('수합을 시작한 수업반의 학년과 과목은 바꿀 수 없습니다.');
         if(s.editor.candidate&&!s.editor.students.length)throw Error('수강 명단을 확인하거나 수업반을 제외하세요.');
         plan();
         delete s.editor.candidate;
-        delete s.editor.reviewRoster;delete s.editor.reviewTeacher;
+        delete s.editor.reviewRoster;delete s.editor.reviewTeacher;delete s.editor.needsReview;delete s.editor.omitted;
         if(s.index===-1)s.plan.incoming.push(s.editor);
         else s.plan.incoming[s.index]=s.editor;
         s.editor=null;redraw(true);
@@ -432,11 +462,18 @@ const courseUI=(()=>{
     const current=s,{course:op,id}=b.dataset;
     current.busy=true;b.disabled=true;
     try{
+      if(op==='drop-plan'){
+        const d=data(),semester=term();
+        if(!confirm(semester+'학기 임시 배정안을 지울까요? 확정된 수업반과 보고서, 교과세특은 유지됩니다.'))return;
+        await admin({op:'discard',token:d.token,seq:Number(id),term:semester,confirm:true});
+        if(current!==s)return;
+        s={term:semester};await refresh();notify('미확정 배정안을 지웠습니다.');return;
+      }
       if(op==='version'){
         const seq=Number(id||root.querySelector('[data-cr-version]').value);
         const result=await admin({op:'version',seq});
         if(current!==s)return;
-        s.plan={...result,removed:[]};s.term=result.term;s.classQuery='';s.issues=false;
+        s.plan={...result,removed:[]};s.term=result.term;s.classQuery='';s.issues=false;s.onlyChanges=false;s.page=0;
         return redraw(true);
       }
       if(op==='keep-teacher'){
@@ -444,8 +481,12 @@ const courseUI=(()=>{
         s.editor.teacher=previous(s.editor).teacher;
         delete s.editor.reviewTeacher;return redraw();
       }
-      if(op==='term'){s.term=+id;return redraw();}
+      if(op==='term'){s.term=+id;s.classQuery='';s.issues=false;s.page=0;return redraw();}
+      if(op==='page'){
+        s.page=+id;filterRows();root.querySelector('[data-cr-find]').focus();return;
+      }
       if(op==='clear-filter'){
+        s.page=0;
         root.querySelector('[data-cr-find]').value='';
         const box=root.querySelector('[data-cr-issues]');
         if(box)box.checked=false;
@@ -460,7 +501,7 @@ const courseUI=(()=>{
       }
       if(op==='use-home'){
         const c=s.editor;
-        if(+b.form.elements.grade.value!==c.grade||c.location!==b.form.elements.location.value.trim()||c.location!==c.grade+'-'+c.homeRoom)
+        if(+b.form.elements.grade.value!==c.grade)
           throw Error('가져올 명단의 원래 학년과 반을 확인하세요.');
         if(c.students.length&&!confirm('현재 편집 중인 수강생을 원반 명단으로 교체할까요?'))return;
         syncEdit(b.form);
@@ -508,19 +549,26 @@ const courseUI=(()=>{
         if(op==='exclude'&&confirm('이 행을 수강 명단에서 제외할까요?'))c.missing.splice(+id,1);
         s.resolve=null;return redraw();
       }
-      if(['apply','draft','partial'].includes(op)){
-        const d=s.plan,mode=op==='apply'?'all':op;
-        if(validate(sections()).some(a=>a.size))throw Error('확인할 항목을 먼저 수정하세요.');
-        const classes=d.incoming.map(({id,grade,subject,code,location,slots,teacher,students})=>({id,grade,subject,code,location,slots,teacher,students}));
-        const selected=d.incoming.flatMap((c,i)=>c.chosen?[i]:[]);
+      if(['apply','draft','partial','ready'].includes(op)){
+        const d=s.plan,mode=op==='apply'?'all':op==='ready'?'partial':op;
+        const checks=validate(sections());
+        if(mode==='all'&&checks.some(a=>a.size))throw Error('확인할 항목을 먼저 수정하세요.');
+        const staff=new Map(d.teachers.map(a=>[a.id,a.name])),people=new Map(d.students.map(a=>[a.id,a]));
+        const classes=d.incoming.map(c=>{
+          const {id,grade,subject,code,location,slots,teacher,students,homeRoom,missing,candidate,groups,rawTeacher,rawSubject,reviewTeacher,reviewRoster,omitted,needsReview}=c;
+          return {id,grade,subject,code,location,slots,teacher,students,homeRoom,missing,candidate,groups,rawTeacher,rawSubject,reviewTeacher,reviewRoster,omitted,needsReview};
+        });
+        const selected=d.incoming.flatMap((c,i)=>!checks[i].size&&delta(c,staff,people)&&(op==='ready'||c.chosen)?[i]:[]);
         if(mode==='partial'&&!selected.length)throw Error('변경 내역 아래에서 우선 확정할 수업반을 선택하세요.');
         const handoffs=classes.filter((c,i)=>c.id&&previous(c).teacher!==c.teacher&&(mode!=='partial'||selected.includes(i))).map(c=>c.id);
+        const prior=draftFor(d,d.term);
+        if(prior&&prior.seq!==d.restoring&&!confirm('이 학기에 검토 중인 다른 배정안이 있습니다. 이번 작업으로 이전 미확정 배정안을 교체할까요?'))return;
         const scope=mode==='partial'?selected.length+'개 반만 확정':mode==='draft'?'임시 저장':classes.length+'개 반 전체 확정';
-        if(!confirm(`${d.year}학년도 ${d.term}학기 시간표를 ${scope}할까요?\n${mode==='draft'?'교사와 학생의 현재 배정은 바뀌지 않습니다.':'수업반 삭제 '+d.removed.length+'건 · 기존 작성 기록은 보존됩니다.'}`))return;
+        if(!confirm(`${d.year}학년도 ${d.term}학기 수업반 배정을 ${scope}할까요?\n${mode==='draft'?'교사와 학생의 현재 배정은 바뀌지 않습니다.':'수업반 삭제 '+d.removed.length+'건 · 기존 작성 기록은 보존됩니다.'}`))return;
         if(mode!=='draft'&&handoffs.length&&!confirm('정식 담당 교사 변경 '+handoffs.length+'건의 기존 보고서와 교과세특 권한을 인계할까요? 대강이나 일시 교체라면 취소하세요.'))return;
         const reply=await transfer('save',[new Blob([JSON.stringify({token:d.token,year:d.year,term:d.term,classes,removed:d.removed,confirm:true,mode,selected,handoffs})])]);
         if(current!==s)return;
-        s={term:d.term};await refresh();notify(reply.draft?'임시 시간표를 저장했습니다. 교사와 학생의 배정은 그대로입니다.':`${reply.confirmed}개 반 확정 · 현재 수강 배정 ${reply.total}건`);return;
+        s={term:d.term};await refresh();notify(reply.draft?'배정안을 저장했습니다. 교사와 학생의 배정은 그대로입니다.':`${reply.confirmed}개 반 확정 · 현재 수강 배정 ${reply.total}건`);return;
       }
       if(op==='return-class'){
         if(!schoolUI.canLeave())return;
@@ -608,7 +656,7 @@ const courseUI=(()=>{
       counter.classList.toggle('ed-over',new TextEncoder().encode(s.body).length>s.info.budget.limit);
     }
     if(el.matches('[data-cr-search]')){syncEdit(el.form);search(el);}
-    if(el.matches('[data-cr-find],[data-cr-issues],[data-cr-changes]'))filterRows();
+    if(el.matches('[data-cr-find],[data-cr-issues],[data-cr-changes]')){s.page=0;filterRows();}
     if(el.matches('[data-cr-select]'))sections()[+el.dataset.crSelect].chosen=el.checked;
   });
   document.addEventListener('change',e=>{
@@ -635,5 +683,5 @@ const courseUI=(()=>{
     if(el.hasAttribute('data-cr-extra'))s.extra=el.checked;
     s.preview=null;root.querySelector('.cr-proof')?.remove();
   });
-  return {view,dirty,reset,submit,action,gradeBar,gradeView,prepareView,installView:next=>{s=next;}};
+  return {view,filterRows,dirty,reset,submit,action,gradeBar,gradeView,prepareView,installView:next=>{s=next;}};
 })();

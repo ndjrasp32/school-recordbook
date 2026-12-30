@@ -305,7 +305,7 @@ function write(a) {
     ${previousRoom ? '<p class="notice">이전 반에서 작성한 기록입니다. 열람만 할 수 있습니다.</p>' : ''}
     <div class="prompt-note"><b>활동 안내</b><div class="journal-text">${h(a.guide)}</div></div>
     ${r?.feedback ? `<div class="notice journal-text"><b>교사 피드백</b> ${h(r.feedback)}</div>` : ''}
-    <form id="record" data-version="${r?.version || 0}" data-activity="${h(a.id)}">
+    <form id="record" ${locked?'':'data-copy="report"'} data-pupil="${h(workspace.user.id)}" data-questions="${a.questionVersion||0}" data-entry="${h(a.id)}" data-version="${r?.version || 0}" data-activity="${h(a.id)}">
     ${textarea('doing','내가 한 일',r?.doing,locked)}${textarea('learning','배운 점과 새롭게 알게 된 점',r?.learning,locked)}
     ${textarea('next','다음에 더 해보고 싶은 것 (선택)',r?.next,locked)}
     ${reportQuestions.fields(a.questions,r?.answers,locked)}
@@ -327,7 +327,7 @@ function teacherActivity(a) {
       return `<details class="journal-review"><summary><strong>${h(s.name)}</strong> <small>${h(s.id)}</small> ${r ? tag(r.status) : '<span class="tag tag-gray">제출 전</span>'}</summary>
         ${r ? `<dl>${[['내가 한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['교사 피드백',r.feedback]].filter(([,v]) => v).map(([k,v]) => `<dt>${k}</dt><dd class="journal-text">${h(v)}</dd>`).join('')}</dl>
         ${r.attachments?.length ? '<h4>제출 과제물</h4>' + attachmentList(r.attachments) : ''}
-        ${r.status === 'submitted' ? `<form class="review" data-activity="${h(a.id)}" data-student="${h(s.id)}" data-version="${r.version}">
+        ${r.status === 'submitted' ? `<form class="review" data-copy="review" data-pupil="${h(s.id)}" data-entry="${h(a.id)}" data-activity="${h(a.id)}" data-student="${h(s.id)}" data-version="${r.version}">
           ${textarea('feedback','교사 관찰·피드백',r.feedback)}<div class="footer-actions">
           <button name="status" value="returned" class="btn btn-outline">보완 요청</button><button name="status" value="approved" class="btn btn-primary">기록 확정</button></div></form>` : ''}` : '<p>아직 제출된 기록이 없습니다.</p>'}
       </details>`;
@@ -867,6 +867,7 @@ function render() {
     <div class="page-heading"><div><h1 tabindex="-1">${heading.title||title}</h1><p>${heading.subtitle||schoolUI.description[panel] || ({accounts:'등록된 학생과 교사를 찾고, 반 배정과 계정 사용 여부와 비밀번호를 관리합니다.',import:'학생 명단으로 학급과 계정을 한 번에 등록합니다.','import-teachers':'교사 계정과 담당 반·교과목을 한 번에 등록합니다.',issue:'교사와 학생에게 학교 계정을 개별로 발급합니다.',activities:teacher?'담당 반의 제출 기록을 읽고 피드백을 남기세요.':'참여한 활동을 골라 내가 한 일과 배운 점을 적으세요.',records:teacher?'확정 기록을 CSV로 받거나 학생을 선택해 과제물이 연결된 세특 근거 자료를 받으세요.':'내가 작성한 기록과 선생님의 피드백을 확인하세요.',new:'학생들이 기록할 활동과 참여 학급을 지정하세요.'})[panel]}</p></div>${pageActions}</div>
     ${schoolUI.view(panel) || (panel === 'accounts' ? accountsPage() : ['import','import-teachers'].includes(panel) ? importPage(panel === 'import-teachers') : panel === 'issue' ? issueAccountPage() : panel === 'activities' ? activityPage(teacher) : panel === 'new' ? newActivity() : recordsPage(teacher))}
     </div></main></div>`;
+  if(panel==='courses')courseUI.filterRows();
 }
 
 let refreshVersion=0,menuVersion=0,editVersion=0;
@@ -1317,3 +1318,106 @@ root.addEventListener('click',async event => {
     }
   } catch (error) { failed(error); }
 });
+
+// Recovery stays in the encrypted school database. Never cache a form in browser storage.
+(()=>{
+  if(typeof MutationObserver==='undefined')return;
+  const watched=new WeakSet(), pending=new Set();
+  const wanted={report:/^(doing|learning|next|answer-.+)$/,review:/^feedback$/,
+    course:/^body$/,section:/^body$/,note:/^(body|area|day)$/};
+  function mount(f){
+    if(watched.has(f)||!f.isConnected||!workspace?.accessStamp||f.closest('details:not([open])'))return;
+    watched.add(f);
+    const {copy:kind,pupil:student,entry='',version}=f.dataset,epoch=sessionEpoch;
+    const context={kind,student,entry,questions:Number(f.dataset.questions||0),base:Number(version),year:workspace.school.year,stamp:workspace.accessStamp};
+    const current=()=>epoch===sessionEpoch&&workspace?.accessStamp===context.stamp;
+    const send=(op,extra={})=>api('work-copy',{...context,op,...extra},12000);
+    const read=()=>[...new FormData(f)].filter(([k,v])=>wanted[kind].test(k)&&typeof v==='string');
+    const bar=document.createElement('div'),label=document.createElement('span');
+    bar.className='copy-status';label.setAttribute('role','status');bar.append(label);f.prepend(bar);
+    function say(text,warn=false){
+      label.textContent=text;
+      bar.classList.toggle('copy-alert',warn);
+    }
+    function button(text,action){
+      const b=document.createElement('button');b.type='button';b.className='btn btn-small btn-outline';
+      b.textContent=text;b.addEventListener('click',action);bar.append(b);
+    }
+    const initial=JSON.stringify(read());
+    const hint=kind==='report'?'작성 내용만 자동 보관 · 파일 첨부와 제출은 별도입니다.':'작성 내용은 7일간 자동 보관됩니다. 완료하려면 저장하세요.';
+    let token='',busy=false,ready=false,timer,snapshot,blocked=false,restoring=false;
+    const clear=()=>{pending.delete(flush);clearTimeout(timer);};
+    function fail(error){
+      clear();
+      blocked=true;
+      say(error.status===409||error.status===403?error.message:'자동 보관이 중단됐습니다. 화면을 나가기 전에 직접 저장하세요.',true);
+    }
+    async function flush(){
+      if(!current()||blocked){clear();return;}
+      if(!ready||busy||!snapshot)return;
+      busy=true;
+      clear();
+      const fields=snapshot;snapshot=null;
+      try{
+        const result=await send('put',{token,fields});
+        token=result.token;
+        if(!snapshot)say('자동 보관됨 · '+(kind==='report'?'제출 전입니다.':'최종 저장 전입니다.'));
+      }catch(error){fail(error);}
+      finally{busy=false;if(snapshot&&!blocked)flush();}
+    }
+    flush.detached=()=>!f.isConnected;
+    function change(e){
+      if(restoring||blocked||!wanted[kind].test(e.target.name))return;
+      snapshot=read();clearTimeout(timer);if(!ready&&token)return;pending.add(flush);
+      if(ready)say('자동 보관 중…');
+      timer=setTimeout(flush,1000);
+    }
+    f.addEventListener('input',change);f.addEventListener('change',change);
+    f.addEventListener('focusout',()=>{if(snapshot)flush();});
+    async function load(){
+      try{
+        const r=await send('get');
+        if(!current()){clear();return;}
+        token=r.token;
+        if(!token||JSON.stringify(r.fields)===initial||JSON.stringify(r.fields)===JSON.stringify(read())){
+          ready=true;say(token?'자동 보관된 내용과 같습니다.':hint);
+          if(snapshot)flush();
+          return;
+        }
+        const resume=()=>{bar.replaceChildren(label);ready=true;say(hint);if(snapshot)flush();};
+        say('이전에 작성한 내용이 있습니다. '+new Date(r.updated).toLocaleString('ko-KR'));
+        button('이어서 쓰기',()=>{
+          if(!current()||!f.isConnected||snapshot&&!confirm('지금 입력한 내용을 이전에 보관한 내용으로 바꿀까요?'))return;
+          restoring=true;
+          for(const el of f.elements){
+            if(!wanted[kind].test(el.name)||el.disabled||el.readOnly)continue;
+            const values=r.fields.filter(([k])=>k===el.name).map(x=>x[1]);
+            if(el.type==='checkbox'||el.type==='radio')el.checked=values.includes(el.value);
+            else if(values.length)el.value=values[0];
+            el.dispatchEvent(new Event('input',{bubbles:true}));
+          }
+          restoring=false;clear();snapshot=null;resume();say('이전 내용을 불러왔습니다. 확인 후 저장하세요.');
+        });
+        button('보관본 지우기',async()=>{
+          if(!current()||!confirm('이전에 자동 보관한 내용만 지울까요? 정식 저장본은 유지됩니다.'))return;
+          for(const b of bar.querySelectorAll('button'))b.disabled=true;
+          try{await send('drop',{token});token='';resume();}catch(error){fail(error);}
+        });
+        clear();
+      }catch(error){fail(error);}
+    }
+    load();
+  }
+  const scan=node=>{
+    if(node.nodeType!==1)return;
+    if(node.matches('form[data-copy]'))mount(node);
+    node.querySelectorAll('form[data-copy]').forEach(mount);
+  };
+  new MutationObserver(changes=>{
+    for(const c of changes)for(const node of c.addedNodes)scan(node);
+    for(const run of pending)if(run.detached())run();
+  }).observe(document.body,{childList:true,subtree:true});
+  document.addEventListener('toggle',e=>{if(e.target.open)scan(e.target);},true);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const run of pending)run();});
+  scan(document.body);
+})();

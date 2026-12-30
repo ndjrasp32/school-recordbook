@@ -143,3 +143,103 @@ test('개설 마법사 · 동명이인 진급과 졸업, 교사 교체, 신입�
   assert.ok(db.prepare("SELECT 1 FROM accounts WHERE id='2028001'").get());
   assert.deepEqual(db.pragma('foreign_key_check'),[]);
 });
+
+test('학년 중 전체 명단을 대조해도 로그인과 기록을 지키며 반 변경과 누락은 직접 확인한다',async t=>{
+  const db=provision(t);
+  db.exec("INSERT INTO accounts VALUES ('a','가상담임','teacher','same-teacher',0),('b','가상하나','student','same-student',1),('c','가상둘','student','held-later',0);"+
+    "INSERT INTO memberships VALUES ('a','1학년 1반'),('b','1학년 1반'),('c','1학년 1반');"+
+    "INSERT INTO student_profiles VALUES ('b',1,''),('c',2,'');INSERT INTO staff_roles VALUES ('a','home','1학년 1반');"+
+    "INSERT INTO student_sections VALUES ('b','진로활동','이전 저장본','a','2027-03-10',1);");
+  const f={year:2027,reconcile:true,counts:[1,1,1],teachers:[{name:'가상담임',subject:'국어',home:[[1,1]],lead:[]}],
+    students:[{name:'가상하나',grade:1,room:1,number:1}]};
+  const before=cycle.dashboard(db);
+  assert.ok(before.canReconcile&&before.active);
+  assert.equal(cycle.plan(db,{...f,students:[{...f.students[0],number:3}]}).rows.at(-1).id,'');
+  const p=cycle.plan(db,f);
+  assert.deepEqual(p.absent.map(v=>v.id),['c']);
+  const input={token:p.token,confirm:'2027학년도 명단 반영'};
+  await assert.rejects(cycle.apply(db,admin,f,input,()=>{}),/중지/);
+  assert.equal(db.prepare('SELECT count(*) FROM account_holds').pluck().get(),0);
+  const result=await cycle.apply(db,admin,f,{...input,stop:'중지 1명'},()=>{});
+  assert.equal(result.created,0);assert.equal(result.linked,2);
+  assert.equal(db.prepare('SELECT account FROM account_holds').pluck().get(),'c');
+  assert.deepEqual(db.prepare("SELECT hash FROM accounts WHERE id IN ('a','b') ORDER BY id").pluck().all(),['same-teacher','same-student']);
+  assert.equal(db.prepare("SELECT body FROM student_sections WHERE student='b'").pluck().get(),'이전 저장본');
+  assert.equal(cycle.plan(db,f).absent.length,0);
+});
+
+test('학기 초 600개 수업반과 18,000건을 연결하고 미확인 반만 다시 검토한다',t=>{
+  const db=provision(t),courses=require('./courses'),versions=require('./timetable'),access=require('./access-control');
+  const add=db.prepare("INSERT INTO accounts VALUES (?,?,?,'test-only',0)");
+  const member=db.prepare('INSERT INTO memberships VALUES (?,?)');
+  const profile=db.prepare("INSERT INTO student_profiles VALUES (?,?,'')");
+  db.transaction(()=>{
+    for(let n=0;n<60;n++)add.run('t'+n,'가상교사'+n,'teacher');
+    for(let i=0;i<600;i++){
+      add.run('p'+i,'가상학생'+i,'student');
+      member.run('p'+i,(1+Math.floor(i/300))+'학년 '+(1+Math.floor(i/30)%10)+'반');
+      profile.run('p'+i,i%30+1);
+    }
+  })();
+  const state=()=>courses.list(db,admin);
+  const classes=Array.from({length:600},(_,i)=>({grade:1+(i%20>=10?1:0),teacher:'t'+(i%60),subject:'탐구'+Math.floor(i/20),code:'C'+i,
+    students:Array.from({length:30},(_,k)=>'p'+((i%20)*30+k)),slots:'월1',location:'1-1'}));
+  const pending={...classes[0],teacher:'',subject:'추가과목',code:'Z',rawTeacher:'미확인',missing:[{room:1,number:31,name:'가상누락'}]};
+  const apply=(list,extra={})=>courses.publish(db,admin,{...state(),term:1,classes:list,confirm:true,...extra});
+  const r=apply([...classes,pending],{mode:'partial',selected:classes.map((_,i)=>i)});
+  assert.equal(r.confirmed,600);assert.equal(r.total,18000);assert.deepEqual(cycle.progress(db).provisional,[1]);
+  const initial=state(),rest=versions.review(db,admin,initial.versions[0].seq,initial);
+  assert.equal(rest.incoming.at(-1).missing[0].name,'가상누락');
+  assert.throws(()=>apply(rest.incoming),/확인할 수업반/);
+  const teacher={id:'t0',role:'teacher'},pupil={id:'p0',role:'student'};
+  const stamps=()=>[teacher,pupil].map(u=>access.stamp(db,u));
+  const old=stamps(),first=initial.classes.find(c=>c.code==='C0');
+  const note={course:first.id,student:pupil.id,version:0,revision:first.revision,body:'관찰 기록'};
+  const plan=courses.match(db,admin,{year:2027,term:1,classes:[{grade:1,subject:'탐구0',code:'C0',rawSubject:'탐구0',
+    rawTeacher:'가상교사0',matched:true,homeRoom:1,groups:[],rows:[],location:'1-9',slots:'목2'}]});
+  assert.equal(plan.incoming[0].id,first.id);assert.equal(plan.incoming[0].slots,'월1');
+  assert.equal(plan.incoming.filter(c=>c.omitted).length,599);
+  const fixed=rest.incoming.at(-1);
+  fixed.teacher='t0';fixed.missing=[];
+  apply(rest.incoming);
+  assert.deepEqual(cycle.progress(db).provisional,[]);
+  const before=stamps();
+  apply(state().classes.map(c=>c.id===first.id?{...c,slots:'화2',location:'1-9'}:c));
+  assert.deepEqual(stamps(),before);assert.notDeepEqual(stamps(),old);
+  assert.equal(courses.save(db,teacher,note).version,1);
+  const handoff=state().classes.map(c=>c.id===first.id?{...c,teacher:'t1'}:c);
+  assert.throws(()=>apply(handoff),/인계/);
+  assert.equal(courses.own(db,teacher,first.id,pupil.id).teacher,teacher.id);
+  apply(handoff,{handoffs:[first.id]});
+  assert.throws(()=>courses.own(db,teacher,first.id,pupil.id),{status:403});
+  assert.equal(courses.own(db,{id:'t1',role:'teacher'},first.id,pupil.id).teacher,'t1');
+  assert.equal(db.prepare('SELECT body FROM course_notes WHERE course=?').pluck().get(first.id),note.body);
+  assert.equal(stamps()[1],before[1]);
+});
+
+test('개인 작성 복구본은 작성자와 현재 권한, 저장 버전, 학년도와 유효기간을 모두 확인한다',t=>{
+  const db=provision(t),draft=require('./work-copy'),access=require('./access-control');
+  db.exec("INSERT INTO accounts VALUES ('t','교사갑','teacher','sample',0),('u','교사을','teacher','sample',0),('s','학생갑','student','sample',0);"+
+    "INSERT INTO memberships VALUES ('s','1학년 1반');INSERT INTO student_profiles VALUES('s',1,'');"+
+    "INSERT INTO staff_roles VALUES ('t','home','1학년 1반'),('u','lead','1')");
+  const actor=id=>({id,role:'teacher'}),area=require('./programs').areas[0];
+  const req=(id='t',extra={})=>draft.handle(db,actor(id),{stamp:access.stamp(db,actor(id)),year:2027,kind:'section',entry:area,
+    student:'s',base:0,op:'get',token:'',...extra});
+  const put={op:'put',fields:[['body','작성 중인 문장']]};
+  const saved=req('t',put);
+  assert.deepEqual(req().fields,put.fields);
+  assert.throws(()=>req('t',put),{status:409});
+  assert.equal(req('u').token,'');
+  assert.throws(()=>req('u',{kind:'note',entry:''}),{status:403});
+  assert.throws(()=>req('t',{...put,fields:[['password','x']],token:saved.token}),{status:400});
+  assert.throws(()=>req('t',{stamp:'changed'}),{status:409});
+  assert.throws(()=>req('t',{year:2026}),{status:409});
+  db.exec("DELETE FROM staff_roles WHERE teacher='t'");
+  assert.throws(()=>req(),{status:403});
+  db.exec("INSERT INTO staff_roles VALUES ('t','home','1학년 1반')");
+  db.prepare("INSERT INTO student_sections VALUES ('s',?,'저장본','u','2027-05-02',1)").run(area);
+  assert.throws(()=>req(),{status:409});
+  assert.equal(req('t',{base:1}).token,'');
+  db.exec('UPDATE writing_drafts SET updated=0');draft.expire(db);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM writing_drafts').pluck().get(),0);
+});
