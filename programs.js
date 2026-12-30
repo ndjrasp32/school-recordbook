@@ -508,6 +508,18 @@ function read(db,user,op,q) {
     const grade=Number(q.get('grade')||0);
     const query=field(q.get('q')||'',80,false);
     const room=field(q.get('room')||'',80,false);
+    // Recheck only previously picked accounts, within the same search scope.
+    if(q.has('ids')){
+      let ids;
+      try{ids=JSON.parse(q.get('ids'));}catch{reject(400,'선택한 학생을 다시 확인하세요.');}
+      if(!Array.isArray(ids)||ids.length>40||ids.some(id=>typeof id!=='string'||id.length>64))
+        reject(400,'선택한 학생을 다시 확인하세요.');
+      return db.prepare(`SELECT a.id,a.name,m.room,p.number,c.grade FROM json_each(?) picked
+        JOIN accounts a ON a.id=picked.value JOIN memberships m ON m.account=a.id
+        JOIN school_rooms c ON c.room=m.room LEFT JOIN student_profiles p ON p.account=a.id
+        WHERE a.role='student' AND NOT EXISTS(SELECT 1 FROM account_holds WHERE account=a.id)
+          AND (?=0 OR c.grade=?) AND (?='' OR m.room=?)`).all(JSON.stringify(ids),grade,grade,room,room);
+    }
     if (!query && !room) return [];
     return db.prepare(`SELECT a.id,a.name,m.room,p.number,c.grade FROM accounts a JOIN memberships m ON m.account=a.id
       LEFT JOIN student_profiles p ON p.account=a.id LEFT JOIN school_rooms c ON c.room=m.room

@@ -79,6 +79,7 @@ async function checkAccess(mask=false) {
         }
       }
       if(checking!==request||document.hidden)return;
+      if(request.signal.aborted)throw new Error('권한 확인 시간 초과');
       // Remove the former student's details before reloading a valid session.
       login(true);
       const epoch=sessionEpoch;
@@ -356,6 +357,19 @@ function teacherActivity(a) {
           <button name="status" value="returned" class="btn btn-outline">보완 요청</button><button name="status" value="approved" class="btn btn-primary">기록 확정</button></div></form>` : ''}` : '<p>아직 제출된 기록이 없습니다.</p>'}
       </details>`;
     }).join('')}</section>`;
+}
+
+function refreshClassReviews(){
+  // Keep only forms still present for the same student, task and submission version.
+  const key=f=>JSON.stringify([f.dataset.activity,f.dataset.student,f.dataset.version]);
+  const active=new Map([...root.querySelectorAll('form.review')].map(f=>[key(f),f]));
+  render();
+  for(const f of root.querySelectorAll('form.review')){
+    const old=active.get(key(f));
+    if(!old)continue;
+    f.closest('details').open=old.closest('details').open;
+    f.replaceWith(old);
+  }
 }
 
 function activityPage(teacher) {

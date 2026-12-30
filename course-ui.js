@@ -454,6 +454,13 @@ const courseUI=(()=>{
     }
     return next;
   }
+  function sameAssignment(fresh){
+    if(!s.id)return true;
+    const current=me(),course=fresh.classes.find(c=>c.id===s.id);
+    if(!current||!course||course.revision!==current.revision)return false;
+    const student=selectedStudent();
+    return !student||course.students.some(p=>p.id===student);
+  }
   function payload(){
     const documents=[];
     for(const r of s.info.reports)if(s.picked.has(r.activity))for(const f of r.attachments||[]){
@@ -703,5 +710,5 @@ const courseUI=(()=>{
     if(el.hasAttribute('data-cr-extra'))s.extra=el.checked;
     s.preview=null;root.querySelector('.cr-proof')?.remove();
   });
-  return {view,filterRows,dirty,reset,submit,action,gradeBar,gradeView,prepareView,installView:next=>{s=next;}};
+  return {view,filterRows,dirty,reset,submit,action,gradeBar,gradeView,prepareView,sameAssignment,installView:next=>{s=next;}};
 })();

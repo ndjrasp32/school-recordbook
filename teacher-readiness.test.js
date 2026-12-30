@@ -79,9 +79,16 @@ test('계정 중지 학생은 새 활동 명단에서 제외하고 이미 작성
   const program=change('create',{...common,mode:'first',students:[],closes:year+'-05-10T15:00'}).id;
   write(db,student,'apply',{program});
   const detail=()=>read(db,teacher,'program',new URLSearchParams({id:program}));
+  const recheck=(who,grade,ids=[student.id])=>read(db,who,'search',new URLSearchParams({grade,ids:JSON.stringify(ids)}));
+  assert.deepEqual(recheck(teacher,1),search());
+  assert.deepEqual(recheck(teacher,2),[]);
+  assert.deepEqual(recheck(teacher,1,['unknown',teacher.id]),[]);
+  assert.throws(()=>recheck(student,1),{status:403});
+  assert.throws(()=>recheck(teacher,1,Array(41).fill('pupil')),{status:400});
   assert.equal(search().length,1);
   db.prepare('INSERT INTO account_holds VALUES(?,?)').run(student.id,new Date().toISOString());
   assert.equal(search().length,0);
+  assert.deepEqual(recheck(teacher,1),[]);
   assert.equal(detail().students[0].paused,1);
   assert.throws(()=>change('launch',{program,revision:detail().recruitment.revision}),/사용 중지/);
   assert.throws(()=>change('create',{...common,mode:'direct',students:[student.id]}),/사용 중지/);
@@ -112,4 +119,51 @@ test('업무 찾기에서 교사용 표현을 실제 권한에 맞는 화면과 
   assert.equal(find('과제 제출').id,'activities');
   assert.equal(find('생기부 쓰기'),undefined);
   assert.equal(find('과제 확인'),undefined);
+});
+
+test('다른 학생의 명단 변경은 보고서 검토를 유지하고 검토 대상 이동과 권한 상실은 차단한다',async()=>{
+  const pupil={id:'pupil',name:'가상대상',room:'1학년 1반',number:3};
+  const report={current:{student:pupil.id,activity:'task',version:1},student:pupil,manage:true,canEdit:true};
+  const initial={user:{role:'teacher'},school:{year:2027},roles:{home:[pupil.room],lead:[]},ai:{},rooms:[]};
+  let roster=[pupil],fresh=report,requested=0;
+  const app=vm.createContext({workspace:initial,panel:'annual',URLSearchParams,api:async route=>{
+    if(route.startsWith('school/roster?'))return roster;
+    assert.equal(route,'school/report');requested++;
+    if(fresh===null)throw Object.assign(Error('권한 변경'),{status:404});
+    return fresh;
+  }});
+  const ui=vm.runInContext(source('school-ui.js')+'\nschoolUI',app);
+  ui.installPanel({room:pupil.room,annual:{student:pupil},report});
+  const next={...initial,rosterStamp:'new'},sync=()=>ui.syncRoster(next,()=>true);
+  assert.equal(await sync(),true);
+  assert.equal(app.workspace,next);
+  assert.equal(await ui.syncRoster(initial,()=>false),false);
+  assert.equal(await ui.syncRoster({...initial,school:{year:2028}},()=>true),false);
+  fresh={...report,canEdit:false};assert.equal(await sync(),false);
+  fresh=null;assert.equal(await sync(),false);
+  fresh=report;roster=[];assert.equal(await sync(),false);
+  assert.equal(requested,3);
+});
+
+test('활동 개설 중 고른 학생은 고정 아이디로 다시 조회하고 변경된 학번과 제외 인원을 표시한다',async()=>{
+  const initial={user:{role:'teacher'},school:{year:2027},roles:{home:[],lead:[]},ai:{},rooms:[]};
+  const picked=new Map([['same',{id:'same',name:'가상유지'}],['left',{id:'left',name:'가상제외'}]]);
+  const results={replaceChildren(){}},chosen={},msg={};
+  const f={isConnected:true,dataset:{school:'create'},elements:{grade:{value:'1'}},
+    querySelector:key=>({'[data-results]':results,'[data-chosen]':chosen,'.form-message':msg,'[data-page="1"]':{hidden:false}}[key])};
+  const app=vm.createContext({workspace:initial,panel:'create',root:{querySelector:()=>f},
+    h:String,studentCode:(_,n)=>'1020'+n,api:async(route,payload)=>{
+      assert.equal(route,'school/search');
+      assert.equal(payload.grade,1);
+      assert.deepEqual(JSON.parse(payload.ids),['same','left']);
+      return [{id:'same',room:'1학년 2반',number:3,name:'가상유지'}];
+    }});
+  const ui=vm.runInContext(source('school-ui.js')+'\nschoolUI',app);
+  const state={picked};
+  ui.installPanel(state);
+  assert.equal(await ui.syncRoster({...initial},()=>true),true);
+  assert.deepEqual([...state.picked.keys()],['same']);
+  assert.match(chosen.innerHTML,/10203/);
+  assert.doesNotMatch(chosen.innerHTML,/가상제외/);
+  assert.match(msg.textContent,/1명을 제외/);
 });

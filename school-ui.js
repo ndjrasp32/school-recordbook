@@ -601,22 +601,64 @@ const schoolUI=(()=>{
     const link=(s,t)=>s?`<button class="btn btn-outline btn-small" data-adjacent="${h(s.id)}">${t} · ${h(s.name)}</button>`:'';
     return `<div class="sch-line student-pager">${link(rows[i-1],'← 이전 학생')}<span>${i>=0?(i+1)+' / '+rows.length:''}</span>${i>=0?link(rows[i+1],'다음 학생 →'):''}</div>`;
   }
+  // A class change need not erase another student's work or a new activity.
+  // The caller has already checked the teacher's authorization stamp.
   async function syncRoster(result,valid) {
-    const current=state,{seq,room,annual}=current;
-    if(!['annual','grade'].includes(panel)||!room||state.teacherUsage||state.report)return false;
-    const roster=await get('roster',{room});
-    if(!valid()||current!==state||seq!==state.seq||room!==state.room||annual!==state.annual)return false;
-    const person=annual?.student;
-    if(person&&!roster.some(r=>r.id===person.id&&r.room===person.room&&r.name===person.name&&r.number===person.number))return false;
+    const current=state,{seq,room,annual,report,detail}=current,screen=panel;
+    const unchanged=()=>valid()&&current===state&&seq===state.seq&&screen===panel&&
+      room===state.room&&annual===state.annual&&report===state.report&&detail===state.detail;
+    if(!unchanged()||result.school.year!==workspace.school.year||!tabs(result).some(([id])=>id===panel))return false;
+
+    if(['annual','grade'].includes(panel)){
+      if(!room||state.teacherUsage)return false;
+      const roster=await get('roster',{room});
+      if(!unchanged())return false;
+      const person=annual?.student;
+      if(person&&!roster.some(r=>r.id===person.id&&r.room===person.room&&r.name===person.name&&r.number===person.number))return false;
+      state.roster=roster;
+    }
+    if(report){
+      // Check the actual report as well. A class list alone cannot grant review rights.
+      const {activity,student}=report.current;
+      let fresh;
+      try{fresh=await get('report',{activity,student});}
+      catch(error){if([403,404].includes(error.status))return false;throw error;}
+      if(!unchanged()||fresh.current.student!==student||fresh.current.activity!==activity||
+         fresh.manage!==report.manage||fresh.canEdit!==report.canEdit||
+         fresh.student.room!==report.student.room||fresh.student.name!==report.student.name)return false;
+      // Keep the version the form was opened with. A later save must still detect conflicts.
+      workspace=result;
+      return true;
+    }
+    if(panel==='create'){
+      const f=root.querySelector('form[data-school="create"]');
+      if(f&&await refreshPicks(f,unchanged)===null)return false;
+      workspace=result;
+      return true;
+    }
+    if(panel==='courses'){
+      result.courseData=await get('courses');
+      if(!unchanged()||!courseUI.sameAssignment(result.courseData))return false;
+      workspace=result;
+      return true;
+    }
+    if(panel==='programs'&&detail){
+      let fresh;
+      try{fresh=await get('program',{id:detail.program.id});}
+      catch(error){if([403,404].includes(error.status))return false;throw error;}
+      if(!unchanged()||JSON.stringify(fresh.students)!==JSON.stringify(detail.students))return false;
+      workspace=result;
+      return true;
+    }
     workspace=result;
-    state.roster=roster;
-    // Leave this student's forms, selection and active draft lock intact.
-    if(person){
+    if(annual){
       const pager=root.querySelector('.student-pager');
       if(pager)pager.outerHTML=studentPager();
       const next=root.querySelector('.ed-editor .batch-help');
       if(next)next.outerHTML=state.editor.nextLink();
-    }else{
+    }else if(panel==='activities'){
+      refreshClassReviews();
+    }else if(!['profile','ai'].includes(panel)){
       render();
       root.querySelector('[data-find-student]')?.dispatchEvent(new Event('input',{bubbles:true}));
     }
@@ -806,6 +848,27 @@ const schoolUI=(()=>{
     const step=f.querySelector('.sch-steps .here');
     step.tabIndex=-1;step.focus({preventScroll:true});f.scrollIntoView({block:'start'});
   }
+  // Revalidate by account ID. A class/number can be reassigned while the wizard is open.
+  async function refreshPicks(f,valid) {
+    const selection=state.picked,ids=[...selection.keys()];
+    const grade=()=>state.detail?.program.grade||Number(f.elements.grade?.value||0);
+    const target=grade(),requests=[];
+    for(let i=0;i<ids.length;i+=40)requests.push(get('search',{grade:target,ids:JSON.stringify(ids.slice(i,i+40))}));
+    const students=new Map((await Promise.all(requests)).flat().map(s=>[s.id,s]));
+    if(!valid()||!f.isConnected||grade()!==target||state.picked!==selection||
+       ids.length!==selection.size||ids.some(id=>!selection.has(id)))return null;
+    state.searchSeq=(state.searchSeq||0)+1;
+    state.results=[];
+    f.querySelector('[data-results]').replaceChildren();
+    state.picked=new Map(ids.filter(id=>students.has(id)).map(id=>[id,students.get(id)]));
+    f.querySelector('[data-chosen]').innerHTML=chosen();
+    const removed=ids.length-state.picked.size;
+    if(removed){
+      if(f.dataset.school==='create'&&f.querySelector('[data-page="1"]').hidden)showPage(f,2);
+      f.querySelector('.form-message').textContent='현재 참여 대상에서 빠진 학생 '+removed+'명을 제외했습니다. 참여 명단을 다시 확인하세요.';
+    }
+    return removed;
+  }
   async function search(f) {
     const q=f.elements.query.value.trim(), room=f.elements.searchRoom.value;
     if (!room&&!q) {f.elements.query.focus();throw Error('학급을 선택하거나 이름·학번을 입력하세요.');}
@@ -917,7 +980,10 @@ const schoolUI=(()=>{
         picker?.scrollIntoView({block:'center'});picker?.focus({preventScroll:true});
       }
       if (op==='delete-key'&&confirm('저장한 API 키를 삭제할까요?')) {await post('key',{remove:true});await refresh();}
-      if (op==='step') showPage(f,+id);
+      if (op==='step') {
+        if(+id===3&&state.picked.size&&await refreshPicks(f,()=>state===current)!==0)return;
+        showPage(f,+id);
+      }
       if (op==='search') await search(f);
       if (['pick','pick-all','unpick','clear'].includes(op)) {
         if (op==='unpick'||(op==='pick'&&state.picked.has(id))) state.picked.delete(id);
@@ -1010,6 +1076,7 @@ const schoolUI=(()=>{
     f.dataset.busy='1';
     if (trigger) trigger.disabled=true;
     try {
+      if((op==='create'||op==='add')&&state.picked.size&&await refreshPicks(f,()=>state===current)!==0)return;
       if(op==='schedule'||op==='change-questions') {
         const {program,steps}=state.detail;
         const step=steps.find(s=>s.activity===f.dataset.id);
