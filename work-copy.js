@@ -13,8 +13,21 @@ function migrate(db){
     'CREATE INDEX IF NOT EXISTS writing_expiry ON writing_drafts(updated);'+
     'CREATE INDEX IF NOT EXISTS writing_target ON writing_drafts(kind,entry,student); PRAGMA user_version=16;');
 }
+// Suppress whitespace-only recovery copies, including those left by older clients.
+function blank(kind,fields){
+  return !fields.some(([name,value])=>(kind!=='note'||name==='body')&&value.trim());
+}
 function expire(db){
   db.prepare('DELETE FROM writing_drafts WHERE updated<=?').run(Date.now()-week);
+}
+function clearEmpty(db){
+  const remove=db.prepare('DELETE FROM writing_drafts WHERE rowid=? AND token=?');
+  let last=0;
+  const batch=db.prepare('SELECT rowid,kind,token,body FROM writing_drafts WHERE rowid>? ORDER BY rowid LIMIT 100');
+  for(let rows;(rows=batch.all(last)).length;){
+    for(const r of rows)if(blank(r.kind,JSON.parse(r.body)))remove.run(r.rowid,r.token);
+    last=rows.at(-1).rowid;
+  }
 }
 const names={note:/^(body|day|area)$/,course:/^body$/,section:/^body$/,review:/^feedback$/,
   report:/^(doing|learning|next|answer-[a-z0-9_-]{1,80})$/i};
@@ -67,10 +80,14 @@ function handle(db,user,d){
   if(!Array.isArray(d.fields)||!d.fields.length||d.fields.length>250||
     d.fields.some(x=>!Array.isArray(x)||x.length!==2||x.some(v=>typeof v!=='string')||!names[d.kind].test(x[0]))||
     Buffer.byteLength(JSON.stringify(d.fields))>80*1024)reject(400,'자동 보관할 입력 내용을 확인해 주세요.');
+  if(blank(d.kind,d.fields)){
+    db.prepare('DELETE FROM writing_drafts'+where).run(...key);
+    return {token:'',empty:true};
+  }
   const token=randomUUID();
   db.prepare('INSERT INTO writing_drafts VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(account,year,kind,student,entry) '+
     'DO UPDATE SET base=excluded.base,token=excluded.token,updated=excluded.updated,body=excluded.body')
     .run(...key,base,token,now,JSON.stringify(d.fields));
   return {token,updated:now};
 }
-module.exports={migrate,expire,handle,active};
+module.exports={migrate,clearEmpty,expire,handle,active};

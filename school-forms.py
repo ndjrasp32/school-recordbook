@@ -70,6 +70,14 @@ def tables(blob):
 def val(cell):
     return clean(''.join(x[0] for x in cell))
 
+def owner_value(cell):
+    return '/'.join(clean(name) for name,_ in cell if clean(name))
+
+def owners(value):
+    names=re.split(r'[,/，、ㆍ]',value)
+    check(all(re.fullmatch(r'[가-힣]{2,12}',n) for n in names) and len(names)==len(set(names)),'담임 성명은 쉼표나 /로 구분하고 같은 이름을 중복 입력하지 마세요.')
+    return set(names)
+
 def roster(blob):
     tabs,years=tables(blob)
     choices=[t for t in tabs if len(t)>5 and len(t[0])>1 and any(re.fullmatch(r'\d+학년',val(c)) for c in t[0][1:]) and val(t[1][1]).rstrip('반')=='1']
@@ -99,14 +107,15 @@ def roster(blob):
             duties_seen.add(label)
             for k,cell in zip(cols,line[1:]):
                 check(not any(deleted for _,deleted in cell),f'{k[0]}학년 {k[1]}반 {label} 칸에 취소선이 있습니다.')
-                if val(cell):(homes if label=='담임' else subs)[k]=val(cell)
+                if val(cell):
+                    (homes if label=='담임' else subs)[k]=owner_value(cell) if label=='담임' else val(cell)
         elif all(val(c).rstrip('명').isdecimal() for c in line[1:]):
             check(totals is None);totals=[int(val(c).rstrip('명')) for c in line[1:]]
     actual=Counter((s['grade'],s['room']) for s in rows)
     check(totals is not None,'학생 명단 하단에 모든 반의 인원 합계가 필요합니다.')
     for k,total in zip(cols,totals):
         check(actual[k]==total,f'{k[0]}학년 {k[1]}반 · 취소선 제외 후 {actual[k]}명으로 합계 {total}명과 다릅니다.')
-    check(0<len(rows)<=3000 and len(homes)==len(cols) and len(set(homes.values()))==len(cols),'담임 누락·동명이인 또는 학생 수를 확인하세요.')
+    check(0<len(rows)<=3000 and len(homes)==len(cols),'담임 누락 또는 학생 수를 확인하세요.')
     return years,rows,counts,excluded,homes,subs
 
 def duties(blob):
@@ -128,7 +137,7 @@ def duties(blob):
                     if val(row[j]):
                         slot=(g,int(h.rstrip('반')));kind=homes if duty=='담임' else subs
                         check(g and slot not in kind and not any(deleted for _,deleted in row[j]),'업무분장 담임·부담임의 학년, 중복과 취소선을 확인하세요.')
-                        kind[slot]=val(row[j])
+                        kind[slot]=owner_value(row[j]) if duty=='담임' else val(row[j])
         elif head[0]=='교과부장':
             for j,title in enumerate(head[1:],1):
                 key=re.fullmatch(r'(.+?)\((\d+)명\)',title)
@@ -187,15 +196,18 @@ def parse(student,staff):
         years,rows,excluded,home,sub=dy,[],0,h,s
         check(all(1<=g<=12 and 1<=c<=99 for g,c in h),'업무분장의 학급 범위를 확인하세요.')
         counts=[sum(grade==g for grade,c in h) for g in range(1,max(g for g,c in h)+1)]
-        check(all(counts) and set(h)=={(g,c) for g,n in enumerate(counts,1) for c in range(1,n+1)} and len(set(h.values()))==len(h) and set(s)<=set(h),'업무분장의 담임 누락 또는 중복을 확인하세요.')
+        check(all(counts) and set(h)=={(g,c) for g,n in enumerate(counts,1) for c in range(1,n+1)} and set(s)<=set(h),'업무분장의 담임 누락 또는 중복을 확인하세요.')
     check(years|dy,'학생 명단 또는 업무분장 문서의 제목에 학년도를 표시하세요.')
     check(len(years|dy)==1,'두 문서의 학년도가 다르거나 여러 학년도가 적혀 있습니다.')
     for duty,roster_names,staff_names in [('담임',home,h),('부담임',sub,s)]:
         for g,c in sorted(set(roster_names)|set(staff_names)):
-            check(roster_names.get((g,c))==staff_names.get((g,c)),f'{g}학년 {c}반 · 두 문서의 {duty} 배정이 다릅니다.')
+            a,b=roster_names.get((g,c)),staff_names.get((g,c))
+            same=a==b or (duty=='담임' and a and b and owners(a)==owners(b))
+            check(same,f'{g}학년 {c}반 · 두 문서의 {duty} 배정이 다릅니다.')
     check(set(leads)==set(range(1,len(counts)+1)) and len(set(leads.values()))==len(counts),'학년부장 배정을 확인하세요.')
-    check(set(home.values())|set(sub.values())|set(leads.values())<=set(subjects),'교과별 명단에서 찾을 수 없는 담임 또는 학년부장이 있습니다.')
-    teachers=[dict(name=x,subject=v,home=[list(k) for k,n in home.items() if n==x],lead=[g for g,n in leads.items() if n==x]) for x,v in subjects.items()]
+    teams={k:owners(n) for k,n in home.items()}
+    check(set().union(*teams.values())|set(sub.values())|set(leads.values())<=set(subjects),'교과별 명단에서 찾을 수 없는 담임 또는 학년부장이 있습니다.')
+    teachers=[dict(name=x,subject=v,home=[list(k) for k,team in teams.items() if x in team],lead=[g for g,n in leads.items() if n==x]) for x,v in subjects.items()]
     missing_year='학생 명단' if not years else '업무분장' if not dy else ''
     return dict(year=next(iter(years|dy)),counts=counts,excluded=excluded,students=rows,teachers=teachers,missingYear=missing_year)
 

@@ -368,10 +368,42 @@ const schoolUI=(()=>{
         `<div><dt>${h(a==='자율활동'?'자율·자치활동':a)}</dt><dd>${n.toLocaleString('ko-KR')}바이트</dd></div>`).join('')}</dl>
       <p>AI 초안과 담임·학년부장의 저장에 같은 한도를 적용합니다.${workspace.recordRules.provisional?' 나이스에 입력하기 전에 해당 학년도의 교육부 기재요령을 확인하세요.':''}</p>`);
   }
+  const roomOwners=room=>workspace.accounts.filter(a=>a.role==='teacher'&&workspace.staff[a.id]?.home.includes(room));
+  const staffLabel=a=>a.name+' ('+a.id+')'+(a.paused?' · 계정 중지':'');
+  function roomAssignments(staff){
+    const rooms=workspace.school.rooms;
+    if(!rooms.length)return '';
+    const room=state.dutyRoom=rooms.find(x=>x.room===state.dutyRoom)?.room||rooms[0].room;
+    const owners=roomOwners(room),current=new Set(owners.map(a=>a.id));
+    const ordered=[...staff,...owners.filter(a=>a.paused)].sort((a,b)=>Number(current.has(b.id))-Number(current.has(a.id))||a.name.localeCompare(b.name,'ko'));
+    return box(`<h2>학급별 담임 관리</h2>
+      <p>한 반에 여러 명을 지정할 수 있습니다. 새 담임은 기존 관찰 기록과 학생부도 볼 수 있습니다. 해제하면 담임 권한만 회수하며 기록과 다른 역할은 유지합니다.</p>
+      <label>담임을 변경할 학급<select data-duty-room>${rooms.map(({room:r})=>{
+        const people=roomOwners(r);
+        return opt(r,shortRoom(r)+' · '+(people.length>1?'공동 담임 · ':'')+(people.map(a=>a.name+(a.paused?'(중지)':'')).join(', ')||'미지정'),room);
+      }).join('')}</select></label>
+      <form data-school="room-roles" data-duty="${h(room)}">
+      <p class="duty-current"><b>${h(shortRoom(room))} 현재 담임</b>　${h(owners.map(staffLabel).join(', ')||'미지정')}</p>
+      <label>교사 검색<input type="search" name="query" data-duty-query placeholder="이름 또는 아이디" autocomplete="off"></label>
+      <p>담임으로 남길 교사를 모두 선택하세요. 계정이 중지된 교사는 권한이 남아 있어도 로그인할 수 없습니다.</p>
+      <div class="duty-list" role="group" aria-label="담임 선택">${ordered.map(a=>`<label class="duty-item"><input type="checkbox" name="owners" value="${h(a.id)}" ${current.has(a.id)?'checked':''}><span>${h(staffLabel(a))}</span></label>`).join('')}</div>
+      <p data-duty-empty hidden>검색한 교사가 없습니다.</p>
+      <p data-duty-diff role="status"></p>${save('담임 변경 저장')}</form>`,'duty-panel');
+  }
+  function dutyDiff(f){
+    const chosen=[...f.querySelectorAll('[name=owners]:checked')].map(el=>el.value);
+    const old=roomOwners(f.dataset.duty),added=workspace.accounts.filter(a=>chosen.includes(a.id)&&!old.some(o=>o.id===a.id));
+    const removed=old.filter(a=>!chosen.includes(a.id));
+    const line=(label,list)=>list.length?label+' '+list.map(staffLabel).join(', '):'';
+    const changes=[line('추가',added),line('해제',removed)].filter(Boolean).join('　/　');
+    f.querySelector('[data-duty-diff]').textContent=changes||'변경 사항 없음';
+    if(changes)f.dataset.homeEdit='true';else delete f.dataset.homeEdit;
+    return changes;
+  }
   function roles() {
     const staff=workspace.accounts.filter(a=>a.role==='teacher'&&!a.paused);
     const teacher=staff.find(a=>a.id===state.teacher)||staff[0];
-    if (!teacher) return box('<h2>먼저 교사를 등록하세요</h2>'+nav('import-teachers','교사 일괄 등록'));
+    if (!teacher) return (workspace.accounts.some(a=>workspace.staff[a.id]?.home.length)?roomAssignments(staff):'')+box('<h2>먼저 교사를 등록하세요</h2>'+nav('import-teachers','교사 일괄 등록'));
     const {home,lead}=workspace.staff[teacher.id];
     const occupants=room=>{
       const names=workspace.accounts.filter(a=>a.id!==teacher.id&&workspace.staff[a.id]?.home?.includes(room)).map(a=>a.name+(a.paused?' · 중지':''));
@@ -379,7 +411,7 @@ const schoolUI=(()=>{
     };
     const chip=(name,v,t,on)=>`<label class="sch-chip"><input type="checkbox" name="${name}" value="${h(v)}" ${on?'checked':''}><span>${h(t)}</span></label>`;
     const grades=workspace.school.counts.map((_,i)=>i+1);
-    return box(`<form data-school="roles"><label>권한을 지정할 교사<select name="teacher">${staff.map(a=>opt(a.id,a.name+' · '+a.id,teacher.id)).join('')}</select></label>
+    return roomAssignments(staff)+box(`<h2>교사별 권한 관리</h2><form data-school="roles"><label>권한을 지정할 교사<select name="teacher">${staff.map(a=>opt(a.id,a.name+' · '+a.id,teacher.id)).join('')}</select></label>
       <div class="sch-line"><h2>${h(teacher.name)} 선생님</h2><span class="tag tag-green">활동교사 · 기본 권한</span></div>
       <h3>담임 학급</h3><p>해당 반의 연간 활동 조회, 개인 관찰 기록, 학생부 작성 및 AI 초안 생성</p>
       ${grades.map(g=>`<div class="sch-chips">${workspace.school.rooms.filter(r=>r.grade===g).map(r=>chip('home',r.room,g+'-'+r.num+occupants(r.room),home.includes(r.room))).join('')}</div>`).join('')}
@@ -615,6 +647,12 @@ const schoolUI=(()=>{
     return box(links+toolbar+summary+body,'annual-sheet '+(all?'grade-table':'class-table'));
   }
   function input(el) {
+    if(el.hasAttribute('data-duty-query')){
+      const q=el.value.trim().toLowerCase(),items=[...el.form.querySelectorAll('.duty-item')];
+      for(const item of items)item.hidden=!item.textContent.toLowerCase().includes(q);
+      el.form.querySelector('[data-duty-empty]').hidden=items.some(i=>!i.hidden);
+      return;
+    }
     if(el.matches('.sch-picker [name=query],.sch-picker [name=searchRoom]')){
       state.searchSeq=(state.searchSeq||0)+1;
       el.form.querySelector('[data-results]').replaceChildren();
@@ -624,6 +662,11 @@ const schoolUI=(()=>{
   }
   function change(input) {
     if(input.closest('.cr'))return;
+    if(input.hasAttribute('data-duty-room')){
+      if(!canLeave()){input.value=state.dutyRoom;return;}
+      state.dutyRoom=input.value;render();return;
+    }
+    if(input.name==='owners')return dutyDiff(input.form);
     if(input.dataset.meter)return filterMeter();
     if(input.id==='teacher-sort') return filterTeachers();
     if (state.editor&&!state.report) return state.editor.change(input);
@@ -842,7 +885,12 @@ const schoolUI=(()=>{
       if (op==='usage-ai') {await load('ai-usage',{},report=>{state.aiUsage=report;});return;}
       if (op==='usage-teachers') {await load('teacher-usage',{},rows=>{state.teacherUsage=rows;});return;}
       if (op==='usage-overview') {state.aiUsage=null;state.teacherUsage=null;state.gradeWork=false;render();window.scrollTo(0,0);return;}
-      if (op==='teacher') {if(!canLeave()) return;state.teacher=id;render();window.scrollTo(0,0);}
+      if (op==='teacher') {
+        if(!canLeave())return;
+        state.teacher=id;render();
+        const picker=root.querySelector('[data-school="roles"] [name=teacher]');
+        picker?.scrollIntoView({block:'center'});picker?.focus({preventScroll:true});
+      }
       if (op==='delete-key'&&confirm('저장한 API 키를 삭제할까요?')) {await post('key',{remove:true});await refresh();}
       if (op==='step') showPage(f,+id);
       if (op==='search') await search(f);
@@ -917,6 +965,8 @@ const schoolUI=(()=>{
       return;
     }
     if (op==='responses') return;
+    if(['roles','room-roles'].includes(op)&&[...root.querySelectorAll('form[data-home-edit]')].some(el=>el!==f)
+      &&!confirm('다른 권한 양식에도 변경 사항이 있습니다. 현재 양식만 저장하고 다른 변경은 버릴까요?'))return;
     if(['schedule','change-questions','add'].includes(op)&&
       [...root.querySelectorAll('form[data-home-edit]')].some(el=>el!==f)&&
       !confirm('다른 회차나 일정에도 저장하지 않은 내용이 있습니다. 현재 항목만 저장하고 나머지 변경은 버릴까요?')) return;
@@ -946,6 +996,12 @@ const schoolUI=(()=>{
       } else if (op==='structure') {
         await post(op,{year:+data.year,counts:values.getAll('count').map(Number),revision:workspace.school.revision});
         await refreshIfHere();
+      } else if(op==='room-roles'){
+        const room=f.dataset.duty,teachers=values.getAll('owners'),changes=dutyDiff(f);
+        if(!changes){msg.textContent='담임을 추가하거나 해제한 후 저장하세요.';return;}
+        if(!confirm(room+' · '+changes+'\n'+(teachers.length?'기존 기록은 유지됩니다. 변경할까요?':'이 학급의 담임을 모두 해제할까요?')))return;
+        await post(op,{room,teachers,previous:roomOwners(room).map(a=>a.id),year:workspace.school.year,confirm:true,clear:!teachers.length});
+        await refreshIfHere();if(current===state)notify(room+' 담임을 변경했습니다.');return;
       } else if (op==='roles') {
         const overlap={};
         for(const el of f.querySelectorAll('[data-conflict]')) {

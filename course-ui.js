@@ -87,7 +87,7 @@ const courseUI=(()=>{
       if(c.reviewRoster)problems[i].add('수강생 변경');
       if(c.reviewTeacher)problems[i].add('담당 교사 변경');
       if(c.candidate)problems[i].add(c.groups.length?'혼합 교시 확인':'원반 명단 변경');
-      if(!c.students.length)problems[i].add('명단 없음');
+      if(!c.students.length&&(!old||old.students.some(id=>students.has(id))))problems[i].add('명단 없음');
       if(c.missing?.length)problems[i].add('미연결 '+c.missing.length+'명');
       detect([c.grade,c.subject.replace(/\s/g,''),c.code.toUpperCase()],i,'분반 중복');
       if(c.teacher&&c.students.length){
@@ -153,7 +153,7 @@ const courseUI=(()=>{
       ${omitted.length?'<details class="cr-proof"><summary>파일에 없는 기존 수업반 '+omitted.length+'개 · 배정 유지</summary><p>'+omitted.map(c=>h(c.subject+' '+c.code)).join(' · ')+'</p></details>':''}
       ${d.skipped?.length?'<p class="cr-warn">명단이 없어 새로 배정하지 않은 그룹 · '+d.skipped.map(a=>h(a.grade+'학년 '+a.band+' ('+a.count+'개 교실)')).join(', ')+'<br>이동수업을 배정하려면 해당 그룹의 분반 ZIP도 함께 올리세요.</p>':''}
       <p>검토 중인 배정안은 관리자만 볼 수 있습니다. 확인이 끝난 반부터 확정하면 나머지는 자동으로 보관됩니다.</p>
-      <p>정식 인계 시 이전 보고서와 교과세특 열람 권한이 새 담당자에게 넘어갑니다. 새 수강생에게 과거 과제를 소급 배정하지 않습니다. 기록이 있는 학생은 제외할 수 없습니다.</p>
+      <p>정식 인계 시 이전 보고서와 교과세특 열람 권한이 새 담당자에게 넘어갑니다. 새 수강생에게 과거 과제를 소급 배정하지 않습니다. 재학 중인 학생에게 기록이 있으면 제외할 수 없습니다. 계정 중지 후 제외하면 이전 기록은 보관됩니다.</p>
       ${count?`<p class="cr-warn">확인할 수업반이 ${count}개 있습니다. 아래에서 ‘확인 필요’만 골라 편집한 뒤 검토 목록에 반영하세요.</p>`:''}
       ${d.removed.length?`<p class="cr-warn">적용하면 기존 수업반 ${d.removed.length}개가 삭제됩니다.</p>`:''}
       ${line(btn('discard','검토 취소')+`<button type="button" class="btn btn-outline" data-course="draft" ${d.removed.length||!rows.length?'disabled':''}>배정안 임시 저장</button>
@@ -178,7 +178,7 @@ const courseUI=(()=>{
       ${rows.length?wrap(['과목 · 분반','담당 교사','수강생','확인','수정'],rows.map((c,i)=>`<tr class="task-row course-admin" data-cr-row data-cr-changed="${differences[i]?1:0}">
       <td><b>${h(c.subject)} ${h(c.code)}</b><br>${c.grade}학년 · ${kind(c)}${c.omitted?" · 파일 누락, 기존 유지":""}
       ${differences[i]?`<div class="cr-delta">${differences[i]}</div>${checks[i].size?'':'<label class="cr-check"><input type="checkbox" data-cr-select="'+i+'" '+(c.chosen?'checked':'')+'>우선 확정</label>'}`:''}</td>
-      <td data-label="담당">${h(staff.get(c.teacher)||c.rawTeacher||'미배정')}</td><td data-label="수강생">${c.students.length}명</td>
+      <td data-label="담당">${h(staff.get(c.teacher)||c.rawTeacher||'미배정')}</td><td data-label="수강생">${c.students.length}명${c.suspended?` · 중지 ${c.suspended}명`:''}${c.former?` · 이전 ${c.former}명`:''}</td>
       <td data-label="상태">${checks[i].size?`<span class="cr-warn">${h([...checks[i]].join(' · '))}</span>`:retained(c)?'기존 유지 · 계정 확인':'<span class="cr-ok">확인됨</span>'}</td><td>${btn('edit','편집',i)}</td></tr>`).join('')):'<p class="sch-empty">시간표와 명단을 올리거나 수업반을 직접 추가하세요.</p>'}`);
   }
   function plan(){
@@ -246,6 +246,10 @@ const courseUI=(()=>{
         <td data-label="">${a.term}학기</td><td><b>${h(a.subject)} ${h(a.code)}</b><br>${a.grade}학년</td>
         <td data-label="수강생">${a.students.length}명</td><td data-label="수합">${a.work.length}건${a.work.some(w=>w.waiting)?` <span class="cr-warn">검토 대기 ${a.work.reduce((n,w)=>n+w.waiting,0)}건</span>`:''}</td><td data-label="저장">${a.saved} / ${a.students.length}명</td><td>${btn('open','수업 열기',a.id,true)}</td></tr>`).join('')):
         '<p>아직 배정된 수업반이 없습니다. 관리자가 교과 수업반에 담당 교사와 수강생을 등록하면 여기에 표시됩니다.</p>'}`);
+    if(s.former)return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)} · 이전 수강생 기록</h2>${btn('back','수업반으로')}</div>
+      <p>이전 제출 보고서와 마지막으로 저장한 교과세특입니다. 읽기만 가능하며 새 수합에 포함되지 않습니다.</p>
+      ${s.former.map(a=>`<details class="cr-report"><summary>${h([a.room,a.number?a.number+'번':'',a.name,a.student].filter(Boolean).join(' · '))}　보고서 ${a.reports.length}건</summary>
+      <p><b>교과세특</b><br>${h(a.body||'저장된 내용 없음')}</p>${a.reports.map(r=>report(r,true)).join('')}</details>`).join('')}`);
     if(s.info)return writer(c);
     if(s.compose){
       const end=schoolUI.lastDay(),today=defaultActivityDay();
@@ -265,7 +269,9 @@ const courseUI=(()=>{
         <p>이 수업반의 수강생 ${c.students.length}명에게만 제출 일정이 공개됩니다.</p>${line(save('수합 시작')+btn('back','취소')+msg)}</form>`);
     }
     return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)}</h2>${btn('all','전체 수업반')}</div>${lessonSummary(c)}
-      <div class="cr-head"><h3>수합 활동 ${c.work.length}건</h3>${btn('compose','＋ 교과 활동 개설','',true)}</div>
+      ${c.suspended?`<p>계정이 중지된 ${c.suspended}명은 현재 수강생 수와 새 수합에서 제외했습니다.</p>`:''}
+      ${c.former?btn('former','이전 수강생 기록 · '+c.former+'명'):''}
+      <div class="cr-head"><h3>수합 활동 ${c.work.length}건</h3>${c.students.length?btn('compose','＋ 교과 활동 개설','',true):'<p>활동을 개설할 수 있는 수강생이 없습니다.</p>'}</div>
       ${c.work.length?'<p>‘제출 검토’에서 학생의 제출 상태를 눌러 보고서를 확인하고 기록을 확정하세요.</p>':''}
       ${c.work.length?wrap(['활동','최종 마감','검토 대기','확정 보고서',''],c.work.map(w=>`<tr class="task-row course-work">
       <td>${h(w.title)}</td><td data-label="마감">${h(w.due.replace('T',' '))}</td><td data-label="대기"><b class="${w.waiting?'cr-warn':''}">${w.waiting}건</b></td>
@@ -379,7 +385,7 @@ const courseUI=(()=>{
         const old=previous(s.editor);
         if(!/^[A-Z가-힣0-9_-]{1,20}$/.test(s.editor.code))throw Error('분반 기호는 공백 없이 한글, 영문, 숫자, - 또는 _를 사용하세요.');
         if(!s.editor.subject)throw Error('과목을 입력하세요.');
-        if(old&&(old.requests||old.saved||old.drafts)&&(old.grade!==s.editor.grade||old.subject!==s.editor.subject))
+        if(old&&(old.requests||old.saved||old.drafts||old.former)&&(old.grade!==s.editor.grade||old.subject!==s.editor.subject))
           throw Error('수합을 시작한 수업반의 학년과 과목은 바꿀 수 없습니다.');
         if(s.editor.candidate&&!s.editor.students.length)throw Error('수강 명단을 확인하거나 수업반을 제외하세요.');
         plan();
@@ -526,7 +532,7 @@ const courseUI=(()=>{
       }
       if(op==='remove-class'){
         const old=previous(s.editor);
-        if(old&&(old.requests||old.saved||old.drafts))throw Error('수합 활동이나 저장 기록이 있는 수업반은 삭제할 수 없습니다.');
+        if(old&&(old.requests||old.saved||old.drafts||old.former))throw Error('수합 활동이나 저장 기록이 있는 수업반은 삭제할 수 없습니다.');
         if(!confirm(old?'검토 결과를 적용하면 기존 수업반이 삭제됩니다. 삭제 목록에 넣을까요?':'이 수업반을 이번 적용 목록에서 제외할까요?'))return;
         plan();
         const [row]=s.plan.incoming.splice(s.index,1);
@@ -573,6 +579,11 @@ const courseUI=(()=>{
       if(op==='return-class'){
         if(!schoolUI.canLeave())return;
         await navigate(b,'courses',{courseId:id});return;
+      }
+      if(op==='former'){
+        const result=await post('course-former',{course:s.id});
+        if(s!==current)return;
+        s.former=result.students;return redraw(true);
       }
       if(op==='open'){s.id=id;s.studentQuery='';return redraw(true);}
       if(op==='all'){s={classQuery:s.classQuery};return redraw(true);}

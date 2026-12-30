@@ -1149,7 +1149,7 @@ root.addEventListener('input', event => {
     }
   }
   if (event.target.id==='teacher-search') return schoolUI.filterTeachers();
-  if (event.target.matches('.sch-picker [name=query],.sch-picker [name=searchRoom]')||event.target.id==='ed-body'||event.target.dataset.meter) return schoolUI.input(event.target);
+  if (event.target.matches('.sch-picker [name=query],.sch-picker [name=searchRoom]')||event.target.id==='ed-body'||event.target.hasAttribute('data-duty-query')||event.target.dataset.meter) return schoolUI.input(event.target);
   if (event.target.hasAttribute('data-find-student')) {
     schoolUI.rememberSearch(event.target.value);
     const term=event.target.value.trim().toLowerCase();
@@ -1361,14 +1361,19 @@ root.addEventListener('click',async event => {
       try{
         const result=await send('put',{token,fields});
         token=result.token;
-        if(!snapshot)say('자동 보관됨 · '+(kind==='report'?'제출 전입니다.':'최종 저장 전입니다.'));
+        if(!snapshot)say(result.empty?'빈 보관본을 정리했습니다. 정식 저장본은 유지됩니다.':'자동 보관됨 · '+(kind==='report'?'제출 전입니다.':'최종 저장 전입니다.'));
       }catch(error){fail(error);}
       finally{busy=false;if(snapshot&&!blocked)flush();}
     }
     flush.detached=()=>!f.isConnected;
     function change(e){
       if(restoring||blocked||!wanted[kind].test(e.target.name))return;
-      snapshot=read();clearTimeout(timer);if(!ready&&token)return;pending.add(flush);
+      snapshot=read();clearTimeout(timer);
+      if(!ready&&token){
+        say('이전 보관본을 불러오거나 지운 뒤 자동 보관을 계속할 수 있습니다.',true);
+        return;
+      }
+      pending.add(flush);
       if(ready)say('자동 보관 중…');
       timer=setTimeout(flush,1000);
     }

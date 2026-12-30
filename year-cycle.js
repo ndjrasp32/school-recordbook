@@ -2,7 +2,7 @@
 const {randomBytes,createHash,timingSafeEqual}=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {join}=require('node:path');
-const {reject,passwordHash,writeSubjects}=require('./account-store');
+const {reject,passwordHash,writeSubjects,subjectsOf}=require('./account-store');
 const {structure,writeRooms}=require('./school-store');
 const {audit}=require('./access-control');
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -37,6 +37,8 @@ function snapshot(db,year){
     LEFT JOIN school_rooms r ON r.room=m.room LEFT JOIN student_profiles p ON p.account=a.id
     WHERE a.role!='admin' AND a.id NOT IN (SELECT student FROM graduates)
       AND (a.role='teacher' OR m.room IS NOT NULL)`).run(year);
+  db.prepare('INSERT OR IGNORE INTO year_names SELECT * FROM departed_students WHERE year=?').run(year);
+  db.prepare('DELETE FROM departed_students WHERE year=?').run(year);
 }
 function expires(iso){
   const d=new Date(iso),m=d.getUTCMonth();d.setUTCFullYear(d.getUTCFullYear()+3);
@@ -177,11 +179,31 @@ function plan(db,form,links={}){
       rows.push({...r,key,id,role,fresh,ambiguous,candidates});
     }
   }
-  // The very first setup can follow a separate CSV teacher import. Keep those
-  // accounts, but make their continued access explicit during review.
-  const retained=advance||status.pending||status.opened?[]:prior.filter(a=>a.role==='teacher'&&!a.held&&!used.has(a.id)).map(({id,name})=>({id,name}));
-  const absent=prior.filter(a=>!a.held&&!used.has(a.id)&&(advance||status.pending||status.opened||a.role!=='teacher')).map(({id,name,role,room})=>({id,name,role,room}));
-  return {rows,absent,retained,year,advance,reconcile,graduating:transition?.current.graduating,counts:form.counts,excluded:form.excluded,missingYear:form.missingYear,token:hash([status.token,form,rows.map(r=>r.id)]),pending:status.pending};
+  // The file cannot distinguish a co-teacher from a former assignee.
+  const sameYear=!advance&&!status.pending;
+  const retained=[],absent=[],review=[];
+  const duties=db.prepare('SELECT kind,scope FROM staff_roles WHERE teacher=? ORDER BY kind,scope');
+  const teachersById=new Map(rows.filter(r=>r.role==='teacher'&&!r.fresh&&r.id).map(r=>[r.id,r]));
+  for(const a of prior){
+    if(sameYear&&a.role==='teacher'){
+      const assigned=teachersById.get(a.id),previous=duties.all(a.id);
+      if(!assigned&&!a.held){
+        retained.push({id:a.id,name:a.name});
+        review.push({id:a.id,name:a.name,kind:'account',previous});
+      }
+      if(assigned){
+        for(const {kind,scope} of previous){
+          const included=kind==='home'?assigned.home.some(([g,c])=>room(g,c)===scope):assigned.lead.includes(+scope);
+          if(!included&&!a.held)review.push({id:a.id,name:a.name,kind,scope});
+        }
+        assigned.subjects=[...new Set([assigned.subject,...subjectsOf(db,a.id)])];
+      }
+    }else if(!a.held&&!used.has(a.id)){
+      const {id,name,role,room}=a;
+      absent.push({id,name,role,room});
+    }
+  }
+  return {rows,absent,retained,review,year,advance,reconcile,graduating:transition?.current.graduating,counts:form.counts,excluded:form.excluded,missingYear:form.missingYear,token:hash([status.token,form,rows.map(r=>r.id),review]),pending:status.pending};
 }
 async function apply(db,user,form,data,recheck){
   checkAdmin(user);
@@ -190,6 +212,10 @@ async function apply(db,user,form,data,recheck){
     reject(409,'미리보기와 학년도, 동명이인 연결을 다시 확인하세요.');
   if(first.advance&&data.close!==first.year-1+'학년도 종료')reject(409,'마감할 학년도를 다시 확인하세요.');
   if(first.reconcile&&first.absent.length&&data.stop!=='중지 '+first.absent.length+'명')reject(409,'명단에서 빠진 사용 중지 대상을 확인하세요.');
+  const decisions=data.dutyDecisions??[];
+  if(!Array.isArray(decisions)||decisions.length!==first.review.length||first.review.some((r,i)=>
+    !(r.kind==='account'?['keep','clear','pause']:['keep','clear']).includes(decisions[i])))
+    reject(409,'파일과 다른 기존 담당 권한을 모두 확인하세요.');
   const shared=data.password||'';
   if(typeof shared!=='string'||(shared&& (shared.length<8||shared.length>256)))reject(400,'공통 임시 비밀번호는 8~256자로 입력하세요.');
   const generated=new Map();
@@ -206,6 +232,20 @@ async function apply(db,user,form,data,recheck){
     const batch=plan(db,form,data.links);
     if(batch.token!==first.token)reject(409,'검토 중 학급 정보가 변경됐습니다. 다시 확인하세요.');
     const {year,rows,counts}=batch;
+    const dutyTools=require('./school-duty');
+    // Changes refer only to assignments represented by the bound preview.
+    for(const [i,r] of batch.review.entries()){
+      const action=decisions[i];
+      audit(db,user.id,'명단 대조 권한 확인',JSON.stringify([r.id,r.kind,r.scope||'',action]));
+      if(r.kind==='account'){
+        if(action!=='keep')for(const prev of r.previous)dutyTools.remove(db,r.id,prev.kind,prev.scope);
+        if(action==='pause')batch.absent.push({role:'teacher',id:r.id});
+      }else if(action==='keep'){
+        const row=rows.find(x=>x.role==='teacher'&&x.id===r.id);
+        if(r.kind==='home')row.home=[...row.home,r.scope.match(/\d+/g).map(Number)];
+        else row.lead=[...row.lead,+r.scope];
+      }
+    }
     const phones=new Map();
     if(batch.advance){
       const {current,students}=require('./placements').opening(db,form.intake);
@@ -222,30 +262,52 @@ async function apply(db,user,form,data,recheck){
     const membership=db.prepare('INSERT INTO memberships VALUES(?,?)');
     const duty=db.prepare('INSERT INTO staff_roles VALUES(?,?,?)');
     const seat=db.prepare("INSERT INTO student_profiles(account,number,phone) VALUES(?,?,'') ON CONFLICT(account) DO UPDATE SET number=excluded.number");
+    const affectedRooms=new Set();
+    const priorRooms=id=>db.prepare('SELECT room FROM memberships WHERE account=? ORDER BY room').pluck().all(id);
     for(const s of batch.absent){
       db.prepare('INSERT OR IGNORE INTO account_holds VALUES(?,?)').run(s.id,now());
       db.prepare('DELETE FROM sessions WHERE account=?').run(s.id);
       if(batch.reconcile){
-        if(s.role==='student')db.prepare('DELETE FROM memberships WHERE account=?').run(s.id);
+        if(s.role==='student'){
+          for(const before of priorRooms(s.id))affectedRooms.add(before);
+          dutyTools.depart(db,s.id,year);
+        }
         require('./access-control').invalidate(db,s.id);
       }
     }
     for(const s of rows){
+      if(s.role==='student')db.prepare('DELETE FROM departed_students WHERE year=? AND account=?').run(year,s.id);
+      if(s.role==='teacher'&&!s.fresh&&!batch.pending&&!batch.advance){
+        // Change only this year's duty grants. Keep independent classroom access.
+        const current=db.prepare('SELECT kind,scope FROM staff_roles WHERE teacher=?').all(s.id);
+        const next=[...s.home.map(([g,c])=>({kind:'home',scope:room(g,c)})),...s.lead.map(g=>({kind:'lead',scope:String(g)}))];
+        const has=(list,row)=>list.some(x=>x.kind===row.kind&&x.scope===row.scope);
+        for(const r of current)if(!has(next,r))dutyTools.remove(db,s.id,r.kind,r.scope);
+        for(const r of next)if(!has(current,r)){
+          duty.run(s.id,r.kind,r.scope);
+          if(r.kind==='home'&&!priorRooms(s.id).includes(r.scope)){
+            membership.run(s.id,r.scope);
+            db.prepare('INSERT INTO home_links VALUES (?,?)').run(s.id,r.scope);
+          }
+          require('./access-control').invalidate(db,s.id);
+        }
+        if(db.prepare('DELETE FROM account_holds WHERE account=?').run(s.id).changes){
+          db.prepare('DELETE FROM sessions WHERE account=?').run(s.id);
+          require('./access-control').invalidate(db,s.id);
+        }
+        writeSubjects(db,s.id,s.subjects||[s.subject]);
+        continue;
+      }
       if(s.fresh){
         const cred=generated.get(s.id);
         add.run(s.id,s.name,s.role,cred.hash);ticket.run(s.id,cred.secret,shared?'code':'password');
       }else{
         if(batch.reconcile){
-          const old=db.prepare('SELECT room FROM memberships WHERE account=? ORDER BY room').pluck().all(s.id);
-          const duties=db.prepare('SELECT kind,scope FROM staff_roles WHERE teacher=? ORDER BY kind,scope').all(s.id);
-          const expected=s.role==='student'?[room(s.grade,s.room)]:s.home.map(([g,c])=>room(g,c)).sort();
-          const next=s.role==='student'?[]:[...expected.map(scope=>({kind:'home',scope})),...s.lead.map(String).sort().map(scope=>({kind:'lead',scope}))];
-          const held=db.prepare('SELECT 1 FROM account_holds WHERE account=?').get(s.id);
-          if(!held&&hash([old,duties])===hash([expected,next])){
-            if(s.role==='student')seat.run(s.id,s.number);
-            else writeSubjects(db,s.id,[s.subject]);
-            continue;
+          const old=priorRooms(s.id);
+          if(old.length===1&&old[0]===room(s.grade,s.room)&&!db.prepare('SELECT 1 FROM account_holds WHERE account=?').get(s.id)){
+            seat.run(s.id,s.number);continue;
           }
+          for(const before of old)affectedRooms.add(before);
           require('./access-control').invalidate(db,s.id);
         }
         db.prepare('DELETE FROM account_holds WHERE account=?').run(s.id);
@@ -263,10 +325,20 @@ async function apply(db,user,form,data,recheck){
         membership.run(s.id,room(s.grade,s.room));seat.run(s.id,s.number);
         if(phones.has(s.id))db.prepare('UPDATE student_profiles SET phone=? WHERE account=?').run(phones.get(s.id),s.id);
       }else{
-        writeSubjects(db,s.id,[s.subject]);
-        for(const [g,c] of s.home){membership.run(s.id,room(g,c));duty.run(s.id,'home',room(g,c));}
+        writeSubjects(db,s.id,s.subjects||[s.subject]);
+        for(const [g,c] of s.home){
+          membership.run(s.id,room(g,c));duty.run(s.id,'home',room(g,c));
+          db.prepare('INSERT INTO home_links VALUES (?,?)').run(s.id,room(g,c));
+        }
         for(const g of s.lead)duty.run(s.id,'lead',String(g));
       }
+    }
+    if(affectedRooms.size){
+      const readers=db.prepare(`SELECT teacher FROM staff_roles WHERE (kind='home' AND scope=?) OR
+        (kind='lead' AND scope=(SELECT CAST(grade AS TEXT) FROM school_rooms WHERE room=?))
+        UNION SELECT account FROM memberships JOIN accounts ON id=account WHERE room=? AND role='teacher'`).pluck();
+      const ids=new Set([...affectedRooms].flatMap(r=>readers.all(r,r,r)));
+      for(const id of ids)require('./access-control').invalidate(db,id);
     }
     db.prepare('INSERT OR REPLACE INTO yearly_setup VALUES (?,?,?)').run(year,now(),user.id);
     db.exec('UPDATE school_settings SET revision=revision+1');

@@ -50,12 +50,34 @@ const yearUI=(()=>{
       <div class="sch-pair"><label>학생 전체 명단 · HWP<input type="file" name="roster" accept=".hwp" required></label>
       <label>업무분장 · HWP 또는 PDF<input type="file" name="duty" accept=".hwp,.pdf" required></label></div>
       <details><summary>지원 양식과 자동 배정 범위</summary><p>학생 명단은 학년·반을 가로로, 번호를 세로로 기재한 한글 5 문서입니다. 취소선이 있는 이름은 제외하고, 반별 합계와 담임·부담임을 대조합니다. 업무분장은 학년별 팀장과 교과별 명단 표가 있는 원본을 권장합니다. 파일당 최대 8MB입니다.</p>
-      <p>교과 명단에 있는 교사에게만 계정을 발급합니다. 부담임은 담임 권한을 자동으로 받지 않습니다. 행정·지원 인력은 별도로 확인하세요. 기존 교사와 이름이 일치해도 동명이인 여부를 확인하세요.</p></details>
+      <p>공동 담임은 두 문서의 같은 반 담임 칸에 성명을 쉼표나 /로 구분하세요. 교과 명단에 있는 교사에게만 계정을 발급합니다. 부담임은 담임 권한을 자동으로 받지 않습니다. 행정·지원 인력은 별도로 확인하세요. 기존 교사와 이름이 일치해도 동명이인 여부를 확인하세요.</p></details>
       ${message}${submitButton('파일 읽고 명단 확인')}</form>`);
+  }
+  function dutyChecks(d){
+    if(!d.review?.length)return '';
+    const desc=r=>r.kind==='home'?r.scope+' 담임':r.scope+'학년부장';
+    return `<h3>파일에서 빠진 교사와 권한 · ${d.review.length}건</h3>
+      <p>함께 맡는 반이면 기존 담임을 유지하세요. 담임을 해제해도 학생 기록은 남습니다. 새 학급에 배정된 권한은 별도로 적용됩니다.</p>
+      <div class="year-matches">${d.review.map(r=>{
+        const missing=r.kind==='account';
+        const title=missing?'명단 누락 · '+(r.previous.map(desc).join(', ')||'활동교사'):desc(r);
+        return `<label>${h(r.name+' ('+r.id+') · '+title)}
+        <select required name="dutyDecision"><option value="">처리 방법 선택</option>
+        <option value="keep">${missing?'계정과 기존 권한 유지':r.kind==='home'?'담임 유지 · 공동 담임 가능':'학년부장 유지'}</option>
+        ${!missing||r.previous.length?`<option value="clear">${missing?'계정 유지 · 담임과 학년부장 모두 해제':'이 권한 해제'}</option>`:''}
+        ${missing?'<option value="pause">계정 사용 중지 · 담임과 학년부장 해제</option>':''}</select></label>`;
+      }).join('')}</div>`;
   }
   function previewPanel(d){
     const ts=d.rows.filter(r=>r.role==='teacher'),ss=d.rows.filter(r=>r.role==='student');
     const teacherState=r=>!r.id?'확인 필요':r.fresh?'신규':r.candidates.some(c=>c.id===r.id&&c.held)?'사용 재개':'유지';
+    const groups=new Map();
+    for(const t of ts)for(const [g,c] of t.home){
+      const key=g+'-'+c;
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(t.name+' ('+(t.id||'확인 필요')+')');
+    }
+    const shared=[...groups].filter(([,names])=>names.length>1);
     const departing=d.absent.filter(a=>a.role==='teacher');
     const candidates=d.rows.filter(r=>r.candidates.length).sort((a,b)=>Number(b.ambiguous)-Number(a.ambiguous));
     const missing=d.rows.filter(r=>!r.id).length;
@@ -73,11 +95,14 @@ const yearUI=(()=>{
       <h3>교사 명단 변경</h3>
       <p class="year-totals">${['유지','신규','사용 재개','확인 필요'].map(kind=>'<b>'+kind+' '+ts.filter(t=>teacherState(t)===kind).length+'명</b>').join('')}<b>사용 중지 예정 ${departing.length}명</b></p>
       <p>같은 이름의 전임자가 있으면 아이디를 확인하세요. 다른 사람이면 기존 계정 연결에서 새 아이디 발급을 선택하세요.</p>
-      <details open><summary>교사별 과목과 권한</summary>${table(['이름','아이디','교과','배정','구분'],ts.map(s=>[s.name,s.id||'확인 필요',s.subject,duties(s),teacherState(s)]),'교사 배정 검색')}</details>
+      ${shared.length?`<h3>파일에 지정된 공동 담임 · ${shared.length}개 반</h3>${table(['학급','공동 담임'],shared.map(([key,names])=>[key,names.join(', ')]),'공동 담임 검색')}`:''}
+      <details open><summary>교사별 과목과 권한</summary>${table(['이름','아이디','교과','배정','구분'],ts.map(s=>[s.name,s.id||'확인 필요',(s.subjects||[s.subject]).join(' · '),duties(s),teacherState(s)]),'교사 배정 검색')}</details>
       <details><summary>학급별 학생 명단과 아이디 · ${ss.length}명</summary>${table(['학급 · 번호','이름','로그인 아이디','구분'],ss.sort((a,b)=>a.grade-b.grade||a.room-b.room||a.number-b.number).map(s=>[seat(s),s.name,s.id||'확인 필요',s.fresh?'신규':s.id?'유지':'확인 필요']),'학생 명단 검색')}</details>
-      ${d.retained?.length?`<details open><summary>업무분장에 없는 기존 교사 ${d.retained.length}명 · 사용 유지 예정</summary><p>첫 등록에서는 기존 교사 권한이 유지됩니다. 전임자 계정이라면 먼저 계정 관리에서 사용을 중지하세요.</p>${table(['이름','아이디'],d.retained.map(s=>[s.name,s.id]),'유지할 계정 검색')}</details>`:''}
+      ${d.review?.length?'<p class="ed-warning">파일과 다른 기존 권한이 있습니다. 최종 확인에서 유지 또는 해제를 선택하세요.</p>':''}
+      ${d.reconcile&&d.absent.some(a=>a.role==='student')?'<p>명단에서 빠진 학생은 새 수합에서 제외됩니다. 이전 제출물과 교과세특은 담당 교사의 수업반에 보관됩니다.</p>':''}
       ${d.absent.length?`<details open><summary>명단에서 빠진 기존 계정 ${d.absent.length}명 · 사용 중지 예정</summary>${table(['구분','이름','아이디','이전 학급'],d.absent.map(s=>[s.role==='teacher'?'교사':'학생',s.name,s.id,s.room||'—']),'중지할 계정 검색')}</details>`:''}
       ${actionButton('cancel','파일 다시 선택')}`)+(!missing?section(`<form data-year-action="start"><div class="place-row"><h2>최종 확인</h2><span class="year-step">3 / 3　${d.reconcile?'명단 반영':'학년도 시작'}</span></div>
+      ${dutyChecks(d)}
       <p>기존에 비밀번호를 변경한 계정은 비밀번호를 유지합니다. ${d.reconcile?'기존 계정은 첫 로그인 전이라도 비밀번호가 유지됩니다. 신규 계정만 발급합니다.':'신규·첫 로그인 전 계정은 개인별 임시 비밀번호를 발급합니다.'} 공통 비밀번호를 지정할 경우 개인별 인증코드도 필요합니다.</p>
       ${d.advance?`<p>확정하면 기존 기록은 3년 보관으로 전환되고 모든 계정이 로그아웃됩니다. 이전 개인 AI 키는 삭제됩니다. 전출·유급과 백업을 먼저 확인하세요.</p><label>확인 문구　${d.year-1}학년도 종료<input name="close" autocomplete="off" required></label>`:''}
       ${d.reconcile&&d.absent.length?`<label>명단 누락 계정 확인　중지 ${d.absent.length}명<input name="stop" autocomplete="off" required></label>`:''}
@@ -187,7 +212,7 @@ const yearUI=(()=>{
       if(op==='start'){
         if(root.querySelector('[data-year-action=link]')?.dataset.homeEdit)throw Error('기존 계정 연결 선택을 먼저 반영하세요.');
         log.textContent='계정별 비밀번호를 설정하고 있습니다. 화면을 닫지 마세요.';
-        await send('start',{job,links,token:preview.token,stop:data.get('stop'),confirm:data.get('confirm'),close:data.get('close'),password:data.get('password')});
+        await send('start',{job,links,token:preview.token,stop:data.get('stop'),dutyDecisions:data.getAll('dutyDecision'),confirm:data.get('confirm'),close:data.get('close'),password:data.get('password')});
         for(let step=0;step<240;step++){
           await new Promise(r=>setTimeout(r,1200));if(!active())return;
           const result=await send('progress',{job});if(!active())return;

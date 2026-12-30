@@ -169,6 +169,10 @@ function lifecycle(db,actor,data) {
     for (const tbl of transient) db.prepare('DELETE FROM '+tbl+' WHERE '+(tbl==='staff_roles'?'teacher':'account')+'=?').run(id);
     db.prepare("DELETE FROM accounts WHERE id=? AND role!='admin'").run(id);
   } else fail(409,'현재 계정 상태를 다시 확인하세요.');
+  if(a.role==='student'&&(op==='pause'||op==='resume')){
+    db.prepare(`UPDATE courses SET revision=revision+1 WHERE year=(SELECT year FROM school_settings)
+      AND id IN (SELECT course FROM course_members WHERE student=?)`).run(id);
+  }
   db.prepare('DELETE FROM sessions WHERE account=?').run(id);
   invalidate(db,id);
   if(!['cleanup','handover'].includes(op)) audit(db,actor,{pause:'계정 중지',resume:'계정 재개',delete:'계정 영구 삭제'}[op],id);

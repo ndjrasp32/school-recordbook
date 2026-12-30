@@ -98,8 +98,10 @@ function assign(db, data) {
     if(!previous.length && !choice) continue;
     if(!['share','replace'].includes(choice?.mode)||JSON.stringify(previous)!==JSON.stringify(choice.previous))
       reject(409,'현재 담임과 교체 또는 공동 배정 여부를 확인하세요.');
-    if(choice.mode==='replace') db.prepare("DELETE FROM staff_roles WHERE kind='home' AND scope=?").run(room);
+    if(choice.mode==='replace')for(const prior of previous)require('./school-duty').remove(db,prior,'home',room);
   }
+  for(const kind of ['home','lead'])for(const scope of current[kind])if(!data[kind].includes(scope))
+    require('./school-duty').remove(db,id,kind,String(scope));
   db.prepare('DELETE FROM staff_roles WHERE teacher=?').run(id);
   const put=db.prepare('INSERT INTO staff_roles VALUES (?,?,?)');
   for (const kind of ['home','lead']) for (const scope of new Set(data[kind])) put.run(id,kind,String(scope));
@@ -234,7 +236,7 @@ function listPrograms(db,user,discover=false) {
     EXISTS(SELECT 1 FROM recruitments WHERE program=p.id AND started='') AS recruiting,
     (SELECT count(*) FROM candidates WHERE program=p.id) AS shortlisted,
     (SELECT count(*) FROM program_steps s JOIN records r ON r.activity=s.activity
-      WHERE s.program=p.id AND r.status='submitted') AS waiting
+      WHERE s.program=p.id AND r.status='submitted' AND EXISTS(SELECT 1 FROM memberships WHERE account=r.student) AND r.student NOT IN (SELECT account FROM account_holds)) AS waiting
     FROM active_programs p JOIN accounts t ON t.id=p.owner WHERE p.owner=? ORDER BY p.created DESC,p.id`).all(user.id);
   requireRole(user,'student');
   if (!discover) return db.prepare(common+`,m.state FROM participants m JOIN active_programs p ON p.id=m.program
@@ -266,18 +268,21 @@ function detail(db,user,id) {
   for(const step of steps) {
     step.questions=forms.questions(db,step.activity);
     step.questionVersion=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(step.activity)?.question_version||0;
-    step.locked=!!db.prepare('SELECT 1 FROM records WHERE activity=? LIMIT 1').get(step.activity);
+    step.locked=questionLocked(db,step.activity);
   }
   return {program,steps,students,reports,recruitment};
 }
 
+function questionLocked(db,activity){
+  return !!db.prepare('SELECT 1 FROM records WHERE activity=? LIMIT 1').get(activity)||require('./work-copy').active(db,'report',activity);
+}
 function editProgram(db,user,op,data) {
   const p=ownProgram(db,user,field(data.program,80));
   const steps=db.prepare('SELECT * FROM program_steps WHERE program=? ORDER BY position').all(p.id);
   if(op==='change-questions') {
     const step=steps.find(s=>s.activity===data.activity);
     if(!step) reject(404,'활동 회차를 확인하세요.');
-    if(db.prepare('SELECT 1 FROM records WHERE activity=? LIMIT 1').get(step.activity)||require('./work-copy').active(db,'report',step.activity))
+    if(questionLocked(db,step.activity))
       reject(409,'이미 작성 중이거나 제출된 답변이 있어 질문을 수정할 수 없습니다.');
     const version=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(step.activity)?.question_version||0;
     if(version!==data.version) reject(409,'질문이 변경되었습니다. 새로고침하세요.');
@@ -456,6 +461,7 @@ function read(db,user,op,q) {
 }
 
 function write(db,user,op,data) {
+  if(op==='room-roles')return require('./school-duty').setRoom(db,user,data);
   if (op==='structure'||op==='roles') {
     requireRole(user,'admin');
     if (op==='structure') configure(db,data);
@@ -467,6 +473,7 @@ function write(db,user,op,data) {
     return enroll(db,user,{...data,action:'apply'});
   }
   requireRole(user,'teacher');
+  if(op==='course-former')return require('./courses').formerWork(db,user,data);
   if(op==='course-grade')return require('./courses').gradeView(db,user,data);
   if(op==='course-request')return require('./courses').request(db,user,data,create);
   if(op==='course-evidence')return require('./courses').evidence(db,user,data);

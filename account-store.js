@@ -31,7 +31,7 @@ function openDatabase(dir=dataDirectory()) {
   db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
   try {
     const { user_version: version } = db.prepare('PRAGMA user_version').get();
-    if (version > 16) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
+    if (version > 17) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
     if (version === 0) {
       db.exec(`CREATE TABLE accounts_next (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
@@ -165,6 +165,7 @@ function openDatabase(dir=dataDirectory()) {
     if (version < 14) require('./ai-usage').migrate(db);
     if (version < 15) require('./timetable').migrate(db);
     if (version < 16) require('./work-copy').migrate(db);
+    if (version < 17) require('./school-duty').migrate(db);
     db.exec('COMMIT; PRAGMA foreign_keys=ON');
     return db;
   } catch (error) {
@@ -329,7 +330,10 @@ function changeRooms(db, data) {
     if (!db.prepare('UPDATE accounts SET name=? WHERE id=? AND name=?').run(name,id,data.previousName).changes) reject(409,'이름이 변경되었습니다. 다시 확인하세요.');
     if(name!==data.previousName) require('./access-control').invalidate(db,id);
   }
+  const linked=target.role==='teacher'?db.prepare('SELECT room FROM home_links WHERE account=?').pluck().all(id):[];
   writeRooms(db, id, rooms);
+  for(const room of linked)if(rooms.map(v=>checkRoom(db,v,reject)).includes(room))
+    db.prepare('INSERT INTO home_links VALUES (?,?)').run(id,room);
   if(target.role==='teacher') db.prepare('DELETE FROM class_reviewers WHERE teacher=? AND activity IN (SELECT id FROM activities WHERE room NOT IN (SELECT room FROM memberships WHERE account=?))').run(id,id);
   else if(JSON.stringify(current)!==JSON.stringify(rooms)) {
     const access=require('./access-control');

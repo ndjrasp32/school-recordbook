@@ -43,7 +43,7 @@ function dashboard(db,user,school) {
   const teaching=db.prepare(`SELECT count(DISTINCT c.id) classes,
       count(DISTINCT c.teacher) teachers,count(DISTINCT m.student) students,
       count(DISTINCT CASE WHEN t.account IS NOT NULL THEN c.id END) paused
-    FROM courses c LEFT JOIN course_members m ON c.id=m.course
+    FROM courses c LEFT JOIN course_members m ON c.id=m.course AND m.student NOT IN (SELECT account FROM account_holds)
     LEFT JOIN account_holds t ON c.teacher=t.account WHERE c.year=?`).get(school.year);
   teaching.activeStaff=db.prepare("SELECT count(*) n FROM accounts WHERE role='teacher' AND id NOT IN (SELECT account FROM account_holds)").get().n;
   return {progress:require('./year-cycle').progress(db,school),asOf:asOfKst(),totals,grades:grades.filter(g=>g.grade||g.students),missing,teaching};

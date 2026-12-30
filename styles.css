@@ -1937,6 +1937,15 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 .copy-status span { flex:1 1 210px; }
 .year-recheck > summary { cursor:pointer; font-weight:700; padding:16px 0; }
 .cr-pagination { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:12px; padding:12px 0; }
+.duty-panel .duty-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:6px;max-height:255px;overflow:auto;padding:3px}
+.duty-panel .duty-item {display:flex;flex-direction:row;align-items:center;gap:10px;min-height:44px;padding:9px 12px;border:1px solid #d4e0e6;border-radius:9px;cursor:pointer;overflow-wrap:anywhere}
+.duty-panel .duty-item[hidden] {display:none}
+.duty-panel .duty-item:has(:checked),.duty-current {background:#eaf7f5;color:#125852;border-color:#67a9a1}
+.duty-panel .duty-item input[type=checkbox] {flex:none;width:18px;height:18px;min-height:0;accent-color:#14756d}
+.duty-current {padding:12px;border-radius:9px}
+.duty-panel [data-duty-diff],.duty-current {overflow-wrap:anywhere}
+.duty-panel [data-duty-diff]:not(:empty) {font-weight:600;color:#144958}
+.duty-panel label,.duty-panel select {min-width:0;max-width:100%}
 
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}

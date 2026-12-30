@@ -60,7 +60,8 @@ function list(db,user) {
   if(!admin&&user.role!=='teacher')reject(403,'교사 또는 관리자만 사용할 수 있습니다.');
   const classes=db.prepare(`SELECT c.*, (SELECT count(*) FROM course_programs WHERE course=c.id) AS requests,
     (SELECT count(DISTINCT student) FROM course_notes WHERE course=c.id) AS saved,
-    (SELECT count(*) FROM course_drafts WHERE course=c.id) AS drafts
+    (SELECT count(*) FROM course_drafts WHERE course=c.id) AS drafts,
+    (SELECT count(*) FROM former_course_members WHERE course=c.id) AS former
     FROM courses c WHERE c.year=${current} AND (? OR teacher=?) ORDER BY term,grade,subject,code,id`).all(+admin,user.id);
   const members=db.prepare(`SELECT m.student id,a.name,r.grade,r.num room,p.number,
     EXISTS(SELECT 1 FROM course_notes n WHERE n.student=m.student AND n.course=m.course) saved,
@@ -69,13 +70,15 @@ function list(db,user) {
     LEFT JOIN school_rooms r ON r.room=x.room LEFT JOIN student_profiles p ON p.account=a.id
     WHERE m.course=? ORDER BY r.grade,r.num,p.number,a.id`);
   const requests=db.prepare(`SELECT p.id,p.title,p.day,
-    (SELECT count(*) FROM program_steps s JOIN records r ON r.activity=s.activity WHERE s.program=p.id AND r.status='submitted') waiting,
+    (SELECT count(*) FROM program_steps s JOIN records r ON r.activity=s.activity WHERE s.program=p.id AND r.status='submitted' AND r.student NOT IN (SELECT account FROM account_holds) AND EXISTS(SELECT 1 FROM course_members cm WHERE cm.course=x.course AND cm.student=r.student)) waiting,
     (SELECT count(*) FROM program_steps s JOIN records r ON r.activity=s.activity WHERE s.program=p.id AND r.status='approved') approved,
     (SELECT max(deadline) FROM program_steps s WHERE s.program=p.id) due
     FROM active_programs p JOIN course_programs x ON p.id=x.program WHERE x.course=? AND p.owner=? ORDER BY p.created DESC`);
   for(const row of classes) {
     const group=members.all(row.id);
-    row.students=admin?group.map(r=>r.id):group;
+    row.suspended=group.filter(r=>r.paused).length;
+    row.students=admin?group.map(r=>r.id):group.filter(r=>!r.paused);
+    if(!admin)row.saved=row.students.filter(r=>r.saved).length;
     if(!admin)row.work=requests.all(row.id,user.id);
   }
   const fy=structure(db);
@@ -153,7 +156,7 @@ function compactSuffix(raw,sub){
 }
 function own(db,user,id,student) {
   const row=user.role==='teacher' && db.prepare('SELECT * FROM courses WHERE year='+current+' AND teacher=? AND id=?').get(user.id,field(id,80));
-  if(!row || (student!==undefined && !db.prepare('SELECT 1 FROM course_members WHERE course=? AND student=?').get(row.id,field(student,64))))
+  if(!row || (student!==undefined && !db.prepare('SELECT 1 FROM course_members WHERE course=? AND student=? AND student NOT IN (SELECT account FROM account_holds)').get(row.id,field(student,64))))
     reject(403,'현재 담당 수업반과 수강생만 선택할 수 있습니다.');
   return row;
 }
@@ -161,7 +164,13 @@ function sync(db,old,next) {
   if(old.teacher===next.teacher&&same(sortIds(old.students),next.students))return;
   const ids=db.prepare('SELECT program FROM course_programs WHERE course=?').all(old.id);
   const omitted=old.students.filter(id=>!next.students.includes(id));
+  const leaving=new Set();
   for(const student of omitted){
+    if(db.prepare('SELECT 1 FROM account_holds WHERE account=?').get(student)){
+      leaving.add(student);
+      require('./school-duty').archiveMember(db,old.id,student);
+      continue;
+    }
     const data=db.prepare(`SELECT 1 FROM course_notes WHERE course=? AND student=? UNION ALL
       SELECT 1 FROM course_drafts WHERE course=? AND student=? UNION ALL
       SELECT 1 FROM course_programs cp JOIN program_steps ps ON ps.program=cp.program
@@ -176,7 +185,7 @@ function sync(db,old,next) {
   for(const {program} of ids){
     db.prepare('UPDATE programs SET owner=?,subject=?,capacity=?,grade=? WHERE id=?').run(next.teacher,next.subject,next.students.length,next.grade,program);
     db.prepare('UPDATE activities SET owner=?,subject=? WHERE id IN (SELECT activity FROM program_steps WHERE program=?)').run(next.teacher,next.subject,program);
-    for(const student of omitted)db.prepare('DELETE FROM participants WHERE program=? AND student=?').run(program,student);
+    for(const student of omitted)if(!leaving.has(student))db.prepare('DELETE FROM participants WHERE program=? AND student=?').run(program,student);
     // Enrolment after the request date must not create overdue earlier work.
     db.prepare('UPDATE programs SET capacity=max(1,(SELECT count(*) FROM participants WHERE program=?)) WHERE id=?').run(program,program);
   }
@@ -205,7 +214,7 @@ function commit(db,user,data,base,preview){
       // A paused account in an untouched class must not block work in
       // another class. Only an exact carry-over is exempt from re-assignment.
       const fields=['grade','subject','code','location','slots','teacher'];
-      if(!Array.isArray(x.students)||!x.students.length||x.students.length>500||
+      if(!Array.isArray(x.students)||(!x.students.length&&(!prev||prev.students.some(id=>!db.prepare('SELECT 1 FROM account_holds WHERE account=?').get(id))))||x.students.length>500||
          x.students.some(a=>typeof a!=='string')||new Set(x.students).size!==x.students.length)
         reject(400,c.subject+' 수강생의 학년, 중복, 계정 상태를 확인하세요.');
       c.students=sortIds(x.students);
@@ -216,7 +225,7 @@ function commit(db,user,data,base,preview){
       if(!unchanged&&c.students.some(a=>people.get(a)!==c.grade))
         reject(400,c.subject+' '+c.code+' 수강생의 학년과 계정 상태를 확인하세요.');
       const group=JSON.stringify([c.grade,subjectKey(c.subject),c.teacher,c.students]);
-      if(identical.has(group)&&(!unchanged||!identical.get(group)))fail(c.subject+'의 담당 교사와 수강생이 같은 분반이 있습니다. 중복 수업반인지 확인하세요.');
+      if(c.students.length&&identical.has(group)&&(!unchanged||!identical.get(group)))fail(c.subject+'의 담당 교사와 수강생이 같은 분반이 있습니다. 중복 수업반인지 확인하세요.');
       identical.set(group,!!unchanged);
       if(total+c.students.length>60000)reject(400,'한 학기 수강 배정은 60,000건까지 가능합니다.');
       // A timetable is an intake aid. Period overlap is not an enrolment rule.
@@ -230,7 +239,7 @@ function commit(db,user,data,base,preview){
         db.prepare('UPDATE courses SET location=?,slots=? WHERE id=?').run(c.location,c.slots,c.id);
         continue;
       }
-      if(prev&&(prev.requests||prev.saved||prev.drafts||require('./work-copy').active(db,'course',prev.id))&&(c.grade!==prev.grade||c.subject!==prev.subject))
+      if(prev&&(prev.requests||prev.saved||prev.drafts||prev.former||require('./work-copy').active(db,'course',prev.id))&&(c.grade!==prev.grade||c.subject!==prev.subject))
         fail('수합을 시작한 수업반의 학년·과목은 바꿀 수 없습니다.');
       if(prev) {
         sync(db,prev,c);
@@ -241,13 +250,14 @@ function commit(db,user,data,base,preview){
       }
       put.run(c.id,c.year,c.term,c.grade,c.subject,c.code,c.location,c.slots,c.teacher,(prev?.revision||0)+1);
       db.prepare('DELETE FROM course_members WHERE course=?').run(c.id);
+      if(prev?.former)db.prepare('DELETE FROM former_course_members WHERE course=? AND student IN (SELECT value FROM json_each(?))').run(c.id,JSON.stringify(c.students));
       for(const id of c.students)insert.run(c.id,id);
       if(!samePeople)stamps.add(c.teacher);
       const existing=new Set(prev?.students);
       for(const id of c.students)if(!existing.has(id))stamps.add(id);
     }
     for(const prev of before.values())if(!used.has(prev.id)){
-      if(prev.requests||prev.saved||prev.drafts||require('./work-copy').active(db,'course',prev.id))fail('자료 수합 또는 저장 기록이 있는 수업반은 삭제할 수 없습니다.');
+      if(prev.requests||prev.saved||prev.drafts||prev.former||require('./work-copy').active(db,'course',prev.id))fail('자료 수합 또는 저장 기록이 있는 수업반은 삭제할 수 없습니다.');
       if(!Array.isArray(data.removed)||!data.removed.includes(prev.id))fail('삭제할 수업반을 확인하세요.');
       db.prepare('DELETE FROM courses WHERE id=?').run(prev.id);
       for(const id of [prev.teacher,...prev.students])stamps.add(id);
@@ -262,8 +272,9 @@ function request(db,user,data,create) {
   if(data.revision!==c.revision)fail('배정이 변경됐습니다. 내 수업을 새로고침하세요.');
   const students=db.prepare(`SELECT cm.student id, r.grade, h.account paused FROM course_members cm
     LEFT JOIN memberships m ON m.account=cm.student LEFT JOIN school_rooms r ON r.room=m.room
-    LEFT JOIN account_holds h ON h.account=cm.student WHERE cm.course=?`).all(c.id);
-  if(!students.length||students.some(r=>r.grade!==c.grade||r.paused))fail('수강생의 학년이나 계정 상태가 바뀌었습니다. 관리자에게 명단 확인을 요청하세요.');
+    LEFT JOIN account_holds h ON h.account=cm.student WHERE cm.course=? AND h.account IS NULL`).all(c.id);
+  if(!students.length)fail('현재 수강 중인 학생이 없습니다. 수강 명단을 확인하세요.');
+  if(students.some(r=>r.grade!==c.grade))fail('수강생의 학년이나 계정 상태가 바뀌었습니다. 관리자에게 명단 확인을 요청하세요.');
   if(data.students!==undefined)reject(400,'수강생은 관리자가 지정한 수업반 명단을 사용합니다.');
   const result=create(db,user,{...data,title:c.subject+' '+c.code+' · '+field(data.title,100),subject:c.subject,
     category:'교과세특',categories:undefined,mode:'direct',grade:c.grade,capacity:students.length,students:students.map(s=>s.id)},true);
@@ -311,13 +322,27 @@ function save(db,user,data){
   access.audit(db,user.id,'교과세특 저장',c.id);
   return {version:version+1};
 }
+function formerWork(db,user,data){
+  const c=own(db,user,data.course);
+  const students=db.prepare(`SELECT f.student,a.name,f.room,f.number,
+    (SELECT body FROM course_notes WHERE course=f.course AND student=f.student ORDER BY version DESC LIMIT 1) body
+    FROM former_course_members f JOIN accounts a ON a.id=f.student WHERE f.course=? ORDER BY f.room,f.number`).all(c.id);
+  const reports=db.prepare(`SELECT r.student,r.status,r.activity,r.doing,r.learning,r.next,r.feedback,a.title,a.day
+    FROM former_course_members f JOIN course_programs cp ON cp.course=f.course
+    JOIN submission_steps ps ON ps.program=cp.program JOIN active_activities a ON a.id=ps.activity
+    JOIN records r ON r.activity=a.id AND r.student=f.student
+    WHERE f.course=? AND a.owner=? AND r.status!='draft' ORDER BY a.day,ps.position`).all(c.id,user.id);
+  require('./report-forms').populate(db,reports);
+  access.audit(db,user.id,'이전 수강생 기록 조회',c.id,students.length);
+  return {students:students.map(s=>({...s,reports:reports.filter(r=>r.student===s.student)}))};
+}
 function exportRows(db,user,data){
   const c=own(db,user,data.course);
   const rows=db.prepare(`SELECT m.room,p.number,a.id,a.name,n.body FROM course_members cm
     JOIN accounts a ON cm.student=a.id LEFT JOIN memberships m ON m.account=a.id LEFT JOIN student_profiles p ON p.account=a.id
     LEFT JOIN course_notes n ON n.course=cm.course AND n.student=cm.student AND n.version=(
       SELECT max(version) FROM course_notes WHERE course=cm.course AND student=cm.student)
-    WHERE cm.course=? ORDER BY m.room,p.number`).all(c.id);
+    WHERE cm.course=? AND cm.student NOT IN (SELECT account FROM account_holds) ORDER BY m.room,p.number`).all(c.id);
   access.audit(db,user.id,'교과세특 내려받기',c.id,rows.length);
   return {rows:[['학년도','학기','과목','분반','수업 장소','소속 학급','번호','아이디','이름','교과세특'],
     ...rows.map(r=>[c.year,c.term,c.subject,c.code,c.location,r.room,r.number,r.id,r.name,r.body])]};
@@ -367,4 +392,4 @@ function gradeView(db,user,data){
   access.audit(db,user.id,'학년 교과세특 조회',student,reports.length);
   return {classes};
 }
-module.exports={rememberDraft,gradeView,migrate,assigned,list,match,own,publish,request,evidence,save,exportRows};
+module.exports={formerWork,rememberDraft,gradeView,migrate,assigned,list,match,own,publish,request,evidence,save,exportRows};
