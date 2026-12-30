@@ -160,7 +160,7 @@ function own(db,user,id,student) {
     reject(403,'현재 담당 수업반과 수강생만 선택할 수 있습니다.');
   return row;
 }
-function sync(db,old,next) {
+function sync(db,old,next,archiveChanges) {
   if(old.teacher===next.teacher&&same(sortIds(old.students),next.students))return;
   const ids=db.prepare('SELECT program FROM course_programs WHERE course=?').all(old.id);
   const omitted=old.students.filter(id=>!next.students.includes(id));
@@ -180,10 +180,14 @@ function sync(db,old,next) {
     const copies=require('./work-copy');
     if(data||copies.active(db,'course',old.id,student)||ids.some(({program})=>
       db.prepare('SELECT activity FROM program_steps WHERE program=?').all(program).some(({activity})=>copies.active(db,'report',activity,student))))
-      fail(old.subject+' '+old.code+'에 작성한 자료가 있는 학생은 제외할 수 없습니다. 자료를 보존하고 명단을 확인하세요.');
+    {
+      if(!archiveChanges)fail(old.subject+' '+old.code+' 수강생의 기존 자료를 이전 수강생 기록에 보관할지 확인하세요.');
+      leaving.add(student);
+      require('./school-duty').archiveMember(db,old.id,student);
+    }
   }
   for(const {program} of ids){
-    db.prepare('UPDATE programs SET owner=?,subject=?,capacity=?,grade=? WHERE id=?').run(next.teacher,next.subject,next.students.length,next.grade,program);
+    db.prepare('UPDATE programs SET owner=?,subject=?,capacity=?,grade=? WHERE id=?').run(next.teacher,next.subject,Math.max(1,next.students.length),next.grade,program);
     db.prepare('UPDATE activities SET owner=?,subject=? WHERE id IN (SELECT activity FROM program_steps WHERE program=?)').run(next.teacher,next.subject,program);
     for(const student of omitted)if(!leaving.has(student))db.prepare('DELETE FROM participants WHERE program=? AND student=?').run(program,student);
     // Enrolment after the request date must not create overdue earlier work.
@@ -214,9 +218,11 @@ function commit(db,user,data,base,preview){
       // A paused account in an untouched class must not block work in
       // another class. Only an exact carry-over is exempt from re-assignment.
       const fields=['grade','subject','code','location','slots','teacher'];
-      if(!Array.isArray(x.students)||(!x.students.length&&(!prev||prev.students.some(id=>!db.prepare('SELECT 1 FROM account_holds WHERE account=?').get(id))))||x.students.length>500||
+      if(!Array.isArray(x.students)||(!x.students.length&&!prev)||x.students.length>500||
          x.students.some(a=>typeof a!=='string')||new Set(x.students).size!==x.students.length)
         reject(400,c.subject+' 수강생의 학년, 중복, 계정 상태를 확인하세요.');
+      if(!x.students.length&&data.archiveChanges!==true&&prev.students.some(id=>!db.prepare('SELECT 1 FROM account_holds WHERE account=?').get(id)))
+        fail(c.subject+' '+c.code+' 수강생 전체 이동과 기존 자료 보관을 확인하세요.');
       c.students=sortIds(x.students);
       const unchanged=prev&&fields.every(k=>c[k]===prev[k])&&same(sortIds(prev.students),c.students);
       if(!Number.isInteger(c.grade)||!counts[c.grade-1]||!/^[A-Z가-힣0-9_-]+$/.test(c.code)||(!unchanged&&!staff.has(c.teacher)))reject(400,'수업반의 학년, 분반 기호, 교사를 확인하세요.');
@@ -242,7 +248,9 @@ function commit(db,user,data,base,preview){
       if(prev&&(prev.requests||prev.saved||prev.drafts||prev.former||require('./work-copy').active(db,'course',prev.id))&&(c.grade!==prev.grade||c.subject!==prev.subject))
         fail('수합을 시작한 수업반의 학년·과목은 바꿀 수 없습니다.');
       if(prev) {
-        sync(db,prev,c);
+        sync(db,prev,c,data.archiveChanges===true);
+        const removed=prev.students.filter(id=>!c.students.includes(id));
+        if(!preview&&removed.length)access.audit(db,user.id,'수강 명단 변경 · 이전 기록 보존',prev.id,removed.length);
         if(!preview&&prev.teacher!==c.teacher)access.audit(db,user.id,'수업반 정식 인계',JSON.stringify([prev.id,prev.teacher,c.teacher]),c.students.length);
         if(prev.teacher!==c.teacher)stamps.add(prev.teacher);
         const remain=new Set(c.students);
@@ -291,6 +299,7 @@ function writingBudget(db,c,student) {
     const others=db.prepare(`SELECT c.subject,length(cast(n.body as blob)) bytes
       FROM course_notes n JOIN courses c ON c.id=n.course
       WHERE n.student=? AND c.year=? AND c.grade=? AND c.id<>?
+        AND EXISTS(SELECT 1 FROM course_members m WHERE m.course=c.id AND m.student=n.student)
       AND n.version=(SELECT max(v.version) FROM course_notes v WHERE v.course=n.course AND v.student=n.student)`)
       .all(student,c.year,c.grade,c.id);
     for(const r of others)if(groupOf(r.subject)===group)used+=r.bytes;
@@ -362,9 +371,11 @@ function gradeView(db,user,data){
   const student=field(data.student,64);
   const {lead,row}=require('./report-access').staffAccess(db,user.id,student);
   if(user.role!=='teacher'||!lead)reject(403,'담당 학년의 학년부장만 조회할 수 있습니다.');
-  const classes=db.prepare(`SELECT c.id,c.term,c.subject,c.code,c.location,t.name AS teacher,
+  const classes=db.prepare(`SELECT c.id,c.term,c.subject,c.code,c.location,t.name AS teacher,m.former,
     n.body,n.updated,d.body AS draft,d.updated AS generated
-    FROM course_members m JOIN courses c ON c.id=m.course JOIN accounts t ON t.id=c.teacher
+    FROM (SELECT course,student,0 AS former FROM course_members
+      UNION ALL SELECT course,student,1 FROM former_course_members) m
+    JOIN courses c ON c.id=m.course JOIN accounts t ON t.id=c.teacher
     LEFT JOIN course_notes n ON n.course=c.id AND n.student=m.student AND n.version=(
       SELECT max(version) FROM course_notes WHERE course=c.id AND student=m.student)
     LEFT JOIN course_drafts d ON d.course=c.id AND d.student=m.student

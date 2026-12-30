@@ -37,6 +37,18 @@ function stamp(db,user) {
   const rooms=db.prepare('SELECT room FROM memberships WHERE account=? ORDER BY room').all(user.id);
   return crypto.createHash('sha256').update(JSON.stringify([user.id,user.role,version,duties,rooms])).digest('hex');
 }
+// Roster turnover is independent of a teacher's own authorization and draft token.
+function rosterStamp(db,user) {
+  if(user.role!=='teacher')return undefined;
+  const rows=db.prepare(`WITH visible(room) AS (
+      SELECT room FROM memberships WHERE account=? UNION
+      SELECT scope FROM staff_roles WHERE teacher=? AND kind='home' UNION
+      SELECT room FROM school_rooms c JOIN staff_roles r ON r.kind='lead' AND r.scope=CAST(c.grade AS TEXT) WHERE r.teacher=?
+    ) SELECT m.room,a.id,a.name,p.number FROM visible v JOIN memberships m ON m.room=v.room
+      JOIN accounts a ON a.id=m.account AND a.role='student'
+      LEFT JOIN student_profiles p ON p.account=a.id ORDER BY m.room,a.id`).raw().all(user.id,user.id,user.id);
+  return crypto.createHash('sha256').update(JSON.stringify([user.id,rows])).digest('hex');
+}
 function account(db,id) {
   if (typeof id!=='string') fail(400,'대상을 선택하세요.');
   const row=db.prepare(`SELECT id,role,name,EXISTS(SELECT 1 FROM account_holds WHERE account=id) AS paused
@@ -148,6 +160,13 @@ function lifecycle(db,actor,data) {
   if(op==='pause'&&!a.paused) {
     db.prepare('INSERT INTO account_holds VALUES (?,?)').run(id,new Date().toISOString());
   } else if(op==='resume'&&a.paused) {
+    if(a.role==='student'){
+      const pupil=require('./report-access').studentInfo(db,id);
+      if(!pupil||(!pupil.number&&db.prepare('SELECT 1 FROM departed_students WHERE year=(SELECT year FROM school_settings) AND account=?').get(id)))
+        fail(409,'현재 학급과 번호를 먼저 지정하거나 학년도 관리에서 명단을 대조하세요.');
+      require('./school-duty').restoreDirect(db,id);
+      db.prepare('DELETE FROM departed_students WHERE year=(SELECT year FROM school_settings) AND account=?').run(id);
+    }
     db.prepare('DELETE FROM account_holds WHERE account=?').run(id);
   } else if(op==='cleanup'&&a.paused&&a.role==='teacher') {
     if(!db.inTransaction||!db.prepare("SELECT 1 FROM accounts WHERE id=? AND role='admin'").get(actor))
@@ -194,4 +213,4 @@ function manageReviewers(db,user,data) {
   for(const id of new Set([...previous,...data.teachers])) invalidate(db,id);
   audit(db,user.id,'공동 검토자 변경',a.id,data.teachers.length);
 }
-module.exports={migrate,stamp,audit,account,lifecycle,summary,manageReviewers,invalidate};
+module.exports={migrate,stamp,rosterStamp,audit,account,lifecycle,summary,manageReviewers,invalidate};

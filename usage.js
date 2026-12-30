@@ -109,9 +109,11 @@ function usage(db,user) {
     if (!r.program) {totals.participations++;participants.add(r.student);}
     if (r.reviewer) operators.add(r.reviewer);
   }
-  for (const r of db.prepare('SELECT author FROM observations WHERE day>=? AND day<?').iterate(from,until)) {
+  for (const r of db.prepare('SELECT author FROM latest_observations WHERE day>=? AND day<?').iterate(from,until)) {
     operators.add(r.author);totals.observations++;
   }
+  for(const r of db.prepare(`SELECT DISTINCT e.editor FROM observation_edits e JOIN latest_observations o
+    ON e.observation=o.id WHERE o.day>=? AND o.day<?`).iterate(from,until))operators.add(r.editor);
   for (const r of db.prepare(`SELECT DISTINCT e.editor FROM report_edits e JOIN active_activities a ON a.id=e.activity
     WHERE a.day>=? AND a.day<?`).iterate(from,until)) operators.add(r.editor);
   const names=require('./programs').areas;
@@ -193,11 +195,14 @@ function teacherUsage(db,user,grade=null) {
       SELECT c.room,c.num,t.id,t.name FROM school_rooms c
       JOIN staff_roles f ON f.kind='home' AND f.scope=c.room
       JOIN accounts t ON t.id=f.teacher AND t.role='teacher' WHERE c.grade=:grade
+    ), work AS (
+      SELECT id,author,created AS at FROM observations
+      UNION ALL SELECT observation,editor,updated FROM observation_edits
     ), notes AS (
-      SELECT m.room,o.author,count(*) AS entries,count(distinct o.student) AS pupils,max(o.created) AS latest
-      FROM observations o JOIN memberships m ON m.account=o.student
-      JOIN staff t ON t.room=m.room AND t.id=o.author
-      WHERE o.day>=:from AND o.day<:until GROUP BY m.room,o.author
+      SELECT m.room,w.author,count(DISTINCT w.id) AS entries,count(DISTINCT o.student) AS pupils,max(w.at) AS latest
+      FROM work w JOIN latest_observations o ON o.id=w.id JOIN memberships m ON m.account=o.student
+      JOIN staff t ON t.room=m.room AND t.id=w.author
+      WHERE o.day>=:from AND o.day<:until GROUP BY m.room,w.author
     ), saved AS (
       SELECT m.room,s.editor,count(*) AS sections,max(s.updated) AS latest
       FROM student_sections s JOIN memberships m ON m.account=s.student

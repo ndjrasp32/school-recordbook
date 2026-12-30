@@ -241,7 +241,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     await school('lead','observation',section,403);
     await school('home','observation',section);
     await school('home','observation',{...section,area:'진로활동',body:'무관한 관찰'});
-    assert.equal((await school('lead','annual?student=s001')).observations.length,0);
+    assert.equal((await school('lead','annual?student=s001')).observations.length,2);
     await school('owner','section',section,403);
     await school('home','section',section);
     await school('lead','section',section,409);

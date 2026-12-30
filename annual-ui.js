@@ -114,7 +114,13 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     if (!next.home) {documents.clear();picked.clear();targets.clear();for(const b of buffers.values()) b.drafts=[];}
     for (const a of buffers.keys()) {
       const b=buffer(a);
-      if (!changed(a)&&!b.drafts.length&&!b.running&&!b.saving) Object.assign(b,{text:next.sections.find(s=>s.area===a)?.body||'',version:next.sections.find(s=>s.area===a)?.version||0});
+      if (!changed(a)&&!b.saving) {
+        const saved=next.sections.find(s=>s.area===a);
+        if(b.version!==(saved?.version||0)){
+          Object.assign(b,{text:saved?.body||'',version:saved?.version||0,ai:false});
+          delete b.basis;delete b.before;delete b.beforeBasis;
+        }
+      }
     }
     for (const old of data.reports) {
       const fresh=next.reports.find(r=>r.activity===old.activity);
@@ -133,8 +139,8 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     const attr=`data-id="${h(e.id)}"`;
     return `<div class="ed-report"><p class="journal-text">${h(e.body)}</p>
       <small>최초 작성 ${h(e.authorName)} · ${h(localTime(e.created))}${e.version>1?`<br>최근 수정 ${h(e.editorName)} · ${h(localTime(e.updated))}`:''}</small>
-      <div class="ed-row">${button('note-edit','관찰 기록 수정','ed-link',attr)}
-      ${e.version>1?button('note-history','수정 이력 보기','ed-link',attr):''}</div></div>`;
+      ${data.home?`<div class="ed-row">${button('note-edit','관찰 기록 수정','ed-link',attr)}
+      ${e.version>1?button('note-history','수정 이력 보기','ed-link',attr):''}</div>`:'<small>담임 관찰 · 조회 전용</small>'}</div>`;
   }
   function reportBody(r) {
     return `<div class="ed-report"><div class="ed-row"><strong>${h(r.stepLabel||'활동 보고서')}</strong>${tag(r.status)}</div>
@@ -255,8 +261,10 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     const current=row?'저장됨 · '+h(row.editorName)+' · '+h(localTime(row.updated)):'아직 저장된 내용이 없습니다.';
     return current+(other.length?'<br>저장 전 문장 또는 초안 · '+h(other.map(label).join(', ')):'');
   }
-  function draftValid(draft,a) {
-    return draft.ids.every(id=>data.reports.some(r=>r.activity===id&&r.destination===a&&r.status==='approved'));
+  function draftValid(draft,a,info=data) {
+    return !!draft.basis?.length&&draft.basis.every(([id,v])=>
+      info.reports.some(r=>r.activity===id&&r.version===v&&r.destination===a&&r.status==='approved')||
+      info.observations.some(o=>o.id===id&&o.version===v&&o.area===a));
   }
   function sourceTitles(item) {
     const names=new Map();
@@ -267,7 +275,6 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
   }
   function editor() {
     const b=buffer(area),draft=b.drafts[b.index||0];
-    const next=nextStudent?.();
     return `<div class="ed-row ed-head"><h2>학생부 작성</h2>${link('summary','저장본 보기 '+saved()+' / 3')}</div>
       <div class="ed-tabs" role="group" aria-label="학생부 영역">${tabs()}</div>
       <form data-school="section" data-copy="section" data-pupil="${h(student)}" data-entry="${h(area)}" data-version="${b.version||0}" autocomplete="off">${data.home?proofControls():''}
@@ -277,11 +284,13 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
         <p>${h(draft.text)}</p>
         <div class="ed-row">${count(draft.text)}${draft.revised?'<small>한 번 더 다듬은 초안 · 첫 응답은 초안 목록에서 확인하세요.</small>':''}</div>
         ${exceeds(draft.text)||draft.review?'<p class="ed-over" role="status">원문을 그대로 보존했습니다. '+warning(draft.text)+' 교사 평가와 문단 구성을 확인하세요.</p>':''}
-        ${draftValid(draft,area)?'':'<p class="ed-over">근거의 배정이 바뀌었습니다. 확인 후 이 영역의 초안을 다시 작성하세요.</p>'}
+        ${draftValid(draft,area)?'':'<p class="ed-over">보고서·관찰 내용이나 배정이 바뀌었습니다. 최신 근거를 확인하고 다시 작성하세요.</p>'}
         <div class="ed-row">${link('discard','초안 버리기')}${draftValid(draft,area)?(b.text?sub('append','기존 문장에 덧붙이기'):'')+sub('apply',b.text?'새 초안으로 바꾸기':'편집란에 적용'):''}</div></section>`:''}
       ${b.conflict?`<section class="ed-proposal" role="alert"><b>다른 교사가 저장한 최신 문장 · ${h(b.conflict.editorName)}</b>
         <p>${h(b.conflict.body)}</p><p>아래 편집란에 내 문장이 남아 있습니다. 비교한 뒤 기준을 선택하세요.</p>
         <div class="ed-row">${link('keep-mine','내 문장 유지 후 편집')}${link('take-latest','최신 문장 불러오기')}</div></section>`:''}
+      ${b.basis&&!draftValid(b,area)?'<p class="ed-over" role="alert" data-basis-warning>작성 근거가 달라져 저장할 수 없습니다. 새 초안을 만들거나 편집란을 비우고 직접 다시 작성하세요.</p>':''}
+      <input type="hidden" name="basis" value="${h(b.basis?JSON.stringify(b.basis):'')}">
       <div class="ed-row ed-label"><label for="ed-body">${h(area===workspace.areas[0]?'자율·자치활동':area)}</label><output for="ed-body" data-ed-count>${count(b.text)}</output></div>
       <textarea id="ed-body" aria-describedby="ed-limit-note" name="body" maxlength="6000" rows="8" required placeholder="${data.home&&keys.length&&grounds(area).n?'직접 작성하거나 위에서 전송 내용을 확인한 뒤 AI 초안을 만들어 보세요.':'근거를 확인하고 이 영역의 학생부 문장을 작성하세요.'}" ${b.saving?'readonly':''}>${h(b.text)}</textarea>
       <div id="ed-limit-note" class="ed-limit-note">${h(handbookLabel(data.recordRules))}<br>한글 3바이트 · 영문·숫자·공백·줄바꿈 1바이트</div>
@@ -290,7 +299,11 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
       <div class="ed-row ed-foot"><div><span role="status" data-ed-status>${status()}</span>
       ${button('undo','되돌리기','ed-link',(!changed(area)&&b.before===undefined)||b.saving?'hidden':'')} ${section(area)?.version>1?link('history','저장 이력 · 이전 문장 복원'):''}</div>
       <button type="submit" class="btn btn-primary" ${b.saving||!changed(area)||!b.text.trim()||exceeds(b.text)?'disabled':''}>${h(short(area))} 저장</button></div></form>
-      <div class="batch-help"><span>학생부는 영역별로 저장합니다.</span>${next?
+      ${nextLink()}`;
+  }
+  function nextLink(){
+    const next=nextStudent?.();
+    return `<div class="batch-help"><span>학생부는 영역별로 저장합니다.</span>${next?
         `<button type="button" class="ed-link" data-adjacent="${h(next.id)}">다음 학생 · ${h(next.name)} →</button>`:
         link('back','학급 명단으로 돌아가기')}</div>`;
   }
@@ -298,7 +311,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     return `<div class="ed-toolbar"><div>${sub('back','← 학급 명단')}${link('jump','학생부 직접 작성 ↓')}</div>
       <div>${link('json','확정 근거 JSON')}${sub('csv',icons.download+' 학생부 저장본 CSV')}</div></div>
       ${data.home?'<section class="batch-bar">'+batchBar()+'</section>':
-        '<p class="ed-caption">학년부장은 자율·진로·행발을 직접 수정하고 저장할 수 있습니다. 교과세특은 조회만 가능하며, 관찰 기록과 AI 초안은 담임이 작성합니다.</p>'}
+        '<p class="ed-caption">학년부장은 자율·진로·행발을 직접 수정하고 저장할 수 있습니다. 저장된 담임 관찰 기록과 교과세특은 조회만 가능합니다.</p>'}
       <div class="editing-notice" data-editing-banner hidden role="status"></div>
       <section class="ed-spread"><div class="ed-list">${timeline()}</div><div class="ed-editor">${editor()}</div></section>
       <dialog class="q-modal annual-modal" aria-labelledby="ed-modal-title"></dialog>`;
@@ -318,9 +331,19 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     Object.assign(b,{text,original:text,ai:true,error:''});
   }
   function input(el) {
+    if(el.name==='basis'){
+      const b=buffer(area);
+      try{b.basis=el.value?JSON.parse(el.value):undefined;}catch{b.basis=undefined;}
+      b.ai=!!b.basis;return;
+    }
     if (el.id!=='ed-body') return;
     const f=el.form,b=buffer(area);
     b.text=el.value;
+    if(!b.text.trim()){
+      if(b.basis){b.error='';f.querySelector('.form-message').textContent='';}
+      delete b.basis;b.ai=false;f.elements.basis.value='';
+      f.querySelector('[data-basis-warning]')?.remove();
+    }
     f.querySelector('[data-ed-count]').innerHTML=count(b.text);
     f.querySelector('[data-ed-warning]').textContent=warning(b.text);
     f.querySelector('[data-ed-status]').innerHTML=status();
@@ -492,19 +515,21 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     }
     if (b.conflict) {notify('두 문장을 비교한 뒤 기준을 선택하세요.');return;}
     if (b.saving||!changed(a)||exceeds(b.text)) return;
+    if(b.basis&&!draftValid(b,a)){notify('최신 근거를 확인해 초안을 다시 만들거나 내용을 지우고 직접 작성하세요.');return;}
     b.saving=true;b.error='';
     f.elements.body.readOnly=true;
     try {
-      const {section:row}=await post('section',{student,area:a,body:b.text,version:b.version});
+      const {section:row}=await post('section',{student,area:a,body:b.text,version:b.version,basis:b.basis});
       if (!active()) return;
       data.sections=data.sections.filter(s=>s.area!==a).concat(row);
       Object.assign(b,{version:row.version,text:row.body,ai:false});
-      delete b.before;delete b.original;
+      delete b.before;delete b.original;delete b.basis;delete b.beforeBasis;
       notify(short(a)+' 저장 완료');
     } catch(err) {
       if(err.status===409 && active()) {
         const latest=await get('annual',{student});
         if(!active()) return;
+        if(b.basis&&!draftValid(b,a,latest)){update(latest);refreshList();refreshPicks();}
         b.conflict=latest.sections.find(s=>s.area===a&&s.version!==b.version);
         if(b.conflict) {b.error='저장본을 비교하세요. 내 문장은 아직 저장되지 않았습니다.';return;}
       }
@@ -532,7 +557,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     const proof=await post('preview-batch',params);
     if (!active()||!before.isConnected||modal().open||generating||routing||
       snapshot!==JSON.stringify(payload(only?[area]:chosenAreas()))) return;
-    pending={...params,items:params.items.map((r,i)=>({...r,hash:proof.items[i].hash}))};
+    pending={...params,items:params.items.map((r,i)=>({...r,hash:proof.items[i].hash,basis:proof.items[i].basis}))};
     const p=proof.items[0];
     open('AI 전송 내용 확인 · '+which.length+'개 영역',`<div class="ed-row ed-caption"><strong>${h(providers[p.provider])} · ${h(p.model)}</strong><span>기본 ${which.length}회 요청</span></div>
       ${proof.items.map((r,i)=>`<section class="batch-preview"><h3>${h(r.area)}</h3><small>활동 ${r.activities}개 · 보고서 ${r.reports}건 · 첨부 본문 ${r.documents}개 · 관찰 ${r.notes}건 · 전송할 글 ${r.prompt.length.toLocaleString('ko-KR')}자</small>
@@ -570,7 +595,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
           b.running=false;
           if (item.state==='done') {
             const original=request.items.find(r=>r.area===item.area);
-            const meta={ids:original.reportIds,sources:sourceTitles(original),time:new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})};
+            const meta={basis:original.basis,sources:sourceTitles(original),time:new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})};
             if(item.original)b.drafts.unshift({...meta,text:item.original});
             b.drafts.unshift({...meta,text:item.text,revised:item.revised,review:item.review});
             b.index=0;
@@ -619,7 +644,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     if(['keep-mine','take-latest'].includes(op)&&b.conflict) {
       const latest=b.conflict;
       data.sections=data.sections.filter(s=>s.area!==area).concat(latest);
-      if(op==='take-latest'){b.before=b.text;b.text=latest.body;b.ai=false;}
+      if(op==='take-latest'){b.before=b.text;b.beforeBasis=b.basis;delete b.basis;b.text=latest.body;b.ai=false;}
       b.version=latest.version;b.error='';delete b.conflict;
       redraw();return;
     }
@@ -671,7 +696,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     if (op==='restore'&&!b.saving) {
       const row=historyRows.find(r=>r.version===Number(el.dataset.id));
       if (row&&(!changed(area)||confirm('편집 중인 문장을 이전 저장본으로 바꿀까요?'))) {
-        b.before=b.text;b.text=row.body;b.ai=false;b.error='';modal().close();redraw();
+        b.before=b.text;b.beforeBasis=b.basis;delete b.basis;b.text=row.body;b.ai=false;b.error='';modal().close();redraw();
       }
     }
     if (op==='discard'&&b.drafts.length&&confirm('선택한 AI 초안만 버릴까요?')) {
@@ -680,21 +705,31 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     if ((op==='apply'||op==='append')&&!b.saving&&b.drafts.length) {
       const draft=b.drafts[b.index];
       if (routing||!draftValid(draft,area)) return;
+      const a=area,previousText=b.text,latest=await get('annual',{student});
+      if(!active()||!el.isConnected||area!==a||b.text!==previousText||b.drafts[b.index||0]!==draft)return;
+      if(!latest.home){await checkAccess(true);return;}
+      const outdated=!draftValid(draft,a,latest)||(op==='append'&&b.basis&&!draftValid(b,a,latest));
+      if(outdated){
+        update(latest);redraw();refreshList();refreshPicks();
+        notify('초안의 근거가 변경되었습니다. 최신 기록을 확인하세요.');return;
+      }
+      if(op==='apply'&&b.text&&!confirm('편집란을 새 초안으로 바꿀까요? 저장 전까지 되돌릴 수 있습니다.'))return;
+      b.beforeBasis=b.basis;
       if (op==='append') {
         b.before=b.text;
         b.text=[b.text.trimEnd(),draft.text.trim()].filter(Boolean).join(' ');
         b.original=b.text;b.ai=true;b.error='';
       } else {
-        if (b.text&&!confirm('편집란을 새 초안으로 바꿀까요? 저장 전까지 되돌릴 수 있습니다.')) return;
         applyDraft(b,draft.text);
       }
+      b.basis=op==='append'?[...new Map([...(b.basis||[]),...draft.basis])]:draft.basis;
       b.drafts.splice(b.index,1);b.index=0;
       redraw();
     }
     if (op==='undo'&&!b.saving&&confirm('저장하지 않은 변경을 되돌릴까요?')) {
-      b.text=b.before??section(area)?.body??'';delete b.before;b.ai=false;b.error='';redraw();
+      b.text=b.before??section(area)?.body??'';delete b.before;b.basis=b.beforeBasis;delete b.beforeBasis;b.ai=!!b.basis;b.error='';redraw();
     }
   }
-  return {view,update,dirty,input,change,action,save,
+  return {view,update,dirty,input,change,action,save,nextLink,
     selectSection:a=>{area=a;filter=a;},section:()=>filter};
 }

@@ -177,7 +177,7 @@ function enroll(db,user,data) {
   const direct=p.mode==='direct';
   if (!direct && !db.prepare("UPDATE recruitments SET revision=revision+1 WHERE program=? AND started=''").run(p.id).changes)
     reject(409,'명단이 확정되어 모집이 종료되었습니다.');
-  let used=direct?db.prepare("SELECT count(*) n FROM participants WHERE program=? AND state='accepted'").get(p.id).n:
+  let used=direct?db.prepare("SELECT count(*) n FROM live_participants WHERE program=?").get(p.id).n:
     db.prepare('SELECT count(*) n FROM candidates WHERE program=?').get(p.id).n;
   const find=db.prepare('SELECT state FROM participants WHERE program=? AND student=?');
   const insert=db.prepare('INSERT INTO participants VALUES (?,?,?,?)');
@@ -189,6 +189,10 @@ function enroll(db,user,data) {
     const old=find.get(p.id,id);
     if (applying || data.action==='add') {
       enrollee(db,p,id);
+      if(direct&&old?.state==='pending'){
+        if(++used>p.capacity)reject(409,'모집 정원이 찼습니다.');
+        change.run('accepted',p.id,id);continue;
+      }
       if (old) reject(409,'이미 신청하거나 등록한 학생입니다.');
       insert.run(p.id,id,direct?'accepted':'pending',new Date().toISOString());
       if (direct) used++;
@@ -232,7 +236,7 @@ function listPrograms(db,user,discover=false) {
     (SELECT count(*) FROM program_steps WHERE program=p.id) AS rounds,
     (SELECT max(deadline) FROM program_steps WHERE program=p.id) AS finalDue`;
   if (user.role==='teacher') return db.prepare(common+`,
-    (SELECT count(*) FROM participants WHERE program=p.id AND state='pending') AS pending,
+    (SELECT count(*) FROM participants WHERE program=p.id AND state='pending' AND p.mode!='direct') AS pending,
     EXISTS(SELECT 1 FROM recruitments WHERE program=p.id AND started='') AS recruiting,
     (SELECT count(*) FROM candidates WHERE program=p.id) AS shortlisted,
     (SELECT count(*) FROM program_steps s JOIN live_reports r ON r.activity=s.activity
@@ -360,7 +364,7 @@ function annual(db,user,id) {
   }
   assignments.populate(db,reports);
   forms.populate(db,reports);
-  const observations=home?db.prepare(observationQuery+' AND o.student=? ORDER BY o.day DESC,o.created DESC,o.id').all(id):[];
+  const observations=db.prepare(observationQuery+' AND o.student=? ORDER BY o.day DESC,o.created DESC,o.id').all(id);
   const sections=db.prepare(`SELECT s.*,a.name AS editorName FROM student_sections s JOIN accounts a ON a.id=s.editor
     WHERE student=?`).all(id);
   return {student:row,home,lead,programs,reports,observations,sections,recordRules:activeRules(db)};
@@ -412,7 +416,7 @@ const observationQuery=`SELECT o.*,a.name AS authorName,e.name AS editorName
   WHERE NOT EXISTS(SELECT 1 FROM closed_entries WHERE kind='observation' AND id=o.id)`;
 function observationHistory(db,user,q){
   const student=field(q.get('student'),64),id=field(q.get('observation'),80);
-  if(!staffAccess(db,user.id,student).home)reject(403,'현재 담임만 관찰 기록을 볼 수 있습니다.');
+  if(!staffAccess(db,user.id,student).home)reject(403,'현재 담임만 관찰 기록의 이전 버전을 볼 수 있습니다.');
   const row=db.prepare(observationQuery+' AND o.student=? AND o.id=?').get(student,id);
   if(!row)reject(404,'해당 학생의 관찰 기록을 찾을 수 없습니다.');
   const before=Number(q.get('before')||Number.MAX_SAFE_INTEGER);
@@ -464,6 +468,17 @@ function writeAnnual(db,user,data,observation) {
     const old=db.prepare('SELECT version FROM student_sections WHERE student=? AND area=?').get(student,data.area);
     if ((old?.version||0)!==data.version) reject(409,'학생부가 다른 화면에서 변경됐습니다. 내용을 복사한 뒤 새로고침하세요.');
     // This snapshot and its replacement share the same write transaction.
+    if(data.basis!==undefined){
+      if(!home)reject(403,'담임만 AI 근거를 사용할 수 있습니다.');
+      const info=annual(db,user,student);
+      const revisions=new Map([
+        ...info.reports.filter(r=>r.destination===data.area&&r.status==='approved').map(r=>[r.activity,r.version]),
+        ...info.observations.filter(o=>o.area===data.area).map(o=>[o.id,o.version])
+      ]);
+      if(!Array.isArray(data.basis)||!data.basis.length||data.basis.some(v=>!Array.isArray(v)||
+          v.length!==2||!Number.isSafeInteger(v[1])||revisions.get(v[0])!==v[1]))
+        reject(409,'선택한 보고서나 관찰 기록이 변경되었습니다. 최신 근거를 확인한 뒤 다시 작성하세요.');
+    }
     const body=sectionBody(db,data.body,data.area);
     require('./work-copy').guard(db,user,'section',student,data.area);
     if (old) db.prepare(`INSERT INTO section_history(student,area,version,body,editor,updated)

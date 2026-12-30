@@ -1,6 +1,6 @@
 'use strict';
 
-const uiVersion='1.16.2';
+const uiVersion='1.17.0';
 let workspace;
 const root = document.querySelector('#app');
 const h = escapeHtml;

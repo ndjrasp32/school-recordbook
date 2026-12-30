@@ -60,6 +60,7 @@ function createJournal(options={}) {
     const school=structure(db);
 
     const base={user,school,accessStamp:access.stamp(db,user),trial:!!options.directory,trialAI};
+    if(user.role==='teacher')base.rosterStamp=access.rosterStamp(db,user);
     if(user.role==='admin')base.yearPending=cycle.waiting(db);
     if (view==='usage' && user.role==='admin') return base;
     if (view==='dashboard' && user.role==='admin') return {...base,dashboard:require('./usage').dashboard(db,user,school)};
@@ -296,7 +297,7 @@ function createJournal(options={}) {
         const run=db.transaction(()=>copies.handle(db,active,data));
         return json(res,200,['get','peek'].includes(data?.op)?run():run.immediate());
       }
-      if(req.method==='GET'&&route==='/api/access-state') return json(res,200,{stamp:access.stamp(db,user)});
+      if(req.method==='GET'&&route==='/api/access-state') return json(res,200,{stamp:access.stamp(db,user),rosterStamp:access.rosterStamp(db,user)});
       if (req.method==='GET' && route==='/api/school/planner')
         return json(res,200,{account:user.id,...planner.snapshot(db,user)});
       if (req.method==='GET' && route==='/api/school/grade-usage') {

@@ -15,7 +15,7 @@ function migrate(db){
 }
 // Suppress whitespace-only recovery copies, including those left by older clients.
 function blank(kind,fields){
-  return !fields.some(([name,value])=>(kind!=='note'||name==='body')&&value.trim());
+  return !fields.some(([name,value])=>name!=='basis'&&(kind!=='note'||name==='body')&&value.trim());
 }
 function expire(db){
   db.prepare('DELETE FROM edit_locks WHERE expires<=?').run(Date.now());
@@ -30,7 +30,7 @@ function clearEmpty(db){
     last=rows.at(-1).rowid;
   }
 }
-const names={note:/^(body|day|area)$/,course:/^body$/,section:/^body$/,review:/^feedback$/,
+const names={note:/^(body|day|area)$/,course:/^body$/,section:/^(body|basis)$/,review:/^feedback$/,
   report:/^(doing|learning|next|answer-[a-z0-9_-]{1,80})$/i};
 function version(db,user,{kind,student,entry,questions=0}){
   if(kind==='report'||kind==='review'){
@@ -132,9 +132,15 @@ function handle(db,user,d){
   if(base!==d.base)reject(409,'새 저장본이 있습니다. 다시 열어 확인하세요.');
   const key=[user.id,year,d.kind,d.student,d.entry],now=Date.now();
   const where=' WHERE account=? AND year=? AND kind=? AND student=? AND entry=?';
-  const old=db.prepare('SELECT * FROM writing_drafts'+where+' AND base=? AND updated>?').get(...key,base,now-week);
-  if(d.op==='get')return old?{token:old.token,updated:old.updated,fields:JSON.parse(old.body)}:{token:''};
-  if(d.token!==(old?.token||''))reject(409,'다른 창에서 작성 중인 내용이 있습니다. 다시 열어 확인하세요.');
+  // A second teacher's save must not orphan the author's private work.
+  // Reports keep their question/version boundary. A blank note is a new entry.
+  const recoverPrevious=user.role==='teacher'&&d.entry!==''&&['section','note','course','review'].includes(d.kind);
+  const old=db.prepare('SELECT * FROM writing_drafts'+where+' AND (base=? OR ?) AND updated>?').get(...key,base,Number(recoverPrevious),now-week);
+  if(d.op==='get')return old?{token:old.token,updated:old.updated,fields:JSON.parse(old.body),stale:old.base!==base}:{token:''};
+  if(d.op==='put'&&d.retry===true&&old?.base===base&&old.body===JSON.stringify(d.fields))
+    return {token:old.token,updated:old.updated};
+  const lostClear=d.op==='put'&&d.retry===true&&!old&&!!d.token;
+  if(!lostClear&&d.token!==(old?.token||''))reject(409,'다른 창에서 작성 중인 내용이 있습니다. 다시 열어 확인하세요.');
   if(d.op==='drop'){
     db.prepare('DELETE FROM writing_drafts'+where).run(...key);
     return {token:''};
@@ -142,10 +148,20 @@ function handle(db,user,d){
   if(!Array.isArray(d.fields)||!d.fields.length||d.fields.length>250||
     d.fields.some(x=>!Array.isArray(x)||x.length!==2||x.some(v=>typeof v!=='string')||!names[d.kind].test(x[0]))||
     Buffer.byteLength(JSON.stringify(d.fields))>80*1024)reject(400,'자동 보관할 입력 내용을 확인해 주세요.');
+  if(d.kind==='section'){
+    const raw=d.fields.find(([name])=>name==='basis')?.[1];
+    if(raw){
+      try{
+        const entries=JSON.parse(raw);
+        if(!Array.isArray(entries)||entries.some(v=>!Array.isArray(v)||v.length!==2||typeof v[0]!=='string'||!Number.isSafeInteger(v[1])))throw Error();
+      }catch{reject(400,'자동 보관할 근거를 확인하세요.');}
+    }
+  }
   if(blank(d.kind,d.fields)){
     db.prepare('DELETE FROM writing_drafts'+where).run(...key);
     return {token:'',empty:true};
   }
+  if(lostClear)reject(409,'다른 창에서 보관본을 지웠습니다. 다시 열어 확인하세요.');
   const token=randomUUID();
   db.prepare('INSERT INTO writing_drafts VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(account,year,kind,student,entry) '+
     'DO UPDATE SET base=excluded.base,token=excluded.token,updated=excluded.updated,body=excluded.body')

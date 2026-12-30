@@ -336,13 +336,7 @@ function changeRooms(db, data) {
   for(const room of linked)if(rooms.map(v=>checkRoom(db,v,reject)).includes(room))
     db.prepare('INSERT INTO home_links VALUES (?,?)').run(id,room);
   if(target.role==='teacher') db.prepare('DELETE FROM class_reviewers WHERE teacher=? AND activity IN (SELECT id FROM activities WHERE room NOT IN (SELECT room FROM memberships WHERE account=?))').run(id,id);
-  else if(JSON.stringify(current)!==JSON.stringify(rooms)) {
-    const access=require('./access-control');
-    const readers=db.prepare(`SELECT teacher AS id FROM staff_roles WHERE (kind='home' AND scope=?) OR
-      (kind='lead' AND scope=(SELECT CAST(grade AS TEXT) FROM school_rooms WHERE room=?))
-      UNION SELECT account FROM memberships JOIN accounts ON id=account WHERE room=? AND role='teacher'`);
-    for(const room of current) for(const r of readers.all(room,room,room)) access.invalidate(db,r.id);
-  }
+
 }
 
 async function choosePassword(db, user, tokenDigest, password, currentPassword = null) {

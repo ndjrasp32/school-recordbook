@@ -198,7 +198,7 @@ function plan(db,form,links={}){
         }
         assigned.subjects=[...new Set([assigned.subject,...subjectsOf(db,a.id)])];
       }
-    }else if(!a.held&&!used.has(a.id)){
+    }else if((!a.held||(reconcile&&a.room))&&!used.has(a.id)){
       const {id,name,role,room}=a;
       absent.push({id,name,role,room});
     }
@@ -262,14 +262,12 @@ async function apply(db,user,form,data,recheck){
     const membership=db.prepare('INSERT INTO memberships VALUES(?,?)');
     const duty=db.prepare('INSERT INTO staff_roles VALUES(?,?,?)');
     const seat=db.prepare("INSERT INTO student_profiles(account,number,phone) VALUES(?,?,'') ON CONFLICT(account) DO UPDATE SET number=excluded.number");
-    const affectedRooms=new Set();
     const priorRooms=id=>db.prepare('SELECT room FROM memberships WHERE account=? ORDER BY room').pluck().all(id);
     for(const s of batch.absent){
       db.prepare('INSERT OR IGNORE INTO account_holds VALUES(?,?)').run(s.id,now());
       db.prepare('DELETE FROM sessions WHERE account=?').run(s.id);
       if(batch.reconcile){
         if(s.role==='student'){
-          for(const before of priorRooms(s.id))affectedRooms.add(before);
           dutyTools.depart(db,s.id,year);
         }
         require('./access-control').invalidate(db,s.id);
@@ -307,9 +305,9 @@ async function apply(db,user,form,data,recheck){
           if(old.length===1&&old[0]===room(s.grade,s.room)&&!db.prepare('SELECT 1 FROM account_holds WHERE account=?').get(s.id)){
             seat.run(s.id,s.number);continue;
           }
-          for(const before of old)affectedRooms.add(before);
           require('./access-control').invalidate(db,s.id);
         }
+        if(batch.reconcile&&s.role==='student')dutyTools.restoreDirect(db,s.id);
         db.prepare('DELETE FROM account_holds WHERE account=?').run(s.id);
         db.prepare('DELETE FROM sessions WHERE account=?').run(s.id);
         db.prepare('DELETE FROM memberships WHERE account=?').run(s.id);
@@ -332,13 +330,6 @@ async function apply(db,user,form,data,recheck){
         }
         for(const g of s.lead)duty.run(s.id,'lead',String(g));
       }
-    }
-    if(affectedRooms.size){
-      const readers=db.prepare(`SELECT teacher FROM staff_roles WHERE (kind='home' AND scope=?) OR
-        (kind='lead' AND scope=(SELECT CAST(grade AS TEXT) FROM school_rooms WHERE room=?))
-        UNION SELECT account FROM memberships JOIN accounts ON id=account WHERE room=? AND role='teacher'`).pluck();
-      const ids=new Set([...affectedRooms].flatMap(r=>readers.all(r,r,r)));
-      for(const id of ids)require('./access-control').invalidate(db,id);
     }
     db.prepare('INSERT OR REPLACE INTO yearly_setup VALUES (?,?,?)').run(year,now(),user.id);
     db.exec('UPDATE school_settings SET revision=revision+1');

@@ -112,6 +112,16 @@ function setRoom(db,user,data){
   if(added.length||removed.length)access.audit(db,user.id,'학급별 담임 변경',JSON.stringify({room,added,removed}),added.length+removed.length);
   return {ok:true};
 }
+// Active seats and the history of a direct activity have different lifetimes.
+// If a seat was filled in the meantime, let the teacher explicitly re-add the
+// returning student later. Never displace a current participant.
+function restoreDirect(db,student){
+  db.prepare(`UPDATE participants SET state='pending' WHERE student=? AND state='accepted'
+    AND program IN (SELECT a.id FROM current_programs a WHERE a.mode='direct'
+      AND NOT EXISTS(SELECT 1 FROM course_programs c WHERE c.program=a.id)
+      AND (SELECT count(*) FROM live_participants l WHERE l.program=a.id AND l.student!=?)>=a.capacity)`)
+    .run(student,student);
+}
 function depart(db,id,year){
   withdrawApplications(db,id);
   db.prepare(`INSERT OR REPLACE INTO departed_students
@@ -131,4 +141,4 @@ function archiveMember(db,course,student){
   db.prepare(`INSERT OR REPLACE INTO former_course_members SELECT ?,a.id,m.room,p.number FROM accounts a
     LEFT JOIN memberships m ON m.account=a.id LEFT JOIN student_profiles p ON p.account=a.id WHERE a.id=?`).run(course,student);
 }
-module.exports={migrate,continuity,remove,setRoom,depart,archiveMember};
+module.exports={restoreDirect,migrate,continuity,remove,setRoom,depart,archiveMember};

@@ -276,7 +276,9 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       assert.equal(response.status,200);
       assert.match(response.headers.get('cache-control'),/no-store/);
       const result=await response.json();
-      assert.deepEqual(Object.keys(result),['stamp']);
+      const view=await get(cookie);
+      assert.deepEqual(Object.keys(result),view.user.role==='teacher'?['stamp','rosterStamp']:['stamp']);
+      assert.equal(result.rosterStamp,view.rosterStamp);
       assert.ok(result.stamp);
       assert.equal(result.stamp,(await get(cookie)).accessStamp);
       return result.stamp;

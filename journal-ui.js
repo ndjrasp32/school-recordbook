@@ -64,9 +64,30 @@ async function checkAccess(mask=false) {
     checkSessionTime();
     if(checking!==request) return;
     if(request.signal.aborted) throw new Error('권한 확인 시간 초과');
-    if(state.stamp!==workspace.accessStamp) {
-      login();
-      notify('계정이나 담당 범위가 변경됐습니다. 다시 로그인하세요.');
+    if(state.stamp!==workspace.accessStamp||state.rosterStamp!==workspace.rosterStamp) {
+      conceal();
+      const prior=workspace;
+      if(prior.user.role!=='teacher'){login();notify('계정 정보가 변경됐습니다. 다시 로그인하세요.');return;}
+      const valid=()=>checking===request&&!document.hidden&&workspace===prior&&!request.signal.aborted;
+      if(state.stamp===prior.accessStamp){
+        const fresh=await requestApi('workspace',null,{cache:'no-store',signal:request.signal});
+        if(checking!==request||document.hidden)return;
+        if(valid()&&fresh.accessStamp===prior.accessStamp&&!fresh.passwordChangeRequired&&
+            await schoolUI.syncRoster(fresh,valid)){
+          if(checking===request&&!document.hidden){reveal();notify('변경된 학생 명단을 반영했습니다.');}
+          return;
+        }
+      }
+      if(checking!==request||document.hidden)return;
+      // Remove the former student's details before reloading a valid session.
+      login(true);
+      const epoch=sessionEpoch;
+      try{
+        await refresh(true);
+        if(epoch===sessionEpoch&&workspace)notify('담당 범위나 학생 명단이 변경되어 시작 화면을 다시 열었습니다.');
+      }catch{
+        if(epoch===sessionEpoch){login();notify('담당 범위를 다시 확인하려면 로그인하세요.');}
+      }
       return;
     }
     if(guard.open) reveal();
@@ -109,7 +130,7 @@ function checkSessionTime(){
     notify('로그인 시간이 만료되었습니다. 다시 로그인하세요.');
   }
 }
-function login() {
+function login(reloading=false) {
   sessionEpoch++;
   if(typeof plannerUI!=='undefined')plannerUI.reset();
   sessionDeadline=0;
@@ -127,7 +148,7 @@ function login() {
   studentFilter = '';
   panel = '';
   schoolUI.reset();
-  showSignIn();
+  if(reloading===true)root.replaceChildren();else showSignIn();
 }
 
 function tag(status = 'missing') {
@@ -298,12 +319,13 @@ function write(a) {
   const r = workspace.records.find(row => row.activity === a.id);
   const previousRoom = !a.program && !workspace.rooms.includes(a.room);
   const closed=a.deadline && a.deadline<workspace.serverNow && r?.status!=='returned' && !(r?.status==='draft'&&r.reviewer);
-  const locked = a.former || previousRoom || closed || ['approved','submitted'].includes(r?.status);
+  const correcting=previousRoom&&a.category!=='교과세특'&&r?.reviewer&&['returned','draft'].includes(r.status);
+  const locked = a.former || (previousRoom&&!correcting) || closed || ['approved','submitted'].includes(r?.status);
   return `<section class="panel journal-panel">
     <div class="form-title-row"><div><small>${h(a.room)} · ${h(a.teacher)} 선생님 · ${activityArea(a)}</small><h2>${h(a.title)}</h2></div>${plannerUI.complete(r)?'<span class="tag tag-green">제출 완료 · '+(r.status==='approved'?'교사 확정':'검토 대기')+'</span>':tag(r?.status)}</div>
     ${a.deadline ? '<p class="notice">제출 기한 '+h(a.deadline.replace('T',' '))+' (한국 시간)'+(closed?' · 마감':'')+'</p>' : ''}
     ${a.former?'<p class="notice">이전 수업반에서 제출한 보고서입니다. 읽기만 가능합니다.</p>':''}
-    ${previousRoom ? '<p class="notice">이전 반에서 작성한 기록입니다. 열람만 할 수 있습니다.</p>' : ''}
+    ${correcting?'<p class="notice">이전 반에서 제출한 기록입니다. 선생님이 요청한 내용을 보완해 다시 제출하세요.</p>':previousRoom ? '<p class="notice">이전 반에서 작성한 기록입니다. 열람만 할 수 있습니다.</p>' : ''}
     <div class="prompt-note"><b>활동 안내</b><div class="journal-text">${h(a.guide)}</div></div>
     ${r?.feedback ? `<div class="notice journal-text"><b>교사 피드백</b> ${h(r.feedback)}</div>` : ''}
     <form id="record" ${locked?'':'data-copy="report"'} data-pupil="${h(workspace.user.id)}" data-questions="${a.questionVersion||0}" data-entry="${h(a.id)}" data-version="${r?.version || 0}" data-activity="${h(a.id)}">
@@ -593,7 +615,7 @@ function lifecyclePanel(a) {
     <div class="work-heading"><h2>${h(a.name)} · ${h(a.id)}</h2><button class="btn btn-outline" type="button" data-panel="accounts">목록으로</button></div>
     <p>${a.paused?'사용 중지됨':'사용 중'} · ${h([...a.rooms,...duties].join(' / ')||'배정 없음')}</p>
     ${!a.paused?`<p>사용을 중지하면 모든 기기에서 로그아웃하고 기록과 배정은 보존합니다.</p>
-    <button class="btn btn-primary" value="pause">사용 중지</button>`:'<button class="btn btn-outline" value="resume">사용 재개</button>'}
+    <button class="btn btn-primary" value="pause">사용 중지</button>`:a.role==='student'&&!a.rooms.length?'<p class="notice">학급 미배정 상태입니다. 계정 관리에서 현재 학급과 번호를 먼저 지정하거나 학년도 관리에서 명단을 다시 대조하세요.</p>':'<button class="btn btn-outline" value="resume">사용 재개</button>'}
     ${linkedWork(a)}
     ${a.paused&&a.work.length?`<details class="work-transfer"><summary>다른 교사에게 활동 인계</summary>
     <p>이번 학년도 운영 활동 ${a.programs}개와 학급 활동 ${a.classes}개를 휴지통까지 포함해 인계합니다. 먼저 후임에게 같은 학급을 배정하고 교과 수업반 담당자를 변경하세요. 보직과 작성 이력은 유지됩니다.</p>
@@ -1329,7 +1351,7 @@ root.addEventListener('click',async event => {
   if(typeof MutationObserver==='undefined')return;
   const watched=new WeakSet(), pending=new Set();
   const wanted={report:/^(doing|learning|next|answer-.+)$/,review:/^feedback$/,
-    course:/^body$/,section:/^body$/,note:/^(body|area|day)$/};
+    course:/^body$/,section:/^(body|basis)$/,note:/^(body|area|day)$/};
   function mount(f){
     if(watched.has(f)||!f.isConnected||!workspace?.accessStamp||f.closest('details:not([open])'))return;
     watched.add(f);
@@ -1351,6 +1373,22 @@ root.addEventListener('click',async event => {
     const initial=JSON.stringify(read());
     const hint=kind==='report'?'작성 내용만 자동 보관 · 파일 첨부와 제출은 별도입니다.':'작성 내용은 7일간 자동 보관됩니다. 완료하려면 저장하세요.';
     let token='',busy=false,ready=false,timer,snapshot,blocked=false,restoring=false;
+    let retries=0,retryTimer,uncertain,compare=false;
+    function retry(error,operation){
+      if(error.status&&error.status<500&&![408,429].includes(error.status))return false;
+      if(!current()||!f.isConnected)return false;
+      clearTimeout(timer);
+      const seconds=Math.min(30,2**Math.min(5,retries++));
+      say('연결이 불안정해 아직 보관하지 못했습니다. '+seconds+'초 후 다시 시도합니다. 이 화면을 유지하세요.',true);
+      retryTimer=setTimeout(()=>{
+        retryTimer=null;
+        if(current()&&f.isConnected)operation();
+      },seconds*1000);
+      return true;
+    }
+    f.addEventListener('submit',e=>{
+      if(compare){e.preventDefault();e.stopImmediatePropagation();notify('현재 저장본과 내 보관본을 비교한 뒤 이어 쓸 내용을 선택하세요.');}
+    },true);
     const clear=()=>{pending.delete(flush);clearTimeout(timer);};
     function fail(error){
       clear();
@@ -1359,16 +1397,19 @@ root.addEventListener('click',async event => {
     }
     async function flush(){
       if(!current()||blocked){clear();return;}
-      if(!ready||busy||!snapshot)return;
+      if(!ready||busy||retryTimer||(!snapshot&&!uncertain))return;
       busy=true;
       clear();
-      const fields=snapshot;snapshot=null;
+      const replay=!!uncertain,fields=uncertain||snapshot;
+      if(!replay)snapshot=null;
       try{
-        const result=await send('put',{token,fields});
-        token=result.token;
+        const result=await send('put',{token,fields,retry:replay});
+        uncertain=null;retries=0;token=result.token;
         if(!snapshot)say(result.empty?'빈 보관본을 정리했습니다. 정식 저장본은 유지됩니다.':'자동 보관됨 · '+(kind==='report'?'제출 전입니다.':'최종 저장 전입니다.'));
-      }catch(error){fail(error);}
-      finally{busy=false;if(snapshot&&!blocked)flush();}
+      }catch(error){
+        if(retry(error,flush))uncertain=fields;
+        else fail(error);
+      }finally{busy=false;if(snapshot&&!blocked&&!retryTimer)flush();}
     }
     flush.detached=()=>!f.isConnected;
     function change(e){
@@ -1379,7 +1420,7 @@ root.addEventListener('click',async event => {
         return;
       }
       pending.add(flush);
-      if(ready)say('자동 보관 중…');
+      if(ready&&!retryTimer)say('자동 보관 중…');
       timer=setTimeout(flush,1000);
     }
     f.addEventListener('input',change);f.addEventListener('change',change);
@@ -1388,15 +1429,25 @@ root.addEventListener('click',async event => {
       try{
         const r=await send('get');
         if(!current()){clear();return;}
-        token=r.token;
+        token=r.token;retries=0;
         if(!token||JSON.stringify(r.fields)===initial||JSON.stringify(r.fields)===JSON.stringify(read())){
           ready=true;say(token?'자동 보관된 내용과 같습니다.':hint);
           if(snapshot)flush();
           return;
         }
-        const resume=()=>{bar.replaceChildren(label);ready=true;say(hint);if(snapshot)flush();};
+        const resume=()=>{bar.replaceChildren(label);compare=false;ready=true;say(hint);if(snapshot)flush();};
         say('이전에 작성한 내용이 있습니다. '+new Date(r.updated).toLocaleString('ko-KR'));
-        button('이어서 쓰기',()=>{
+        if(r.stale){
+          compare=true;
+          say('내가 작성한 뒤 저장본이 바뀌었습니다. 아래 문장과 내 보관본을 비교하세요.',true);
+          const detail=document.createElement('details'),summary=document.createElement('summary'),text=document.createElement('p');
+          summary.textContent='내 보관본 보기';
+          text.className='journal-text';text.textContent=r.fields.filter(([k])=>k!=='basis').map(([,v])=>v).join('\n');
+          detail.append(summary,text);bar.append(detail);
+        }
+        button(r.stale?'내 보관본 이어서 쓰기':'이어서 쓰기',()=>{
+          if(f.classList.contains('edit-busy'))return notify('편집이 가능할 때 이전 내용을 불러오세요.');
+          if(r.stale&&!confirm('최신 저장본은 유지하고 편집란에 내 보관본을 불러올까요?'))return;
           if(!current()||!f.isConnected||snapshot&&!confirm('지금 입력한 내용을 이전에 보관한 내용으로 바꿀까요?'))return;
           restoring=true;
           for(const el of f.elements){
@@ -1407,14 +1458,18 @@ root.addEventListener('click',async event => {
             el.dispatchEvent(new Event('input',{bubbles:true}));
           }
           restoring=false;clear();snapshot=null;resume();say('이전 내용을 불러왔습니다. 확인 후 저장하세요.');
+          if(r.stale){snapshot=read();flush();}
         });
-        button('보관본 지우기',async()=>{
+        button(r.stale?'내 보관본 지우고 현재 문장 유지':'보관본 지우기',async()=>{
           if(!current()||!confirm('이전에 자동 보관한 내용만 지울까요? 정식 저장본은 유지됩니다.'))return;
           for(const b of bar.querySelectorAll('button'))b.disabled=true;
-          try{await send('drop',{token});token='';resume();}catch(error){fail(error);}
+          try{await send('drop',{token});token='';resume();}catch(error){
+            for(const b of bar.querySelectorAll('button'))b.disabled=false;
+            say(error.message||'보관본을 정리하지 못했습니다. 다시 시도하세요.',true);
+          }
         });
         clear();
-      }catch(error){fail(error);}
+      }catch(error){if(!retry(error,load))fail(error);}
     }
     load();
   }

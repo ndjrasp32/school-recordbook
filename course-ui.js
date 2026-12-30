@@ -87,7 +87,7 @@ const courseUI=(()=>{
       if(c.reviewRoster)problems[i].add('수강생 변경');
       if(c.reviewTeacher)problems[i].add('담당 교사 변경');
       if(c.candidate)problems[i].add(c.groups.length?'혼합 교시 확인':'원반 명단 변경');
-      if(!c.students.length&&(!old||old.students.some(id=>students.has(id))))problems[i].add('명단 없음');
+      if(!c.students.length&&!old)problems[i].add('명단 없음');
       if(c.missing?.length)problems[i].add('미연결 '+c.missing.length+'명');
       detect([c.grade,c.subject.replace(/\s/g,''),c.code.toUpperCase()],i,'분반 중복');
       if(c.teacher&&c.students.length){
@@ -153,7 +153,7 @@ const courseUI=(()=>{
       ${omitted.length?'<details class="cr-proof"><summary>파일에 없는 기존 수업반 '+omitted.length+'개 · 배정 유지</summary><p>'+omitted.map(c=>h(c.subject+' '+c.code)).join(' · ')+'</p></details>':''}
       ${d.skipped?.length?'<p class="cr-warn">명단이 없어 새로 배정하지 않은 그룹 · '+d.skipped.map(a=>h(a.grade+'학년 '+a.band+' ('+a.count+'개 교실)')).join(', ')+'<br>이동수업을 배정하려면 해당 그룹의 분반 ZIP도 함께 올리세요.</p>':''}
       <p>검토 중인 배정안은 관리자만 볼 수 있습니다. 확인이 끝난 반부터 확정하면 나머지는 자동으로 보관됩니다.</p>
-      <p>정식 인계 시 이전 보고서와 교과세특 열람 권한이 새 담당자에게 넘어갑니다. 새 수강생에게 과거 과제를 소급 배정하지 않습니다. 재학 중인 학생에게 기록이 있으면 제외할 수 없습니다. 계정 중지 후 제외하면 이전 기록은 보관됩니다.</p>
+      <p>정식 인계 시 이전 보고서와 교과세특 열람 권한이 새 담당자에게 넘어갑니다. 새 수강생에게 과거 과제를 소급 배정하지 않습니다. 수업반을 옮길 때 기존 보고서와 교과세특은 원래 수업의 ‘이전 수강생 기록’에서 확인할 수 있습니다. 소속 학급과 로그인은 유지됩니다.</p>
       ${count?`<p class="cr-warn">확인할 수업반이 ${count}개 있습니다. 아래에서 ‘확인 필요’만 골라 편집한 뒤 검토 목록에 반영하세요.</p>`:''}
       ${d.removed.length?`<p class="cr-warn">적용하면 기존 수업반 ${d.removed.length}개가 삭제됩니다.</p>`:''}
       ${line(btn('discard','검토 취소')+`<button type="button" class="btn btn-outline" data-course="draft" ${d.removed.length||!rows.length?'disabled':''}>배정안 임시 저장</button>
@@ -347,9 +347,9 @@ const courseUI=(()=>{
     const subjects=[...new Set(classes.map(c=>c.subject))];
     return `<div class="cr">${box(`<div class="cr-head"><h2>교과세특 · 조회 전용</h2><button type="button" class="btn btn-outline" data-do="ed-back">학급 명단</button></div>
       ${classes.length?`<div class="sch-pair"><label>과목<select data-cr-subject><option value="">모든 과목</option>${subjects.map(a=>option(a,a)).join('')}</select></label>
-      <label>학기 · 수업반<select data-cr-class><option value="">전체 수업반</option>${classes.map((c,i)=>`<option value="${i}" data-subject="${h(c.subject)}">${h(c.legacy?c.subject+' · 이전 활동':crName(c))} · ${h(c.teacher)}</option>`).join('')}</select></label></div>`:'<p>교과 수강 내역과 제출 기록이 없습니다.</p>'}`)}
+      <label>학기 · 수업반<select data-cr-class><option value="">전체 수업반</option>${classes.map((c,i)=>`<option value="${i}" data-subject="${h(c.subject)}">${h(c.legacy?c.subject+' · 이전 활동':crName(c)+(c.former?' · 이전 수업':''))} · ${h(c.teacher)}</option>`).join('')}</select></label></div>`:'<p>교과 수강 내역과 제출 기록이 없습니다.</p>'}`)}
       ${classes.map((c,i)=>`<section class="panel journal-panel cr-block" data-cr-lesson="${i}" data-subject="${h(c.subject)}">
-      <h3>${h(c.legacy?c.subject+' · 이전 활동':crName(c))}　·　${h(c.teacher)} 교사</h3>
+      <h3>${h(c.legacy?c.subject+' · 이전 활동':crName(c)+(c.former?' · 이전 수업':''))}　·　${h(c.teacher)} 교사</h3>
       <div class="cr-split"><div><b>교사 저장본</b><p>${h(c.body||'저장된 문장이 없습니다.')}</p></div><div class="cr-draft"><b>최근 AI 초안 · 미검토 원문</b>
       <p>${h(c.draft||'생성된 초안이 없습니다.')}</p></div></div>
       ${c.tasks?.length?`<h3>활동 안내 · 회차 ${c.tasks.length}건</h3>${c.tasks.map(t=>`<details><summary>${h(t.title+' · '+t.label)} · ${h(t.deadline.replace('T',' '))} 마감</summary><p>${h(t.guide)}</p>${t.questions.map(q=>'<p>추가 질문　'+h(q)+'</p>').join('')}</details>`).join('')}`:''}
@@ -572,7 +572,16 @@ const courseUI=(()=>{
         const scope=mode==='partial'?selected.length+'개 반만 확정':mode==='draft'?'임시 저장':classes.length+'개 반 전체 확정';
         if(!confirm(`${d.year}학년도 ${d.term}학기 수업반 배정을 ${scope}할까요?\n${mode==='draft'?'교사와 학생의 현재 배정은 바뀌지 않습니다.':'수업반 삭제 '+d.removed.length+'건 · 기존 작성 기록은 보존됩니다.'}`))return;
         if(mode!=='draft'&&handoffs.length&&!confirm('정식 담당 교사 변경 '+handoffs.length+'건의 기존 보고서와 교과세특 권한을 인계할까요? 대강이나 일시 교체라면 취소하세요.'))return;
-        const reply=await transfer('save',[new Blob([JSON.stringify({token:d.token,year:d.year,term:d.term,classes,removed:d.removed,confirm:true,mode,selected,handoffs})])]);
+        const moving=mode==='draft'?[]:classes.flatMap((c,i)=>{
+          if(!c.id||(mode==='partial'&&!selected.includes(i)))return [];
+          const next=new Set(c.students),removed=previous(c).students.filter(id=>!next.has(id));
+          return removed.length?[c.subject+' '+c.code+' · '+removed.length+'명'+(!next.size?' (남는 학생 없음)':'')]:[];
+        });
+        const archiveChanges=moving.length>0;
+        if(archiveChanges&&!confirm('다음 수업반에서 제외할 학생 수를 확인하세요.\n'+moving.slice(0,8).join('\n')+
+          (moving.length>8?'\n외 '+(moving.length-8)+'개 수업반':'')+
+          '\n\n기존 보고서와 교과세특은 원래 수업에 보관합니다. 새 반의 과거 과제는 배정되지 않습니다. 변경할까요?'))return;
+        const reply=await transfer('save',[new Blob([JSON.stringify({token:d.token,year:d.year,term:d.term,classes,removed:d.removed,confirm:true,mode,selected,handoffs,archiveChanges})])]);
         if(current!==s)return;
         s={term:d.term};await refresh();notify(reply.draft?'배정안을 저장했습니다. 교사와 학생의 배정은 그대로입니다.':`${reply.confirmed}개 반 확정 · 현재 수강 배정 ${reply.total}건`);return;
       }

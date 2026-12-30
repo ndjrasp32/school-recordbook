@@ -27,7 +27,14 @@ function reportAccess(db,user,activity,student) {
   const participating = task.program
     ? !!db.prepare("SELECT 1 FROM live_participants WHERE program=? AND student=?").get(task.program,student)
     : member(student);
-  if (user.role==='student' && user.id===student && participating) return {task, student:true};
+  if(user.role==='student'&&user.id===student){
+    if(participating)return {task,student:true};
+    // Moving rooms never opens a former class. Only an existing, returned
+    // report follows its author until they resubmit it.
+    if(!task.program&&task.category!=='교과세특'&&studentInfo(db,student)&&
+       db.prepare(`SELECT 1 FROM records WHERE student=? AND activity=? AND reviewer IS NOT NULL
+         AND status IN ('returned','draft')`).get(student,activity))return {task,student:true};
+  }
   if (user.role==='teacher') {
     const {home,lead} = staffAccess(db,user.id,student);
     // A move to another room changes the homeroom for this student's saved
