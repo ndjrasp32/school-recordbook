@@ -111,10 +111,17 @@ const courseUI=(()=>{
     const retained=c=>c.id&&(!staff.has(c.teacher)||c.students.some(id=>!available.has(id)));
     const people=new Map(d.students.map(a=>[a.id,a]));
     const differences=rows.map(c=>s.plan?delta(c,staff,people):'');
+    // Saved versions store stable assignment fields, not the original parser
+    // flags. A classroom number alone cannot distinguish a mixed section.
+    const kind=c=>c.homeRoom||/^원반\d+-\d+$/.test(c.code)?'원반':
+      c.source&&!c.restored?'이동수업':c.restored?'저장 분반':c.id?'기존':'신규';
     const changes=differences.filter(Boolean).length;
     const top=s.plan?box(`<h2>${term()}학기 적용 전 검토${d.restoring?' · 버전 #'+d.restoring:''}</h2>
       <p class="year-totals"><b>신규 ${rows.filter(c=>!c.id).length}개</b><b>변경 ${rows.filter((c,i)=>c.id&&differences[i]).length}개</b><span>그대로 ${rows.length-changes}개</span></p><p>${d.duplicates?'동일한 명단 '+d.duplicates+'개를 중복에서 제외했습니다. ':''}파일에 없는 기존 수업반도 유지됩니다. 수업반·담당 교사와 수강 인원을 확인하세요.</p>
-      <p class="year-totals"><b>원반 · 확인 대상 포함 ${rows.filter(c=>c.homeRoom).length}개</b><b>이동수업 ${rows.filter(c=>c.source&&!c.homeRoom).length}개</b><span>기존 유지 ${rows.filter(c=>!c.source&&c.id).length}개</span></p>
+      <p class="year-totals">${['원반','이동수업','저장 분반','기존','신규'].map(label=>{
+        const n=rows.filter(c=>kind(c)===label).length;
+        return n?`<span>${label} ${n}개</span>`:'';
+      }).join('')}</p>
       ${d.skipped?.length?'<p class="cr-warn">명단이 없어 새로 배정하지 않은 그룹 · '+d.skipped.map(a=>h(a.grade+'학년 '+a.band+' ('+a.count+'개 교실)')).join(', ')+'<br>이동수업을 배정하려면 해당 그룹의 분반 ZIP도 함께 올리세요.</p>':''}
       <p>임시안은 관리자만 볼 수 있습니다. 확정한 수업반만 교과 활동을 시작할 수 있습니다. 대강·일시 교체는 편집에서 기존 담당자를 유지하세요.</p>
       <p>정식 인계 시 이전 보고서와 교과세특 열람 권한이 새 담당자에게 넘어갑니다. 새 수강생에게 과거 과제를 소급 배정하지 않습니다. 기록이 있는 학생은 제외할 수 없습니다.</p>
@@ -138,7 +145,7 @@ const courseUI=(()=>{
       ${line((s.plan?'':[1,2].map(v=>btn('term',v+'학기',v,v===term())).join(''))+btn('edit','＋ 수업반 추가',-1))}</div>
       ${queryBox('classQuery','수업반 검색','과목·교사·분반·장소 검색',`<label class="cr-check"><input type="checkbox" data-cr-issues ${s.issues?'checked':''}> 확인 필요 ${count}개만 보기</label>${s.plan?`<label class="cr-check"><input type="checkbox" data-cr-changes ${s.onlyChanges?'checked':''}>변경된 반만 보기 · ${changes}개</label>`:''}`)}
       ${rows.length?wrap(['과목 · 분반','담당 교사','수업 장소','교시','수강생','확인','수정'],rows.map((c,i)=>`<tr class="task-row course-admin" data-cr-row data-cr-changed="${differences[i]?1:0}">
-      <td><b>${h(c.subject)} ${h(c.code)}</b><br>${c.grade}학년 · ${c.restored?'이전 버전':c.homeRoom?'원반':c.source?'이동수업':c.id?'기존':'신규'}
+      <td><b>${h(c.subject)} ${h(c.code)}</b><br>${c.grade}학년 · ${kind(c)}
       ${differences[i]?`<div class="cr-delta">${differences[i]}</div><label class="cr-check"><input type="checkbox" data-cr-select="${i}" ${c.chosen?'checked':''}>우선 확정</label>`:''}</td>
       <td data-label="담당">${h(staff.get(c.teacher)||c.rawTeacher||'미배정')}</td><td data-label="장소">${h(c.location||'미지정')}</td><td data-label="교시">${h(c.slots||'—')}</td><td data-label="수강생">${c.students.length}명</td>
       <td data-label="상태">${checks[i].size?`<span class="cr-warn">${h([...checks[i]].join(' · '))}</span>`:retained(c)?'기존 유지 · 계정 확인':'<span class="cr-ok">확인됨</span>'}</td><td>${btn('edit','편집',i)}</td></tr>`).join('')):'<p class="sch-empty">시간표와 명단을 올리거나 수업반을 직접 추가하세요.</p>'}`);
