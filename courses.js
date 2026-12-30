@@ -70,8 +70,8 @@ function list(db,user) {
     LEFT JOIN school_rooms r ON r.room=x.room LEFT JOIN student_profiles p ON p.account=a.id
     WHERE m.course=? ORDER BY r.grade,r.num,p.number,a.id`);
   const requests=db.prepare(`SELECT p.id,p.title,p.day,
-    (SELECT count(*) FROM program_steps s JOIN records r ON r.activity=s.activity WHERE s.program=p.id AND r.status='submitted' AND r.student NOT IN (SELECT account FROM account_holds) AND EXISTS(SELECT 1 FROM course_members cm WHERE cm.course=x.course AND cm.student=r.student)) waiting,
-    (SELECT count(*) FROM program_steps s JOIN records r ON r.activity=s.activity WHERE s.program=p.id AND r.status='approved') approved,
+    (SELECT count(*) FROM program_steps s JOIN live_reports r ON r.activity=s.activity WHERE s.program=p.id AND r.status='submitted') waiting,
+    (SELECT count(*) FROM program_steps s JOIN live_reports r ON r.activity=s.activity WHERE s.program=p.id AND r.status='approved') approved,
     (SELECT max(deadline) FROM program_steps s WHERE s.program=p.id) due
     FROM active_programs p JOIN course_programs x ON p.id=x.program WHERE x.course=? AND p.owner=? ORDER BY p.created DESC`);
   for(const row of classes) {
@@ -333,6 +333,7 @@ function formerWork(db,user,data){
     JOIN records r ON r.activity=a.id AND r.student=f.student
     WHERE f.course=? AND a.owner=? AND r.status!='draft' ORDER BY a.day,ps.position`).all(c.id,user.id);
   require('./report-forms').populate(db,reports);
+  require('./assignments').populate(db,reports);
   access.audit(db,user.id,'이전 수강생 기록 조회',c.id,students.length);
   return {students:students.map(s=>({...s,reports:reports.filter(r=>r.student===s.student)}))};
 }

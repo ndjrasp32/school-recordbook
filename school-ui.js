@@ -83,7 +83,7 @@ const schoolUI=(()=>{
     if (lead.length) tabs.unshift(['grade','학년 현황','users']);
     if (home.length) tabs.unshift(['annual','담임 학급','book']);
     if (home.length||view.hasCourses||view.ai.personal) tabs.push(['ai','내 AI 설정','spark']);
-    if (view.rooms.length) tabs.push(['activities','학급 제출 검토','users'],['records','학급 확정 자료','download']);
+    if (view.rooms.length||view.activities?.some(a=>a.inherited)) tabs.push(['activities','학급 제출 검토','users'],['records','학급 확정 자료','download']);
     tabs.push(profile);
     return tabs;
   }
@@ -377,7 +377,7 @@ const schoolUI=(()=>{
     const owners=roomOwners(room),current=new Set(owners.map(a=>a.id));
     const ordered=[...staff,...owners.filter(a=>a.paused)].sort((a,b)=>Number(current.has(b.id))-Number(current.has(a.id))||a.name.localeCompare(b.name,'ko'));
     return box(`<h2>학급별 담임 관리</h2>
-      <p>한 반에 여러 명을 지정할 수 있습니다. 새 담임은 기존 관찰 기록과 학생부도 볼 수 있습니다. 해제하면 담임 권한만 회수하며 기록과 다른 역할은 유지합니다.</p>
+      <p>한 반에 여러 명을 지정할 수 있습니다. 현재 담임은 학생별 관찰 기록과 학생부를 이어서 작성하고 학급 제출물을 검토할 수 있습니다. 해제하면 담임 권한만 회수하며 기록과 다른 역할은 유지합니다.</p>
       <label>담임을 변경할 학급<select data-duty-room>${rooms.map(({room:r})=>{
         const people=roomOwners(r);
         return opt(r,shortRoom(r)+' · '+(people.length>1?'공동 담임 · ':'')+(people.map(a=>a.name+(a.paused?'(중지)':'')).join(', ')||'미지정'),room);
@@ -417,7 +417,7 @@ const schoolUI=(()=>{
       ${grades.map(g=>`<div class="sch-chips">${workspace.school.rooms.filter(r=>r.grade===g).map(r=>chip('home',r.room,g+'-'+r.num+occupants(r.room),home.includes(r.room))).join('')}</div>`).join('')}
       <div data-overlap></div>
       <aside class="role-room-note"><strong>학급 전체 활동을 운영한다면</strong>
-      <p>담임 권한과 별도로 계정 관리에서 ‘담당 반’을 지정하세요. 해당 반의 활동 개설과 제출 검토, 확정 자료 내려받기에 사용합니다.</p>
+      <p>현재 담임은 학급 제출물을 바로 검토할 수 있습니다. 직접 학급 전체 활동을 개설하려면 계정 관리에서 ‘담당 반’을 지정하세요.</p>
       <p>현재 담당 반　${teacher.rooms.length?teacher.rooms.map(h).join(', '):'없음'}</p>
       <button type="button" class="btn btn-outline" data-panel="accounts" data-jump="teacher-room:${h(teacher.id)}">이 교사의 담당 반 수정</button></aside>
       <h3>학년부장</h3><p>해당 학년의 활동 참여와 제출 보고서를 조회하고 자율·진로·행발을 수정·저장·다운로드합니다. 교과세특은 조회만 가능합니다.</p>
@@ -464,7 +464,7 @@ const schoolUI=(()=>{
       <td><b>${h(p.title)}</b><br><small>${activityArea(p)} · ${p.grade?p.grade+'학년':'전교'} · ${modes[p.mode]}</small></td>
       <td data-label="참여">${p.recruiting?'후보 '+p.shortlisted:p.enrolled} / ${p.capacity}</td><td data-label="선발 대기">${p.recruiting?'명단 조정 중 · '+p.pending+'명':'—'}</td><td data-label="검토 대기"><span class="tag ${p.waiting?'tag-blue':'tag-gray'}">${p.waiting}건</span></td>
       <td data-label="마감">${when(p.finalDue)}</td><td>${button('program',p.recruiting?'참여 명단 확정':'명단과 제출 현황',p.id)} ${plannerUI.removeButton(p,'program')}</td></tr>`).join('')):
-      state.waiting?box('<h2>검토 대기 중인 보고서가 없습니다</h2><p>일반 활동과 교과 수업반에 새로 제출한 보고서가 여기에 표시됩니다.</p>'+(workspace.rooms.length?nav('activities','학급 제출 검토'):'')):
+      state.waiting?box('<h2>검토 대기 중인 보고서가 없습니다</h2><p>일반 활동과 교과 수업반에 새로 제출한 보고서가 여기에 표시됩니다.</p>'+(workspace.rooms.length||workspace.activities.some(a=>a.inherited)?nav('activities','학급 제출 검토'):'')):
       box('<h2>첫 활동을 개설하세요</h2><p>대회, 특강, 방과후수업처럼 여러 학급이 함께하는 활동을 운영할 수 있습니다. 직접 학생을 등록하거나 신청을 받아 보세요.</p>'));
   }
   function discover() {
@@ -584,7 +584,7 @@ const schoolUI=(()=>{
     const {task,student,current:r,manage,canEdit,edits}=state.report;
     return button('back','← 이전 화면')+box(`<div class="sch-line"><h2>${h(student.name)} · ${h(task.title)}</h2>${tag(r.status)}</div>
       <small>${h(student.room)} · ${h(student.id)} · ${activityArea(task)}</small>
-      <form data-school="revise">${textarea('doing','내가 한 일',r.doing,!canEdit)}${textarea('learning','배운 점',r.learning,!canEdit)}${textarea('next','다음 계획',r.next,!canEdit)}
+      <form data-school="revise" ${canEdit?`data-pupil="${h(student.id)}" data-entry="${h(task.id)}" data-version="${r.version}"`:''}>${textarea('doing','내가 한 일',r.doing,!canEdit)}${textarea('learning','배운 점',r.learning,!canEdit)}${textarea('next','다음 계획',r.next,!canEdit)}
       ${reportQuestions.review(r)}${r.attachments.length?attachmentList(r.attachments):''}
       ${canEdit?save('본문 수정 저장'):''}</form>
       ${edits.length?`<details><summary>교사 수정 전 기록 ${edits.length}건</summary>${edits.map(e=>`<p>${h(e.name)} · ${h(localTime(e.edited))}</p><div class="journal-text">${h(Object.values(JSON.parse(e.original)).join('\n'))}</div>`).join('')}</details>`:''}
@@ -685,7 +685,7 @@ const schoolUI=(()=>{
       f.querySelector('[data-overlap]').innerHTML=conflicts.map(({value:room})=>{
         const other=workspace.accounts.filter(a=>a.id!==current&&workspace.staff[a.id]?.home?.includes(room));
         return !other.length?'':`<label class="notice">${h(room)} · 기존 담임 ${other.map(a=>h(a.name)+' ('+h(a.id)+')').join(', ')}<br>
-          새 담임도 기존 관찰 기록을 볼 수 있습니다.
+          새 담임은 기존 관찰 기록을 확인하고 수정할 수 있습니다.
           <select required data-conflict="${h(room)}"><option value="">배정 방식 선택</option><option value="replace">기존 담임을 교체</option><option value="share">공동 담임으로 추가</option></select></label>`;
       }).join('');
       for(const el of f.querySelectorAll('[data-conflict]')) el.value=selected.get(el.dataset.conflict)||'';

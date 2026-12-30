@@ -298,10 +298,11 @@ function write(a) {
   const r = workspace.records.find(row => row.activity === a.id);
   const previousRoom = !a.program && !workspace.rooms.includes(a.room);
   const closed=a.deadline && a.deadline<workspace.serverNow && r?.status!=='returned' && !(r?.status==='draft'&&r.reviewer);
-  const locked = previousRoom || closed || ['approved','submitted'].includes(r?.status);
+  const locked = a.former || previousRoom || closed || ['approved','submitted'].includes(r?.status);
   return `<section class="panel journal-panel">
     <div class="form-title-row"><div><small>${h(a.room)} · ${h(a.teacher)} 선생님 · ${activityArea(a)}</small><h2>${h(a.title)}</h2></div>${plannerUI.complete(r)?'<span class="tag tag-green">제출 완료 · '+(r.status==='approved'?'교사 확정':'검토 대기')+'</span>':tag(r?.status)}</div>
     ${a.deadline ? '<p class="notice">제출 기한 '+h(a.deadline.replace('T',' '))+' (한국 시간)'+(closed?' · 마감':'')+'</p>' : ''}
+    ${a.former?'<p class="notice">이전 수업반에서 제출한 보고서입니다. 읽기만 가능합니다.</p>':''}
     ${previousRoom ? '<p class="notice">이전 반에서 작성한 기록입니다. 열람만 할 수 있습니다.</p>' : ''}
     <div class="prompt-note"><b>활동 안내</b><div class="journal-text">${h(a.guide)}</div></div>
     ${r?.feedback ? `<div class="notice journal-text"><b>교사 피드백</b> ${h(r.feedback)}</div>` : ''}
@@ -318,6 +319,7 @@ function teacherActivity(a) {
   const submitted = new Set(workspace.records.filter(r => r.activity === a.id && r.status === 'submitted').map(r => r.student));
   const students = workspace.roster.filter(s => s.room === a.room && (!studentFilter || s.id === studentFilter)).sort((a,b) => Number(submitted.has(b.id))-Number(submitted.has(a.id)) || compareText(a.id,b.id));
   return `<section class="panel journal-panel"><h2>${h(a.title)}</h2><small>${activityArea(a)}</small><p class="journal-text">${h(a.guide)}</p>
+    ${a.inherited?'<p class="notice">담임 학급 제출물입니다. 학생별로 확인하고 확정하거나 보완을 요청할 수 있습니다.</p>':''}
     ${a.peers?.length||a.reviewers?.length?`<details><summary>공동 검토자 · ${a.reviewers.length}명</summary>
       <form id="class-reviewers" data-activity="${h(a.id)}"><p>이 활동에서만 제출 원문 열람, 확정, 보완 요청, 다운로드를 허용합니다.</p>
       ${a.peers.map(t=>`<label class="sch-chip"><input type="checkbox" name="reviewer" value="${h(t.id)}" ${a.reviewers.includes(t.id)?'checked':''}><span>${h(t.name)} · ${h(t.id)}</span></label>`).join('')}
@@ -348,7 +350,7 @@ function activityPage(teacher) {
   if (!current && !teacher && workspace.activities.length) return `<section class="panel empty-state"><h2>남은 보고서가 없습니다</h2><p>숨긴 기록은 언제든 다시 볼 수 있습니다.</p>${plannerUI.hideControl()}</section>`;
   if (!current) return `<section class="panel empty-state"><h2>아직 등록된 활동이 없습니다</h2>${teacher ? '<button class="btn btn-primary" data-panel="create">활동 개설</button>' : '<button class="btn btn-outline" data-panel="discover">신청할 활동 찾기</button><p>활동에 참여하면 이곳에서 기록을 시작할 수 있어요.</p>'}</section>`;
   return `<div class="write-layout"><section class="panel activity-list"><div class="activity-list-head"><strong>${teacher ? '담당 반 활동' : '참여 활동'}</strong><span>${activities.length}개</span></div>
-     ${teacher?'':'<div class="plan-extra">'+plannerUI.hideControl()+'</div>'}<div class="activity-list-scroll">${activities.map(a => `<button data-activity="${h(a.id)}" class="activity-select-card journal-item ${a.id === selected ? 'selected' : ''}">${activityLabel(a)}${teacher ? `<small>검토 대기 ${waiting(a.id)}건</small>` : ['submitted','approved'].includes(statusOf(a.id))?'<span class="tag tag-green">제출 완료</span>':tag(statusOf(a.id))}</button>`).join('')}</div></section>
+     ${teacher?'':'<div class="plan-extra">'+plannerUI.hideControl()+'</div>'}<div class="activity-list-scroll">${activities.map(a => `<button data-activity="${h(a.id)}" class="activity-select-card journal-item ${a.id === selected ? 'selected' : ''}">${activityLabel(a)}${teacher ? `<small>검토 대기 ${waiting(a.id)}건</small>` : a.former?'<span class="tag tag-gray">이전 수업 · 읽기 전용</span>':['submitted','approved'].includes(statusOf(a.id))?'<span class="tag tag-green">제출 완료</span>':tag(statusOf(a.id))}</button>`).join('')}</div></section>
     ${teacher ? teacherActivity(current) : write(current)}</div>`;
 }
 
@@ -1015,6 +1017,9 @@ root.addEventListener('submit', async event => {
         throw new Error('최종 보고서에 파일을 한 개 이상 첨부하세요.');
       data.questionVersion=task.questionVersion||0;
       data.answers=reportQuestions.collect(form,values,task.questions,status==='submitted');
+      if(status==='draft'&&!retainedIds(form).length&&!pendingFiles.get(form)?.length&&
+         ![data.doing,data.learning,data.next,...Object.values(data.answers||{})].some(v=>Array.isArray(v)?v.length:String(v??'').trim()))
+        throw Error('저장할 내용이 없습니다. 글이나 답변을 입력하거나 파일을 첨부하세요. 기존 저장본은 유지됩니다.');
       for (const k of Object.keys(data)) if (k.startsWith('answer-')) delete data[k];
     } catch(error) {failed(error);return;}
   }
@@ -1424,5 +1429,121 @@ root.addEventListener('click',async event => {
   }).observe(document.body,{childList:true,subtree:true});
   document.addEventListener('toggle',e=>{if(e.target.open)scan(e.target);},true);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)for(const run of pending)run();});
+  scan(document.body);
+})();
+
+// Reading a student's file is never exclusive. Reserve only the record being
+// edited. A missed release expires on the server and never replaces a version.
+(()=>{
+  if(typeof MutationObserver==='undefined')return;
+  const live=new Map();
+  function attach(f){
+    const {copy,pupil:student,entry,version}=f.dataset;
+    const kind=copy==='review'||f.dataset.school==='revise'?'revision':copy;
+    if(!student||!entry||!['section','note','revision'].includes(kind)||!workspace?.accessStamp||
+       live.has(f)||!f.isConnected||f.closest('details:not([open])'))return;
+    const peer=f.dataset.school==='revise'?f.parentElement.querySelector('form[data-school=review]'):null;
+    if(f.dataset.school==='review'&&f.parentElement.querySelector('form[data-school=revise][data-entry]'))return;
+    const forms=peer?[f,peer]:[f],epoch=sessionEpoch;
+    const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+    const context={student,entry,kind,token,base:Number(version),stamp:workspace.accessStamp,year:workspace.school.year};
+    const send=op=>api('work-copy',{...context,op},10000);
+    const current=()=>epoch===sessionEpoch&&workspace?.accessStamp===context.stamp;
+    const bar=document.createElement('div'),label=document.createElement('span'),again=document.createElement('button');
+    bar.hidden=true;bar.className='editing-notice';label.setAttribute('role','status');
+    again.type='button';again.className='btn btn-small btn-outline';again.textContent='다시 확인';
+    bar.append(label,again);f.prepend(bar);
+    const banner=kind==='section'?root.querySelector('[data-editing-banner]'):null;
+    const fields=forms.flatMap(el=>[...el.querySelectorAll('textarea:not([readonly]),select[name=area],input[name=day]')]);
+    let held=false,ended=false,busy=false,blocked=false,stale=false,pending=false,last=0,updated=0;
+    const watch=()=>f.isConnected&&!f.closest('details:not([open])')&&current();
+    function status(message,stop){
+      if(label.textContent!==message)label.textContent=message;
+      bar.hidden=!message;
+      if(blocked===stop)return;
+      blocked=stop;
+      for(const el of fields)if(el.tagName==='SELECT')el.disabled=stop;else el.readOnly=stop;
+      for(const el of forms)el.classList.toggle('edit-busy',stop);
+    }
+    function release(){
+      if(held&&current())send('release').catch(()=>{});
+      held=false;
+    }
+    async function check(acquire=false){
+      if(ended||!watch()||document.hidden||stale)return;
+      if(busy){pending||=acquire;return;}
+      busy=true;
+      try{
+        const state=await send(acquire?'lock':'peek');
+        if(acquire)held=state.locked;
+        if(ended||!watch()){release();return;}
+        const same=state.others.find(r=>r.same);
+        if(banner){
+          const text=[...new Set(state.others.map(r=>r.name+' 선생님이 '+r.label+' 수정 중'))].join(' · ');
+          if(banner.textContent!==text)banner.textContent=text;
+          banner.hidden=!text;
+        }
+        stale=state.stale;
+        if(stale){
+          held=false;
+          status('다른 화면에서 저장했습니다. 입력한 내용은 아직 저장되지 않았습니다.',true);
+          if(kind==='revision'){again.hidden=true;label.textContent+=' 보고서를 다시 열어 주세요.';}
+          else{again.textContent='최신 저장본 확인';again.dataset.do='ed-latest';}
+        }else if(same){
+          held=false;last=0;
+          status(same.name+' 선생님이 수정 중입니다. 지금은 읽기만 가능하며, 편집이 끝나면 다시 열립니다.',true);
+        }else{
+          if(acquire)updated=Date.now();
+          status('',false);
+        }
+      }catch(error){
+        if(!ended&&watch())status(error.status===403||error.status===404?error.message:'편집 가능 여부를 확인하지 못했습니다. 입력 내용은 유지됩니다.',true);
+      }finally{
+        busy=false;
+        if(pending){pending=false;check(true);}
+      }
+    }
+    function start(){
+      last=Date.now();
+      if(!held||last-updated>30000)check(true);
+    }
+    function prevent(e){
+      if(blocked){e.preventDefault();e.stopImmediatePropagation();notify(label.textContent);}
+    }
+    function end(){
+      ended=true;clearInterval(timer);live.delete(f);release();
+      for(const el of fields){el.removeEventListener('focus',start);el.removeEventListener('input',start);}
+      for(const el of forms)el.removeEventListener('submit',prevent,true);
+      status('',false);bar.remove();
+    }
+    for(const el of fields){el.addEventListener('focus',start);el.addEventListener('input',start);}
+    for(const el of forms)el.addEventListener('submit',prevent,true);
+    const tick=()=>{
+      if(!watch()){end();return;}
+      if(document.hidden)return;
+      if(held&&Date.now()-last>=60000)release();
+      check(held&&Date.now()-updated>30000);
+    };
+    const timer=setInterval(tick,10000);
+    live.set(f,{watch,end,tick,release});
+    again.onclick=()=>{if(!stale)check();};
+    if(kind==='note'||fields.includes(document.activeElement))start();else check();
+  }
+  const scan=node=>{
+    if(node.nodeType!==1)return;
+    const q='form[data-copy],form[data-school=revise]';
+    if(node.matches(q))attach(node);
+    node.querySelectorAll(q).forEach(attach);
+  };
+  new MutationObserver(changes=>{
+    for(const work of live.values())if(!work.watch())work.end();
+    for(const c of changes)for(const node of c.addedNodes)scan(node);
+  }).observe(document.body,{childList:true,subtree:true});
+  document.addEventListener('toggle',e=>{
+    if(e.target.open)scan(e.target);
+    else for(const work of live.values())if(!work.watch())work.end();
+  },true);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const work of live.values())work.tick();});
+  window.addEventListener('pagehide',()=>{for(const work of live.values())work.release();});
   scan(document.body);
 })();

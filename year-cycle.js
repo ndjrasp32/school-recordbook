@@ -384,7 +384,7 @@ function archive(db,user,year){
     FROM courses c JOIN course_notes b ON b.course=c.id JOIN year_names n ON n.year=c.year AND n.account=b.student
     WHERE c.year=? AND b.version=(SELECT max(version) FROM course_notes WHERE course=c.id AND student=b.student)
     UNION ALL SELECT n.room,n.number,n.name,n.account,o.area,o.body,o.day,'담임 관찰'
-    FROM observations o JOIN closed_entries e ON e.kind='observation' AND e.id=o.id JOIN year_names n ON n.year=e.year AND n.account=o.student WHERE e.year=?
+    FROM latest_observations o JOIN closed_entries e ON e.kind='observation' AND e.id=o.id JOIN year_names n ON n.year=e.year AND n.account=o.student WHERE e.year=?
     UNION ALL SELECT n.room,n.number,n.name,n.account,a.title,r.doing||char(10)||r.learning||char(10)||r.next||char(10)||r.feedback,r.updated,'제출 기록'
     FROM records r JOIN activities a ON r.activity=a.id JOIN closed_entries e ON e.kind='activity' AND e.id=a.id
     JOIN year_names n ON n.year=e.year AND n.account=r.student WHERE e.year=? AND r.status!='draft' ORDER BY 1,2,7`).all(year,year,year,year);

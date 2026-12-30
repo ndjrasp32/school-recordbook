@@ -247,9 +247,9 @@ const courseUI=(()=>{
         <td data-label="수강생">${a.students.length}명</td><td data-label="수합">${a.work.length}건${a.work.some(w=>w.waiting)?` <span class="cr-warn">검토 대기 ${a.work.reduce((n,w)=>n+w.waiting,0)}건</span>`:''}</td><td data-label="저장">${a.saved} / ${a.students.length}명</td><td>${btn('open','수업 열기',a.id,true)}</td></tr>`).join('')):
         '<p>아직 배정된 수업반이 없습니다. 관리자가 교과 수업반에 담당 교사와 수강생을 등록하면 여기에 표시됩니다.</p>'}`);
     if(s.former)return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)} · 이전 수강생 기록</h2>${btn('back','수업반으로')}</div>
-      <p>이전 제출 보고서와 마지막으로 저장한 교과세특입니다. 읽기만 가능하며 새 수합에 포함되지 않습니다.</p>
+      <p>이전 제출 보고서와 마지막으로 저장한 교과세특입니다. 현재 수업 담당자만 첨부파일을 내려받을 수 있습니다. 수정과 새 수합은 불가합니다.</p>
       ${s.former.map(a=>`<details class="cr-report"><summary>${h([a.room,a.number?a.number+'번':'',a.name,a.student].filter(Boolean).join(' · '))}　보고서 ${a.reports.length}건</summary>
-      <p><b>교과세특</b><br>${h(a.body||'저장된 내용 없음')}</p>${a.reports.map(r=>report(r,true)).join('')}</details>`).join('')}`);
+      <p><b>교과세특</b><br>${h(a.body||'저장된 내용 없음')}</p>${a.reports.map(r=>report(r)).join('')}</details>`).join('')}`);
     if(s.info)return writer(c);
     if(s.compose){
       const end=schoolUI.lastDay(),today=defaultActivityDay();

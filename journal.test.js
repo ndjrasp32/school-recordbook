@@ -232,6 +232,8 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     assert.deepEqual((await get(other)).activities,[]);
     assert.deepEqual((await get(s)).roster,[]);
     const record = {activity:id,version:0,status:'draft',doing:'관찰',learning:'배움',next:''};
+    assert.equal((await request('api/record',s,{...record,doing:'   ',learning:''})).status,400);
+    assert.deepEqual((await get(s)).records,[]);
     assert.equal((await request('api/record',s,record)).status,200);
     assert.deepEqual((await get(t)).records,[]);
     record.version = 1;
@@ -541,7 +543,7 @@ test('기존 계정·수업·기록·세션의 참조를 유지하며 DB를 한 
     require('./storage').migrate();
     for (let i=0;i<2;i++) {
       const db = openDatabase();
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version,17);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version,18);
       assert.equal(db.prepare("SELECT subject FROM activities WHERE id='task'").get().subject,'');
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
       assert.deepEqual(snapshot(db),before);

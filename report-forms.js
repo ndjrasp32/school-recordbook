@@ -61,6 +61,9 @@ function normalizeAnswers(form,value,submitted) {
   }
   return output;
 }
+function hasAnswers(values){
+  return Object.values(values).some(v=>Array.isArray(v)?v.length>0:!!String(v??'').trim());
+}
 function save(db,activity,student,result) {
   if (Object.keys(result).length)
     db.prepare('INSERT INTO report_answers VALUES (?,?,?) ON CONFLICT(activity,student) DO UPDATE SET answers=excluded.answers')
@@ -93,7 +96,7 @@ function collect(db,user,activity) {
   if (!task) reject(404,'운영 중인 회차를 찾을 수 없습니다.');
   const form=questions(db,activity);
   const rows=db.prepare(`SELECT m.room,s.id,s.name,r.status,r.doing,r.learning,r.next,r.feedback,a.answers
-    FROM participants p JOIN accounts s ON s.id=p.student JOIN memberships m ON m.account=s.id
+    FROM live_participants p JOIN accounts s ON s.id=p.student JOIN memberships m ON m.account=s.id
     LEFT JOIN school_rooms c ON c.room=m.room LEFT JOIN student_profiles sp ON sp.account=s.id
     LEFT JOIN records r ON r.student=s.id AND r.activity=? AND r.status!='draft'
     LEFT JOIN report_answers a ON a.activity=r.activity AND a.student=r.student
@@ -105,5 +108,5 @@ function collect(db,user,activity) {
         r.doing,r.learning,r.next,...form.map(q=>asText(data[q.id])),r.feedback];
     })];
 }
-module.exports={normalize,install,questions,answers,normalizeAnswers,save,populate,pairs,summary,collect};
+module.exports={hasAnswers,normalize,install,questions,answers,normalizeAnswers,save,populate,pairs,summary,collect};
 

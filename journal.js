@@ -72,37 +72,48 @@ function createJournal(options={}) {
       return {...common,recordRules:programs.recordRulesFor(school.year),accounts,staff:Object.fromEntries(accounts.filter(a=>a.role==='teacher').map(a=>[a.id,roles(db,a.id)]))};
     }
     const teacher = user.role === 'teacher';
-    const activities = db.prepare(`SELECT a.*, t.name AS teacher,step.program,step.deadline,step.label AS stepLabel,step.fileMode
+    const activities = teacher ? db.prepare(`SELECT a.*,t.name AS teacher,v.inherited
+      FROM class_review_scope v JOIN active_activities a ON a.id=v.activity JOIN accounts t ON t.id=a.owner
+      WHERE v.teacher=? ORDER BY a.day DESC,a.title,a.id`).all(user.id)
+    :db.prepare(`SELECT a.*, t.name AS teacher,step.program,step.deadline,step.label AS stepLabel,step.fileMode,
+      EXISTS(SELECT 1 FROM course_programs x JOIN former_course_members f ON f.course=x.course
+        WHERE x.program=step.program AND f.student=:id) AS former
       FROM active_activities a JOIN accounts t ON t.id=a.owner LEFT JOIN submission_steps step ON step.activity=a.id
-      WHERE (step.program IS NULL AND (?=0 OR a.owner=? OR EXISTS(SELECT 1 FROM class_reviewers WHERE activity=a.id AND teacher=?)) AND (EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=?)
-        OR (? AND EXISTS(SELECT 1 FROM records WHERE activity=a.id AND student=?))))
-        OR EXISTS(SELECT 1 FROM participants WHERE program=step.program AND student=? AND state='accepted')
-      ORDER BY a.day DESC,step.deadline,a.title,a.id`).all(Number(teacher),user.id,user.id,user.id, Number(!teacher), user.id,user.id);
-    const records = db.prepare(`SELECT r.*, s.name AS studentName, t.name AS teacherName FROM records r
+      WHERE (step.program IS NULL AND (EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=:id)
+        OR EXISTS(SELECT 1 FROM records WHERE activity=a.id AND student=:id)))
+        OR EXISTS(SELECT 1 FROM live_participants WHERE program=step.program AND student=:id)
+        OR (former AND EXISTS(SELECT 1 FROM records WHERE activity=a.id AND student=:id AND status!='draft'))
+      ORDER BY a.day DESC,step.deadline,a.title,a.id`).all({id:user.id});
+    let records = db.prepare(`SELECT r.*, s.name AS studentName, t.name AS teacherName FROM records r
       JOIN active_activities a ON a.id=r.activity
       JOIN accounts s ON s.id=r.student LEFT JOIN accounts t ON t.id=r.reviewer
       WHERE (? IS NULL OR r.student=?) AND (r.student=? OR (? AND r.status!='draft'
-        AND (a.owner=? OR EXISTS(SELECT 1 FROM class_reviewers WHERE activity=a.id AND teacher=?))
-        AND NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=r.activity)
-        AND EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=?)
+        AND EXISTS(SELECT 1 FROM class_review_scope v WHERE v.activity=a.id AND v.teacher=?)
         AND EXISTS(SELECT 1 FROM memberships WHERE room=a.room AND account=r.student)))
-      ORDER BY a.day, a.id, s.name, s.id`).all(studentFilter, studentFilter, user.id, Number(teacher), user.id,user.id,user.id);
+      ORDER BY a.day, a.id, s.name, s.id`).all(studentFilter, studentFilter, user.id, Number(teacher), user.id);
     const roster = teacher ? db.prepare(`SELECT s.id, s.name, m.room, profile.number FROM accounts s
-      JOIN memberships m ON m.account=s.id JOIN memberships t ON t.room=m.room
+      JOIN memberships m ON m.account=s.id
       LEFT JOIN student_profiles profile ON profile.account=s.id
-      WHERE s.role='student' AND t.account=? AND (? IS NULL OR s.id=?) ORDER BY m.room,profile.number IS NULL,profile.number,s.name,s.id`).all(user.id, studentFilter, studentFilter) : [];
+      WHERE s.role='student' AND m.room IN (SELECT room FROM memberships WHERE account=?
+        UNION SELECT room FROM class_review_scope WHERE teacher=? AND inherited=1)
+      AND (? IS NULL OR s.id=?) ORDER BY m.room,profile.number IS NULL,profile.number,s.name,s.id`).all(user.id,user.id,studentFilter,studentFilter) : [];
     if (teacher) {
       const reviewers=db.prepare('SELECT teacher FROM class_reviewers WHERE activity=? ORDER BY teacher');
       const peers=db.prepare(`SELECT a.id,a.name FROM accounts a JOIN memberships m ON m.account=a.id
         WHERE m.room=? AND a.role='teacher' AND a.id!=? AND a.id NOT IN (SELECT account FROM account_holds) ORDER BY a.name`);
-      for(const a of activities) if(!a.program && a.owner===user.id) {
+      for(const a of activities) if(!a.program && !a.inherited && a.owner===user.id) {
         a.reviewers=reviewers.all(a.id).map(r=>r.teacher);
         a.peers=peers.all(a.room,user.id);
       }
     }
+    if(!teacher){
+      const visible=new Set(activities.map(a=>a.id));
+      records=records.filter(r=>visible.has(r.activity));
+    }
     assignments.populate(db, records);
     if (!teacher) {
       for (const a of activities) if (a.program) {
+        if(a.former)a.deadline=null;
         a.questions=forms.questions(db,a.id);
         a.questionVersion=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(a.id)?.question_version||0;
       }
@@ -160,6 +171,9 @@ function createJournal(options={}) {
       const count = assignments.setRecordFiles(db, activity.id, student, data.attachments, activity.fileMode);
       if (data.status==='submitted' && activity.fileMode==='required' && !count)
         reject(400,'최종 보고서에 파일을 한 개 이상 첨부하세요.');
+      if(data.status==='draft'&&!count&&!forms.hasAnswers(answers)&&
+         !['doing','learning','next'].some(k=>field(data[k]??'',4000,false)))
+        reject(400,'저장할 내용이 없습니다. 글을 쓰거나 질문에 답하거나 파일을 첨부하세요. 기존 저장본은 유지됩니다.');
       const required = data.status === 'submitted' && count === 0;
       // Keep the feedback visible while the student revises a returned record.
       db.prepare(`INSERT INTO records(activity,student,version,status,doing,learning,next,feedback,updated)
@@ -170,6 +184,7 @@ function createJournal(options={}) {
     } else {
       if (!previous || previous.status !== 'submitted') reject(409, '제출된 기록을 선택해 주세요.');
       if (!['approved','returned'].includes(data.status)) reject(400, '검토 상태를 확인해 주세요.');
+      copies.guard(db,user,'revision',student,activity.id);
       db.prepare('UPDATE records SET version=version+1,status=?,feedback=?,reviewer=?,updated=? WHERE activity=? AND student=?')
         .run(data.status, field(data.feedback, 4000, data.status === 'returned'), user.id, now, activity.id, student);
     }
@@ -279,7 +294,7 @@ function createJournal(options={}) {
         const active=sessionUser();
         if(!active||active.id!==user.id||active.must_change_password)reject(401,'다시 로그인해 주세요.');
         const run=db.transaction(()=>copies.handle(db,active,data));
-        return json(res,200,data?.op==='get'?run():run.immediate());
+        return json(res,200,['get','peek'].includes(data?.op)?run():run.immediate());
       }
       if(req.method==='GET'&&route==='/api/access-state') return json(res,200,{stamp:access.stamp(db,user)});
       if (req.method==='GET' && route==='/api/school/planner')

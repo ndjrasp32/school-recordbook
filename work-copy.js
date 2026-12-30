@@ -18,6 +18,7 @@ function blank(kind,fields){
   return !fields.some(([name,value])=>(kind!=='note'||name==='body')&&value.trim());
 }
 function expire(db){
+  db.prepare('DELETE FROM edit_locks WHERE expires<=?').run(Date.now());
   db.prepare('DELETE FROM writing_drafts WHERE updated<=?').run(Date.now()-week);
 }
 function clearEmpty(db){
@@ -43,6 +44,11 @@ function version(db,user,{kind,student,entry,questions=0}){
     }
     if(kind==='review'&&rights.manage&&r?.status==='submitted')return r.version;
   }else if(user.role==='teacher'){
+    if(kind==='revision'){
+      const {manage,lead}=reportAccess(db,user,entry,student);
+      const row=db.prepare("SELECT version FROM records WHERE activity=? AND student=? AND status!='draft'").get(entry,student);
+      if(row&&(manage||lead))return row.version;
+    }
     if(kind==='course'){
       require('./courses').own(db,user,entry,student);
       return db.prepare('SELECT coalesce(max(version),0) v FROM course_notes WHERE course=? AND student=?').get(entry,student).v;
@@ -50,6 +56,10 @@ function version(db,user,{kind,student,entry,questions=0}){
     const {home,lead}=staffAccess(db,user.id,student);
     if(kind==='section'&&(home||lead)&&require('./programs').areas.includes(entry))
       return db.prepare('SELECT version FROM student_sections WHERE student=? AND area=?').get(student,entry)?.version||0;
+    if(kind==='note'&&home&&entry){
+      const row=db.prepare("SELECT version FROM latest_observations WHERE id=? AND student=? AND NOT EXISTS(SELECT 1 FROM closed_entries WHERE kind='observation' AND id=?)").get(entry,student,entry);
+      if(row)return row.version;
+    }
     if(kind==='note'&&home&&entry==='')
       return db.prepare("SELECT count(*) n FROM observations WHERE student=? AND author=? AND NOT EXISTS(SELECT 1 FROM closed_entries WHERE kind='observation' AND id=observations.id)").get(student,user.id).n;
   }
@@ -59,14 +69,66 @@ function active(db,kind,entry,student){
   const q='SELECT 1 FROM writing_drafts WHERE kind=? AND entry=? AND updated>?'+(student?' AND student=?':'')+' LIMIT 1';
   return !!db.prepare(q).get(kind,entry,Date.now()-week,...(student?[student]:[]));
 }
+// Short-lived, per-record editing rights. Only the teacher and the revision
+// are shared. No draft text is disclosed, and the version check still applies.
+function editing(db,user,{kind,student,entry}){
+  const year=db.prepare('SELECT year FROM school_settings').pluck().get();
+  const rows=db.prepare(`SELECT l.*,a.name FROM edit_locks l JOIN accounts a ON a.id=l.account
+    WHERE l.student=? AND l.year=? AND l.expires>? AND l.account!=?
+    AND NOT EXISTS(SELECT 1 FROM account_holds h WHERE h.account=l.account)`).all(student,year,Date.now(),user.id);
+  const result=[];
+  for(const row of rows){
+    const same=row.kind===kind&&row.entry===entry;
+    if(!same){
+      // Never advertise observations to grade-only or subject-only staff.
+      if(kind!=='section'||!['section','note'].includes(row.kind))continue;
+      if(row.kind==='note'&&!staffAccess(db,user.id,student).home)continue;
+    }
+    try{
+      if(version(db,{id:row.account,role:'teacher'},row)!==row.base)continue;
+    }catch(e){
+      if([403,404].includes(e.status))continue; // The previous teacher lost this student.
+      throw e;
+    }
+    result.push({same,name:row.name,label:row.kind==='section'?row.entry:row.kind==='note'?'관찰 기록':'제출 보고서'});
+  }
+  return result;
+}
+function guard(db,user,kind,student,entry,finish=true){
+  const other=editing(db,user,{kind,student,entry}).find(r=>r.same);
+  if(other)reject(409,other.name+' 선생님이 수정 중입니다. 편집이 끝난 뒤 다시 시도하세요.');
+  if(finish)db.prepare('DELETE FROM edit_locks WHERE student=? AND kind=? AND entry=?').run(student,kind,entry);
+}
+function edit(db,user,d){
+  const {kind,student,entry,token,op}=d;
+  if(user.role!=='teacher'||!['section','note','revision'].includes(kind)||!entry||
+     typeof token!=='string'||!/^[-a-zA-Z0-9]{16,80}$/.test(token))reject(400,'편집 대상을 확인하세요.');
+  if(op==='release'){
+    db.prepare('DELETE FROM edit_locks WHERE student=? AND kind=? AND entry=? AND account=? AND token=?')
+      .run(student,kind,entry,user.id,token);
+    return {ok:true};
+  }
+  const base=version(db,user,d),others=editing(db,user,d),stale=base!==d.base;
+  const locked=op==='lock'&&!stale&&!others.some(r=>r.same);
+  if(locked){
+    db.prepare(`INSERT INTO edit_locks VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(student,kind,entry)
+      DO UPDATE SET account=excluded.account,year=excluded.year,base=excluded.base,token=excluded.token,expires=excluded.expires`)
+      .run(kind,student,entry,user.id,d.year,base,token,Date.now()+90000);
+  }
+  return {locked,others,stale};
+}
 function handle(db,user,d){
-  if(!d||!Object.hasOwn(names,d.kind)||!['get','put','drop'].includes(d.op)||
+  const lock=['lock','peek','release'].includes(d?.op);
+  if(!d||(!lock&&(!Object.hasOwn(names,d.kind)||!['get','put','drop'].includes(d.op)))||
     typeof d.student!=='string'||typeof d.entry!=='string'||d.entry.length>100||d.student.length>64)
     reject(400,'작성 대상을 확인해 주세요.');
   const {year}=require('./school-store').structure(db);
   if(d.year!==year||d.stamp!==require('./access-control').stamp(db,user)||require('./year-cycle').waiting(db))
     reject(409,'배정이 달라졌습니다. 다시 확인해 주세요.');
+  if(lock)return edit(db,user,d);
   const base=version(db,user,d);
+  if(d.op==='put'&&['section','note','review'].includes(d.kind)&&d.entry)
+    guard(db,user,d.kind==='review'?'revision':d.kind,d.student,d.entry,false);
   if(base!==d.base)reject(409,'새 저장본이 있습니다. 다시 열어 확인하세요.');
   const key=[user.id,year,d.kind,d.student,d.entry],now=Date.now();
   const where=' WHERE account=? AND year=? AND kind=? AND student=? AND entry=?';
@@ -90,4 +152,4 @@ function handle(db,user,d){
     .run(...key,base,token,now,JSON.stringify(d.fields));
   return {token,updated:now};
 }
-module.exports={migrate,clearEmpty,expire,handle,active};
+module.exports={guard,migrate,clearEmpty,expire,handle,active};

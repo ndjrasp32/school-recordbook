@@ -129,6 +129,13 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
   const link=(op,text)=>button(op,text,'ed-link');
   const date=d=>h(d.slice(5).replace('-','.'));
   const badge=a=>`<span class="ed-kind k${workspace.areas.indexOf(a)}">${h(short(a))}</span>`;
+  function noteBody(e){
+    const attr=`data-id="${h(e.id)}"`;
+    return `<div class="ed-report"><p class="journal-text">${h(e.body)}</p>
+      <small>최초 작성 ${h(e.authorName)} · ${h(localTime(e.created))}${e.version>1?`<br>최근 수정 ${h(e.editorName)} · ${h(localTime(e.updated))}`:''}</small>
+      <div class="ed-row">${button('note-edit','관찰 기록 수정','ed-link',attr)}
+      ${e.version>1?button('note-history','수정 이력 보기','ed-link',attr):''}</div></div>`;
+  }
   function reportBody(r) {
     return `<div class="ed-report"><div class="ed-row"><strong>${h(r.stepLabel||'활동 보고서')}</strong>${tag(r.status)}</div>
     ${[['한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['검토 의견',r.feedback]].filter(x=>x[1]).map(([k,v])=>`<div><b>${k}</b><p>${h(v)}</p></div>`).join('')}
@@ -211,7 +218,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
           <span class="ed-event"><strong>${h(name)}</strong>
           <span>${e.categories.map(badge).join('')}<span>${h(e.note?e.authorName:e.teacher)} 교사</span></span>${fileHint}${rows.some(r=>r.amended)?'<small class="sch-late">확정 후 수정 · 학생부 근거 확인</small>':''}</span>
           ${e.note?'<span class="tag tag-gray">관찰</span>':state}<i aria-hidden="true"></i></summary>
-          ${e.note?`<div class="ed-report"><p>${h(e.body)}</p></div>`:rows.length?rows.map(r=>`${data.home&&rows.length>1&&ids.includes(r.activity)?`<label class="inline-check round-pick"><input type="checkbox" name="roundPick" value="${h(r.activity)}" ${picked.has(r.activity)?'checked':''} ${routing||generating?'disabled':''}>${h(r.stepLabel)} 근거로 사용</label>`:''}${reportBody(r)}`).join(''):'<div class="ed-report">참여 중이며 제출한 보고서가 없습니다.</div>'}</details>${destination}</div></div>`;
+          ${e.note?noteBody(e):rows.length?rows.map(r=>`${data.home&&rows.length>1&&ids.includes(r.activity)?`<label class="inline-check round-pick"><input type="checkbox" name="roundPick" value="${h(r.activity)}" ${picked.has(r.activity)?'checked':''} ${routing||generating?'disabled':''}>${h(r.stepLabel)} 근거로 사용</label>`:''}${reportBody(r)}`).join(''):'<div class="ed-report">참여 중이며 제출한 보고서가 없습니다.</div>'}</details>${destination}</div></div>`;
       }).join('')||`<p class="sch-empty">${all.length?'이 영역에 활동 기록이 없습니다. '+link('show-all','전체 영역 보기'):
         data.home?'참여한 활동이 없습니다. 관찰 기록 추가로 학생의 행동을 기록할 수 있습니다.':'참여한 활동이 없습니다.'}</p>`}</div>`;
   }
@@ -292,6 +299,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
       <div>${link('json','확정 근거 JSON')}${sub('csv',icons.download+' 학생부 저장본 CSV')}</div></div>
       ${data.home?'<section class="batch-bar">'+batchBar()+'</section>':
         '<p class="ed-caption">학년부장은 자율·진로·행발을 직접 수정하고 저장할 수 있습니다. 교과세특은 조회만 가능하며, 관찰 기록과 AI 초안은 담임이 작성합니다.</p>'}
+      <div class="editing-notice" data-editing-banner hidden role="status"></div>
       <section class="ed-spread"><div class="ed-list">${timeline()}</div><div class="ed-editor">${editor()}</div></section>
       <dialog class="q-modal annual-modal" aria-labelledby="ed-modal-title"></dialog>`;
   }
@@ -423,7 +431,10 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
   }
   function canClose() {
     const f=modal().querySelector('form[data-school=observation]');
-    return !f||(!f.dataset.busy&&(!f.elements.body.value.trim()||confirm('저장하지 않은 관찰 내용을 버릴까요?')));
+    if(!f)return true;
+    const modified=f.elements.body.value!==f.elements.body.defaultValue||f.elements.day.value!==f.elements.day.defaultValue||
+      [...f.elements.area.options].some(o=>o.selected!==o.defaultSelected);
+    return !f.dataset.busy&&(!modified||confirm('저장하지 않은 관찰 내용을 버릴까요?'));
   }
   function overview() {
     open(data.student.name+' · 학생부 저장본',`<div class="ed-row ed-caption"><span>${workspace.school.year}학년도 · ${h(data.student.room)} · ${h(student)}</span>${sub('csv',icons.download+' 학생부 CSV')}</div>
@@ -432,12 +443,26 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     <p>${h(section(a)?.body||'아직 저장된 문장이 없습니다.')}</p>${section(a)?`<small>${fmt(size(section(a).body))} / ${fmt(data.recordRules.limits[a])} 바이트　·　${h(section(a).editorName)} · ${h(localTime(section(a).updated))}</small>`:''}</article>`).join('')}
     ${dirty()?'<p>저장 전 변경 사항은 이 화면과 CSV에 포함되지 않습니다.</p>':''}`);
   }
-  function note() {
-    open('담임 관찰 기록 추가',`<form data-school="observation" data-copy="note" data-pupil="${h(student)}" data-version="${data.observations.filter(o=>o.author===workspace.user.id).length}" autocomplete="off"><div class="sch-pair">
-      <label>관찰일<input name="day" type="date" required min="${h(workspace.school.from)}" max="${h(lastDay())}" value="${defaultActivityDay()}"></label>
-      <label>관련 영역<select name="area">${workspace.areas.map(a=>`<option ${area===a?'selected':''}>${h(a)}</option>`).join('')}</select></label></div>
-      <label>관찰 내용<textarea name="body" rows="5" required maxlength="4000" placeholder="관찰한 행동과 상황을 구체적으로 기록하세요."></textarea></label>
-      <p class="form-message" role="alert"></p><button class="btn btn-primary" type="submit">관찰 기록 저장</button></form>`);
+  function note(id){
+    const old=data.observations.find(o=>o.id===id);
+    if(!data.home||(id&&!old))return;
+    const version=old?.version??data.observations.filter(o=>o.author===workspace.user.id).length;
+    open(old?'담임 관찰 기록 수정':'담임 관찰 기록 추가',`<form data-school="observation" data-copy="note" data-pupil="${h(student)}" data-entry="${h(old?.id||'')}" data-version="${version}" autocomplete="off">
+      ${old?`<p>최초 작성자 ${h(old.authorName)} · 원문과 이전 수정 이력이 유지됩니다.</p>`:''}
+      <div class="sch-pair">
+      <label>관찰일<input name="day" type="date" required min="${h(workspace.school.from)}" max="${h(lastDay())}" value="${h(old?.day||defaultActivityDay())}"></label>
+      <label>관련 영역<select name="area">${workspace.areas.map(a=>`<option ${(old?.area||area)===a?'selected':''}>${h(a)}</option>`).join('')}</select></label></div>
+      <label>관찰 내용<textarea name="body" rows="5" required maxlength="4000" placeholder="관찰한 행동과 상황을 구체적으로 기록하세요.">${h(old?.body||'')}</textarea></label>
+      <p class="form-message" role="alert"></p><button class="btn btn-primary" type="submit">${old?'수정 내용 저장':'관찰 기록 저장'}</button></form>`);
+  }
+  async function noteHistory(el){
+    const id=el.dataset.id,before=el.dataset.before;
+    const result=await get('history',{student,observation:id,...(before?{before}:{})});
+    if(!active()||!el.isConnected||(before?!modal().open:modal().open))return;
+    const html=result.rows.map(r=>`<article class="ed-final"><strong>${r.version===1?'원문':'버전 '+r.version} · ${h(r.editorName)}</strong>
+      <small> · ${h(localTime(r.updated))}</small><p>${h(r.day)} · ${h(r.area)}</p><p class="journal-text">${h(r.body)}</p></article>`).join('')+
+      (result.more?button('note-history','이전 이력 더 보기','ed-link',`data-id="${h(id)}" data-before="${result.rows.at(-1).version}"`):'');
+    if(before)el.outerHTML=html;else open(data.student.name+' · 관찰 기록 이력',html);
   }
   async function save(f) {
     const a=area,b=buffer(a);
@@ -445,8 +470,13 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
       const fields=Object.fromEntries(new FormData(f));
       f.elements.body.readOnly=true;
       try {
-        const {observation}=await post('observation',{...fields,student});
+        const id=f.dataset.entry;
+        const {observation}=await post('observation',{...fields,student,...(id?{observation:id,version:Number(f.dataset.version)}:{})});
         if (!active()||!f.isConnected) return;
+        if(id){
+          data.observations=data.observations.filter(o=>o.id!==id);
+          if(picked.has(id)&&picked.get(id)!==observation.area)pick([id],picked.get(id),false);
+        }
         data.observations.unshift(observation);
         modal().close();
         filter=area=fields.area;redraw();refreshPicks();
@@ -475,7 +505,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
       if(err.status===409 && active()) {
         const latest=await get('annual',{student});
         if(!active()) return;
-        b.conflict=latest.sections.find(s=>s.area===a);
+        b.conflict=latest.sections.find(s=>s.area===a&&s.version!==b.version);
         if(b.conflict) {b.error='저장본을 비교하세요. 내 문장은 아직 저장되지 않았습니다.';return;}
       }
       b.error=err.message;
@@ -593,11 +623,26 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
       b.version=latest.version;b.error='';delete b.conflict;
       redraw();return;
     }
+    if(op==='latest'){
+      const f=el.closest('form'),id=f.dataset.school==='observation'?f.dataset.entry:null;
+      const fresh=await get('annual',{student});
+      if(!active()||!el.isConnected)return;
+      if(id&&!canClose())return;
+      const pending=changed(area);
+      update(fresh);
+      if(pending&&section(area)?.version!==b.version)b.conflict=section(area);
+      if(id)modal().close();
+      redraw();refreshList();refreshPicks();
+      if(id&&fresh.observations.some(o=>o.id===id))note(id);
+      return;
+    }
     if (op==='close'&&canClose()) modal().close();
     if (op==='document') return inspectDocument(el.dataset.id);
     if (['doc-add','doc-remove','parts-all','parts-none'].includes(op)) return applyDocument(op);
     if (op==='summary') overview();
     if (op==='note') note();
+    if (op==='note-edit')note(el.dataset.id);
+    if (op==='note-history')return noteHistory(el);
     if (op==='jump') form().elements.body.focus();
     if (op==='show-all') {
       filter='';refreshList(true);

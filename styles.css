@@ -1947,6 +1947,16 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 .duty-panel [data-duty-diff]:not(:empty) {font-weight:600;color:#144958}
 .duty-panel label,.duty-panel select {min-width:0;max-width:100%}
 
+
+.editing-notice:not([hidden]) {
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  margin:10px 0; padding:10px 14px; background:#fff6dd; color:#70450a;
+  border-left:3px solid #c87e16; border-radius:6px; font-size:.9rem; line-height:1.6;
+}
+.editing-notice span { flex:1 1 215px; }
+.edit-busy textarea[readonly],.edit-busy input[readonly] { background:#f4f6f8; }
+.edit-busy :is(button[type=submit],button:not([type])) { opacity:.55; cursor:not-allowed; }
+
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

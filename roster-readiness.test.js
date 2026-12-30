@@ -266,7 +266,7 @@ function dutyFixture(t){
   const edit=(previous,teachers,extra={})=>write(admin,'room-roles',{year:2027,room,teachers,previous,confirm:true,...extra});
   const file={year:2027,reconcile:true,counts:cycle.dashboard(db).counts,teachers:[{name:'가상후임',subject:'과학',home:[[1,1]],lead:[]}],
     students:[{name:'가상학생',grade:1,room:1,number:1},{name:'가상전출',grade:1,room:1,number:2}]};
-  const apply=(opts={})=>cycle.apply(db,admin,file,{token:cycle.plan(db,file).token,confirm:'2027학년도 명단 반영',...opts},()=>{});
+  const apply=(opts={})=>cycle.apply(db,admin,file,{token:cycle.plan(db,file,opts.links).token,confirm:'2027학년도 명단 반영',...opts},()=>{});
   return {db,programs,room,write,edit,teacher,other,pupil,file,apply};
 }
 test('공동 담임은 기존 기록을 함께 보며 해제 즉시 이전 세션의 읽기와 쓰기 권한이 사라진다',t=>{
@@ -365,4 +365,178 @@ test('실제 작성본이 있으면 질문을 보호하고 빈 자동 보관본�
   assert.ok(copy('   ',draft.token).empty);
   assert.ok(!step().locked);change();
   assert.throws(()=>copy('이전 양식'),{status:409});
+});
+
+test('현재 학생 소속으로 담임 관찰 수정, 원문과 수정 이력, 학생부 근거를 구분한다',t=>{
+  const {db,programs,teacher,other,pupil,write,edit}=dutyFixture(t);
+  const student=pupil.id,area='진로활동',day='2027-04-02',ai=require('./school-ai');
+  const original=write(teacher,'observation',{student,area,day,body:'토론 자료를 찾아봄'}).observation;
+  const id=original.id,history=(actor,subject=student,before)=>programs.read(db,actor,'history',
+    new URLSearchParams({student:subject,observation:id,...(before?{before}:{})}));
+  const change=(u,version,body,subject=student)=>write(u,'observation',{student:subject,area,day,body,observation:id,version});
+  assert.throws(()=>history(other),{status:403});
+  edit(['old'],['old','next']);
+  const edited=change(other,1,'토론에서 통계 자료를 비교함').observation;
+  assert.equal(edited.version,2);assert.equal(edited.author,'old');assert.equal(edited.editor,'next');
+  assert.throws(()=>change(teacher,1,'다른 창의 내용'),{status:409});
+  assert.throws(()=>change(other,2,'다른 학생','left'),{status:404});
+  assert.throws(()=>history(other,'left'),{status:404});
+  assert.deepEqual(history(teacher).rows.map(x=>x.body),[edited.body,original.body]);
+  assert.equal(db.prepare('SELECT body FROM observations WHERE id=?').pluck().get(id),original.body);
+  ai.setKey(db,admin,{provider:'solar',key:'mock-school-key'});
+  const preview=u=>ai.preview(db,u,{student,area,source:'shared',reportIds:[],observationIds:[id]}).public.prompt;
+  assert.match(preview(teacher),/통계 자료를 비교함/);
+  assert.doesNotMatch(preview(teacher),/토론 자료를 찾아봄/);
+  edit(['old','next'],['next']);
+  assert.throws(()=>change(teacher,2,'해제된 담임'),{status:403});
+  assert.throws(()=>history(teacher),{status:403});
+  assert.throws(()=>preview(teacher),{status:403});
+  for(let n=2;n<13;n++)change(other,n,'확인한 근거 '+n);
+  const page=history(other);assert.equal(page.more,true);assert.equal(page.rows.length,10);
+  assert.equal(history(other,student,page.rows.at(-1).version).rows.at(-1).body,original.body);
+  db.prepare("INSERT INTO staff_roles VALUES('old','home','1학년 2반')").run();
+  db.prepare("UPDATE memberships SET room='1학년 2반' WHERE account='pupil'").run();
+  assert.throws(()=>history(other),{status:403});
+  assert.equal(history(teacher).rows[0].version,13);
+  assert.equal(programs.annual(db,teacher,student).observations.length,1);
+  cycle.endYear(db,admin,{token:cycle.dashboard(db).token,confirm:'2027학년도 종료'});
+  assert.throws(()=>history(teacher));
+  assert.equal(db.prepare('SELECT body FROM latest_observations WHERE id=?').pluck().get(id),'확인한 근거 12');
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+});
+
+test('학급 검토는 학생 반을 따르고 후임에게 별도 활동의 소유권이나 교과 접근권을 주지 않는다',t=>{
+  const {db,teacher,other,write,edit,room}=dutyFixture(t);
+  const {reportAccess}=require('./report-access');
+  const add=db.prepare("INSERT INTO activities VALUES(?,?,?,?,?,'2027-04-12','설명','')");
+  add.run('classA','old',room,'가상 학급 활동','자율활동');
+  add.run('classB','old',room,'가상 이전 교과','교과세특');
+  db.prepare("INSERT INTO records VALUES('classA','pupil',1,'submitted','최초 원문','배움','','',NULL,'2027-04-12')").run();
+  assert.throws(()=>reportAccess(db,other,'classA','pupil'));
+  edit(['old'],['next']);
+  assert.equal(reportAccess(db,other,'classA','pupil').manage,true);
+  assert.throws(()=>reportAccess(db,teacher,'classA','pupil'));
+  assert.throws(()=>reportAccess(db,other,'classB','pupil'));
+  assert.equal(db.prepare("SELECT owner FROM activities WHERE id='classA'").pluck().get(),'old');
+  assert.throws(()=>require('./planner').update(db,teacher,'trash',{kind:'classwork',id:'classA'}));
+  write(other,'revise',{activity:'classA',student:'pupil',version:1,doing:'확인한 원문',learning:'배움',next:''});
+  assert.match(db.prepare("SELECT original FROM report_edits WHERE activity='classA'").pluck().get(),/최초 원문/);
+  db.exec("INSERT INTO staff_roles VALUES('old','home','1학년 2반'); UPDATE memberships SET room='1학년 2반' WHERE account='pupil'");
+  assert.throws(()=>reportAccess(db,other,'classA','pupil'));
+  assert.equal(reportAccess(db,teacher,'classA','pupil').manage,true);
+  assert.equal(reportAccess(db,other,'classA','left').manage,true);
+});
+
+test('전출 시 미확정 신청만 정리하며 오래된 모집 화면의 확정을 거부한다',async t=>{
+  const {db,teacher,pupil,programs,write,apply,file}=dutyFixture(t),left={role:'student',id:'left'};
+  const year=2027,details=id=>programs.read(db,teacher,'program',new URLSearchParams({id}));
+  const runs=[];
+  for(const mode of ['first','select']){
+    const {id}=write(teacher,'create',{mode,title:'가상 행사',guide:'탐구',category:'진로활동',grade:1,capacity:2,
+      day:year+'-04-02',closes:year+'-04-03T12:00',steps:[{deadline:'2028-02-20T11:00'}]});
+    for(const child of [left,pupil])write(child,'apply',{program:id});
+    if(mode==='select')write(teacher,'participants',{program:id,action:'accept',students:['pupil','left']});
+    runs.push([id,details(id).recruitment.revision]);
+  }
+  file.students.pop();
+  await apply({dutyDecisions:['keep'],stop:'중지 1명'});
+  for(const [id,revision] of runs){
+    assert.deepEqual(details(id).students.map(s=>s.id),['pupil']);
+    assert.equal(programs.listPrograms(db,teacher).find(x=>x.id===id).shortlisted,1);
+    assert.throws(()=>write(teacher,'launch',{program:id,revision}),{status:409});
+    write(teacher,'launch',{program:id,revision:details(id).recruitment.revision});
+    assert.equal(details(id).students[0].state,'accepted');
+  }
+  assert.equal(require('./planner').snapshot(db,pupil).rows.length,2);
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+});
+
+test('복귀한 이전 수강생은 재배정 전 읽기만 가능하고 검토 대기 수는 모든 화면에서 같다',async t=>{
+  const {db,teacher,write,programs,apply,file}=dutyFixture(t),courses=require('./courses');
+  const planner=require('./planner'),stats=require('./usage'),left={id:'left',role:'student'};
+  const base=()=>courses.list(db,admin);
+  const publish=classes=>courses.publish(db,admin,{...base(),term:1,classes,removed:[],confirm:true});
+  publish([{teacher:teacher.id,code:'G',subject:'탐구',grade:1,students:['pupil','left'],slots:'금2',location:'1-1'}]);
+  const current=()=>courses.list(db,teacher).classes[0],c=current();
+  const task=title=>write(teacher,'course-request',{course:c.id,revision:current().revision,title,day:'2027-03-12',guide:'탐구',steps:[{deadline:'2028-02-20T11:00'}]}).id;
+  const prog=task('이전 수업'),activity=db.prepare('SELECT activity FROM program_steps WHERE program=?').pluck().get(prog);
+  db.prepare("INSERT INTO records VALUES(?,'left',1,'submitted','가상 과제','배운 점','','',NULL,'2027-03-12')").run(activity);
+  const counts=()=>[planner.snapshot(db,teacher).rows.find(x=>x.program===prog).waiting,current().work.find(x=>x.id===prog).waiting,
+    programs.listPrograms(db,teacher).find(x=>x.id===prog).waiting,stats.dashboard(db,admin,require('./school-store').structure(db)).totals.submitted,stats.usage(db,admin).totals.submitted];
+  assert.deepEqual(counts(),[1,1,1,1,1]);
+  const removed=file.students.pop();await apply({dutyDecisions:['keep'],stop:'중지 1명'});
+  assert.deepEqual(counts(),[0,0,0,0,0]);
+  const newer=task('전출 후 수업');
+  file.students.push(removed);
+  const key=cycle.plan(db,file).rows.find(x=>x.name===removed.name).key;
+  await apply({links:{[key]:'left'},dutyDecisions:['keep']});
+  assert.equal(planner.snapshot(db,left).rows.length,0);
+  assert.deepEqual(counts(),[0,0,0,0,0]);
+  assert.throws(()=>require('./report-access').reportAccess(db,left,activity,'left'),{status:404});
+  assert.throws(()=>require('./report-access').reportAccess(db,teacher,activity,'left'),{status:404});
+  assert.equal(require('./report-forms').collect(db,teacher,activity).length,2);
+  assert.equal(courses.formerWork(db,teacher,{course:c.id}).students[0].reports[0].doing,'가상 과제');
+  const old=base().classes[0];publish([{...old,students:['pupil','left']}]);
+  assert.deepEqual(planner.snapshot(db,left).rows.map(r=>r.program),[prog]);
+  assert.deepEqual(counts(),[1,1,1,1,1]);
+  assert.equal(db.prepare('SELECT count(*) FROM participants WHERE program=? AND student=?').pluck().get(newer,'left'),0);
+  assert.equal(current().former,0);assert.deepEqual(db.pragma('foreign_key_check'),[]);
+});
+
+test('공동 담임의 같은 기록 편집만 잠그고 권한 해제·만료·저장 뒤에는 풀린다',t=>{
+  const {db,teacher,other,write,edit,room,pupil}=dutyFixture(t);
+  const copies=require('./work-copy'),access=require('./access-control');
+  edit(['old'],['old','next']);
+  const student=pupil.id,area='진로활동',data={student,day:'2027-04-20',area,body:'원문',version:0};
+  const id=write(teacher,'observation',data).observation.id;
+  const req=(u,kind,entry,op='lock',base=1,extra={})=>db.transaction(()=>copies.handle(db,u,{
+    op,student,kind,entry,base,year:2027,token:'dummy-0123456789-'+u.id,stamp:access.stamp(db,u),...extra})).immediate();
+  const note=(u,op)=>req(u,'note',id,op);
+  assert.equal(note(teacher).locked,true);
+  assert.deepEqual(note(other,'peek').others,[{same:true,name:'가상전임',label:'관찰 기록'}]);
+  assert.equal(note(other).locked,false);
+  const change=u=>write(u,'observation',{...data,observation:id,version:1,body:'후임이 추가한 근거'});
+  assert.throws(()=>change(other),{status:409});
+  assert.throws(()=>req(other,'note',id,'put',1,{token:'',fields:[['body','충돌']]}),{status:409});
+  assert.throws(()=>req(pupil,'note',id),{status:400});
+  assert.throws(()=>req(other,'note',id,'lock',1,{student:'left'}),{status:403});
+  const section=(u,op)=>req(u,'section',area,op,0);
+  const another=section(other);
+  assert.equal(another.locked,true);assert.equal(another.others[0].same,false);
+  assert.throws(()=>write(teacher,'section',data),{status:409});
+  assert.equal(req(teacher,'section','자율활동','lock',0).locked,true);
+  req(other,'section',area,'release',0,{token:'old-token-00000000'});
+  assert.equal(section(teacher).locked,false);
+  section(other,'release');assert.equal(section(teacher).locked,true);
+  write(teacher,'section',data);
+  assert.equal(section(other).stale,true);assert.throws(()=>write(other,'section',data),{status:409});
+  db.exec("UPDATE edit_locks SET expires=0 WHERE kind='note'");
+  assert.equal(note(other).locked,true);note(other,'release');note(teacher);
+  edit(['old','next'],['next']);
+  assert.equal(note(other).locked,true);
+  assert.throws(()=>note(teacher,'peek'),{status:403});
+  change(other);assert.equal(note(other,'peek').stale,true);
+  assert.equal(db.prepare("SELECT count(*) FROM edit_locks WHERE kind='note'").pluck().get(),0);
+  edit(['next'],['old','next']);
+  db.prepare("INSERT INTO activities VALUES('c','old',?,'가상 학급 활동','자율활동','2027-04-12','설명','')").run(room);
+  db.exec("INSERT INTO records VALUES('c','pupil',1,'submitted','최초 원문','배움','','',NULL,'2027-04-12')");
+  const revise=u=>write(u,'revise',{activity:'c',student,version:1,doing:'편집한 내용',learning:'배움',next:''});
+  assert.equal(req(other,'revision','c').locked,true);
+  assert.throws(()=>revise(teacher),{status:409});revise(other);
+  assert.equal(req(teacher,'revision','c').stale,true);
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+});
+
+test('기존 빈 임시 저장은 추가 질문 변경을 막지 않고 실제 응답은 보호한다',t=>{
+  const {db,teacher,write}=dutyFixture(t);
+  const q=label=>[{label,type:'short',required:false}];
+  const {id}=write(teacher,'create',{mode:'direct',grade:1,capacity:2,students:['pupil'],title:'가상 활동',category:'자율활동',
+    day:'2027-04-02',guide:'탐구',steps:[{deadline:'2028-02-20T11:00'}],questions:q('수정 전')});
+  const activity=db.prepare('SELECT activity FROM program_steps WHERE program=?').pluck().get(id);
+  db.prepare("INSERT INTO records VALUES(?,'pupil',1,'draft','  ','','','',NULL,'2027-04-12')").run(activity);
+  const answer=v=>db.prepare("INSERT INTO report_answers VALUES(?,'pupil',?)").run(activity,JSON.stringify({q1:v}));
+  const change=version=>write(teacher,'change-questions',{version,program:id,activity,questions:q('수정 후')});
+  answer('');change(0);assert.equal(require('./report-forms').questions(db,activity)[0].label,'수정 후');
+  answer('탐구 계획');assert.throws(()=>change(1),{status:409});
+  assert.equal(require('./report-forms').answers(db,activity,'pupil').q1,'탐구 계획');
 });

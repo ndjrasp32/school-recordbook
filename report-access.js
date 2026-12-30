@@ -25,13 +25,17 @@ function reportAccess(db,user,activity,student) {
   if (!task) reject(404,'활동을 찾을 수 없습니다.');
   const member = id => !!db.prepare('SELECT 1 FROM memberships WHERE room=? AND account=?').get(task.room,id);
   const participating = task.program
-    ? !!db.prepare("SELECT 1 FROM participants WHERE program=? AND student=? AND state='accepted'").get(task.program,student)
+    ? !!db.prepare("SELECT 1 FROM live_participants WHERE program=? AND student=?").get(task.program,student)
     : member(student);
   if (user.role==='student' && user.id===student && participating) return {task, student:true};
   if (user.role==='teacher') {
     const {home,lead} = staffAccess(db,user.id,student);
-    const manage = participating && (task.program ? task.owner===user.id : member(user.id) && (task.owner===user.id ||
-      !!db.prepare('SELECT 1 FROM class_reviewers WHERE activity=? AND teacher=?').get(activity,user.id)));
+    // A move to another room changes the homeroom for this student's saved
+    // reports. It never gives access to classmates or to a subject course.
+    const classroom=home&&!task.program&&task.category!=='교과세특'&&
+      !!db.prepare("SELECT 1 FROM records WHERE activity=? AND student=? AND status!='draft'").get(activity,student);
+    const manage = classroom || (participating && (task.program ? task.owner===user.id :
+      !!db.prepare('SELECT 1 FROM class_review_scope WHERE activity=? AND teacher=?').get(activity,user.id)));
     if(task.category==='교과세특'){
       if(manage||lead)return {task,manage,home:false,lead:false,gradeRead:lead};
     }else if (manage || home || lead) return {task, manage, home, lead};

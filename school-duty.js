@@ -20,6 +20,68 @@ function migrate(db){
     PRAGMA user_version=17;`);
   require('./work-copy').clearEmpty(db);
 }
+// Keep the original participants and submissions as history. Only this view
+// grants current access to a round, including after an account is resumed.
+function continuity(db){
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS edit_locks(
+      kind TEXT NOT NULL,student TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,entry TEXT NOT NULL,
+      account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,year INTEGER NOT NULL,
+      base INTEGER NOT NULL,token TEXT NOT NULL,expires INTEGER NOT NULL,
+      PRIMARY KEY(student,kind,entry));
+    CREATE TABLE IF NOT EXISTS observation_edits(
+      observation TEXT NOT NULL REFERENCES observations(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL CHECK(version>1),editor TEXT NOT NULL REFERENCES accounts(id),
+      area TEXT NOT NULL,day TEXT NOT NULL,body TEXT NOT NULL,updated TEXT NOT NULL,
+      PRIMARY KEY(observation,version));
+    CREATE VIEW IF NOT EXISTS latest_observations AS
+      SELECT o.id,o.student,o.author,o.created,coalesce(e.day,o.day) AS day,coalesce(e.area,o.area) AS area,
+        coalesce(e.body,o.body) AS body,coalesce(e.version,1) AS version,coalesce(e.editor,o.author) AS editor,
+        coalesce(e.updated,o.created) AS updated
+      FROM observations o LEFT JOIN observation_edits e ON e.observation=o.id AND e.version=(
+        SELECT max(version) FROM observation_edits WHERE observation=o.id);
+    CREATE VIEW IF NOT EXISTS live_participants AS
+      SELECT p.* FROM participants p
+      WHERE p.state='accepted' AND EXISTS(SELECT 1 FROM memberships WHERE account=p.student)
+        AND NOT EXISTS(SELECT 1 FROM account_holds WHERE account=p.student)
+        AND NOT EXISTS(SELECT 1 FROM course_programs x WHERE x.program=p.program AND NOT EXISTS(
+          SELECT 1 FROM course_members m WHERE m.course=x.course AND m.student=p.student));
+    CREATE VIEW IF NOT EXISTS live_reports AS
+      SELECT r.* FROM records r WHERE NOT EXISTS(SELECT 1 FROM account_holds WHERE account=r.student)
+        AND NOT EXISTS(SELECT 1 FROM program_steps s WHERE s.activity=r.activity AND NOT EXISTS(
+          SELECT 1 FROM live_participants p WHERE p.program=s.program AND p.student=r.student));
+    -- Only review rights follow the student's current homeroom. Neither
+    -- ownership, trash rights nor unrelated programs follow the homeroom.
+    CREATE VIEW IF NOT EXISTS class_review_scope AS
+      SELECT a.id AS activity,a.room,m.account AS teacher,0 AS inherited
+        FROM active_activities a JOIN memberships m ON m.room=a.room
+        WHERE NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=a.id)
+          AND (m.account=a.owner OR EXISTS(SELECT 1 FROM class_reviewers r WHERE r.activity=a.id AND r.teacher=m.account))
+      UNION ALL
+      SELECT a.id,a.room,f.teacher,1
+        FROM active_activities a JOIN staff_roles f ON f.kind='home' AND f.scope=a.room
+        WHERE a.category!='교과세특' AND NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=a.id)
+          AND NOT EXISTS(SELECT 1 FROM memberships m WHERE m.account=f.teacher AND m.room=a.room AND
+             (m.account=a.owner OR EXISTS(SELECT 1 FROM class_reviewers r WHERE r.activity=a.id AND r.teacher=m.account)));
+    PRAGMA user_version=18;`);
+  // Repair earlier withdrawals, including databases where the enrollment
+  // links have already been removed. Never alter a launched recruitment.
+  for(const id of db.prepare(`SELECT DISTINCT p.student FROM participants p
+    JOIN recruitments q ON q.program=p.program JOIN current_programs a ON a.id=q.program
+    WHERE q.started='' AND EXISTS(SELECT 1 FROM departed_students d WHERE d.account=p.student
+      AND d.year=(SELECT year FROM school_settings))
+      AND NOT EXISTS(SELECT 1 FROM memberships WHERE account=p.student)`).pluck().all())
+    withdrawApplications(db,id);
+}
+function withdrawApplications(db,id){
+  const rows=db.prepare(`SELECT p.program FROM participants p JOIN recruitments q ON q.program=p.program
+    JOIN current_programs a ON a.id=p.program WHERE p.student=? AND q.started=''`).pluck().all(id);
+  for(const program of rows){
+    db.prepare('DELETE FROM candidates WHERE program=? AND student=?').run(program,id);
+    db.prepare('DELETE FROM participants WHERE program=? AND student=?').run(program,id);
+    db.prepare('UPDATE recruitments SET revision=revision+1 WHERE program=?').run(program);
+  }
+}
 function remove(db,teacher,kind,scope){
   db.prepare('DELETE FROM staff_roles WHERE teacher=? AND kind=? AND scope=?').run(teacher,kind,scope);
   if(kind==='home'&&db.prepare('SELECT 1 FROM home_links WHERE account=? AND room=?').get(teacher,scope)){
@@ -51,6 +113,7 @@ function setRoom(db,user,data){
   return {ok:true};
 }
 function depart(db,id,year){
+  withdrawApplications(db,id);
   db.prepare(`INSERT OR REPLACE INTO departed_students
     SELECT ?,a.id,a.name,r.grade,m.room,p.number FROM accounts a JOIN memberships m ON m.account=a.id
     JOIN school_rooms r ON r.room=m.room LEFT JOIN student_profiles p ON p.account=a.id
@@ -68,4 +131,4 @@ function archiveMember(db,course,student){
   db.prepare(`INSERT OR REPLACE INTO former_course_members SELECT ?,a.id,m.room,p.number FROM accounts a
     LEFT JOIN memberships m ON m.account=a.id LEFT JOIN student_profiles p ON p.account=a.id WHERE a.id=?`).run(course,student);
 }
-module.exports={migrate,remove,setRoom,depart,archiveMember};
+module.exports={migrate,continuity,remove,setRoom,depart,archiveMember};

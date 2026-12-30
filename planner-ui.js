@@ -140,7 +140,7 @@ const plannerUI=(()=>{
         <button type="button" class="btn btn-outline" data-plan="restore" data-id="${i}">복원</button></div>`).join('')||'<p>삭제한 활동이 없습니다.</p>'}</section>`;
   }
   function removeButton(a,kind) {
-    if (a.owner!==workspace.user.id) return '';
+    if (a.inherited||a.owner!==workspace.user.id) return '';
     return `<button class="plan-delete" type="button" data-plan="trash" data-id="${h(a.id)}" data-kind="${kind}" data-title="${h(a.title)}">${icons.trash}활동 삭제</button>`;
   }
   const post=(name,data)=>api('school/'+name,data);

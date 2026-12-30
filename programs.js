@@ -228,18 +228,18 @@ function launch(db,user,data) {
 
 function listPrograms(db,user,discover=false) {
   const common=`SELECT p.*,t.name AS teacher,
-    (SELECT count(*) FROM participants WHERE program=p.id AND state='accepted') AS enrolled,
+    (SELECT count(*) FROM live_participants WHERE program=p.id) AS enrolled,
     (SELECT count(*) FROM program_steps WHERE program=p.id) AS rounds,
     (SELECT max(deadline) FROM program_steps WHERE program=p.id) AS finalDue`;
   if (user.role==='teacher') return db.prepare(common+`,
     (SELECT count(*) FROM participants WHERE program=p.id AND state='pending') AS pending,
     EXISTS(SELECT 1 FROM recruitments WHERE program=p.id AND started='') AS recruiting,
     (SELECT count(*) FROM candidates WHERE program=p.id) AS shortlisted,
-    (SELECT count(*) FROM program_steps s JOIN records r ON r.activity=s.activity
-      WHERE s.program=p.id AND r.status='submitted' AND EXISTS(SELECT 1 FROM memberships WHERE account=r.student) AND r.student NOT IN (SELECT account FROM account_holds)) AS waiting
+    (SELECT count(*) FROM program_steps s JOIN live_reports r ON r.activity=s.activity
+      WHERE s.program=p.id AND r.status='submitted') AS waiting
     FROM active_programs p JOIN accounts t ON t.id=p.owner WHERE p.owner=? ORDER BY p.created DESC,p.id`).all(user.id);
   requireRole(user,'student');
-  if (!discover) return db.prepare(common+`,m.state FROM participants m JOIN active_programs p ON p.id=m.program
+  if (!discover) return db.prepare(common+`,m.state FROM live_participants m JOIN active_programs p ON p.id=m.program
     JOIN accounts t ON t.id=p.owner WHERE m.student=? AND m.state='accepted'
     ORDER BY p.created DESC,p.id`).all(user.id);
   // Recruitment notices have a separate, limited projection. Neither an
@@ -260,10 +260,12 @@ function detail(db,user,id) {
     EXISTS(SELECT 1 FROM account_holds h WHERE h.account=p.student) AS paused,
     EXISTS(SELECT 1 FROM candidates WHERE program=p.program AND student=p.student) AS chosen FROM participants p
     JOIN accounts s ON s.id=p.student JOIN memberships m ON m.account=s.id
-    LEFT JOIN student_profiles sp ON sp.account=s.id WHERE p.program=? ORDER BY p.rowid`).all(id);
+    LEFT JOIN student_profiles sp ON sp.account=s.id WHERE p.program=?
+      AND (p.state!='accepted' OR EXISTS(SELECT 1 FROM live_participants l WHERE l.program=p.program AND l.student=p.student))
+      ORDER BY p.rowid`).all(id);
   const steps=db.prepare('SELECT * FROM submission_steps WHERE program=? ORDER BY position').all(id);
   const reports=db.prepare(`SELECT r.student,r.activity,r.status,r.version,
-    EXISTS (SELECT 1 FROM report_edits e WHERE e.activity=r.activity AND e.student=r.student AND e.version=r.version-1 AND r.status='approved') AS amended FROM records r
+    EXISTS (SELECT 1 FROM report_edits e WHERE e.activity=r.activity AND e.student=r.student AND e.version=r.version-1 AND r.status='approved') AS amended FROM live_reports r
     JOIN program_steps step ON step.activity=r.activity WHERE step.program=? AND r.status!='draft'`).all(id);
   for(const step of steps) {
     step.questions=forms.questions(db,step.activity);
@@ -274,7 +276,17 @@ function detail(db,user,id) {
 }
 
 function questionLocked(db,activity){
-  return !!db.prepare('SELECT 1 FROM records WHERE activity=? LIMIT 1').get(activity)||require('./work-copy').active(db,'report',activity);
+  if(require('./work-copy').active(db,'report',activity))return true;
+  // Pre-upgrade clients could save a completely empty draft. Keep its version
+  // for concurrent edits, but ignore it when deciding whether to lock a form.
+  const drafts=db.prepare(`SELECT r.*,a.answers,
+    EXISTS(SELECT 1 FROM assignment_files f WHERE f.activity=r.activity AND f.student=r.student AND f.linked=1) AS files
+    FROM records r LEFT JOIN report_answers a ON a.activity=r.activity AND a.student=r.student WHERE r.activity=?`);
+  for(const r of drafts.iterate(activity)){
+    if(r.status!=='draft'||r.reviewer||r.feedback||r.files||[r.doing,r.learning,r.next].some(x=>x.trim())
+      ||forms.hasAnswers(JSON.parse(r.answers||'{}')))return true;
+  }
+  return false;
 }
 function editProgram(db,user,op,data) {
   const p=ownProgram(db,user,field(data.program,80));
@@ -287,6 +299,8 @@ function editProgram(db,user,op,data) {
     const version=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(step.activity)?.question_version||0;
     if(version!==data.version) reject(409,'질문이 변경되었습니다. 새로고침하세요.');
     const questions=forms.normalize(data.questions,1).map(q=>({...q,scope:'all'}));
+    // The lock check above guarantees any old answer map contains only blanks.
+    db.prepare('DELETE FROM report_answers WHERE activity=?').run(step.activity);
     db.prepare('DELETE FROM report_forms WHERE activity=?').run(step.activity);
     forms.install(db,step.activity,questions,1,1);
     db.prepare(`INSERT INTO step_revisions(activity,question_version) VALUES (?,1)
@@ -346,8 +360,7 @@ function annual(db,user,id) {
   }
   assignments.populate(db,reports);
   forms.populate(db,reports);
-  const observations=home?db.prepare(`SELECT o.*,a.name AS authorName FROM observations o JOIN accounts a ON o.author=a.id
-    WHERE o.student=? AND NOT EXISTS(SELECT 1 FROM closed_entries WHERE kind='observation' AND id=o.id) ORDER BY o.day DESC,o.rowid DESC`).all(id):[];
+  const observations=home?db.prepare(observationQuery+' AND o.student=? ORDER BY o.day DESC,o.created DESC,o.id').all(id):[];
   const sections=db.prepare(`SELECT s.*,a.name AS editorName FROM student_sections s JOIN accounts a ON a.id=s.editor
     WHERE student=?`).all(id);
   return {student:row,home,lead,programs,reports,observations,sections,recordRules:activeRules(db)};
@@ -369,6 +382,7 @@ function revise(db,user,data) {
   if (!canEdit) reject(403,'활동 담당 교사 또는 학년부장만 수정할 수 있습니다.');
   if (data.version!==current.version) reject(409,'다른 화면에서 보고서를 수정했습니다. 새로고침하세요.');
   const now=new Date().toISOString();
+  require('./work-copy').guard(db,user,'revision',current.student,current.activity);
   const fields=['doing','learning','next'].map(k=>field(data[k],4000,false));
   if (!fields.some(Boolean) && !current.attachments.length) reject(400,'원문을 모두 지울 수 없습니다.');
   db.prepare('INSERT INTO report_edits VALUES (?,?,?,?,?,?)').run(current.activity,current.student,current.version,user.id,now,
@@ -393,7 +407,25 @@ function chooseArea(db,user,data) {
   return {entry,area:data.area};
 }
 
+const observationQuery=`SELECT o.*,a.name AS authorName,e.name AS editorName
+  FROM latest_observations o JOIN accounts a ON o.author=a.id JOIN accounts e ON e.id=o.editor
+  WHERE NOT EXISTS(SELECT 1 FROM closed_entries WHERE kind='observation' AND id=o.id)`;
+function observationHistory(db,user,q){
+  const student=field(q.get('student'),64),id=field(q.get('observation'),80);
+  if(!staffAccess(db,user.id,student).home)reject(403,'현재 담임만 관찰 기록을 볼 수 있습니다.');
+  const row=db.prepare(observationQuery+' AND o.student=? AND o.id=?').get(student,id);
+  if(!row)reject(404,'해당 학생의 관찰 기록을 찾을 수 없습니다.');
+  const before=Number(q.get('before')||Number.MAX_SAFE_INTEGER);
+  if(!Number.isSafeInteger(before)||before<1)reject(400,'저장 이력 범위를 확인하세요.');
+  const rows=db.prepare(`SELECT o.area,o.day,o.body,o.created AS updated,1 AS version,a.name AS editorName
+     FROM observations o JOIN accounts a ON a.id=o.author WHERE o.id=? AND 1<?
+     UNION ALL SELECT e.area,e.day,e.body,e.updated,e.version,a.name
+     FROM observation_edits e JOIN accounts a ON a.id=e.editor WHERE e.observation=? AND e.version<?
+     ORDER BY version DESC LIMIT 11`).all(id,before,id,before);
+  return {rows:rows.slice(0,10),more:rows.length>10};
+}
 function sectionHistory(db,user,q) {
+  if(q.has('observation'))return observationHistory(db,user,q);
   const student=field(q.get('student'),64),area=field(q.get('area'),40);
   const {home,lead}=staffAccess(db,user.id,student);
   if (!home&&!lead) reject(403,'담당 학생만 조회할 수 있습니다.');
@@ -413,15 +445,27 @@ function writeAnnual(db,user,data,observation) {
   const now=new Date().toISOString();
   if (observation) {
     checkDate(data.day,...yearSpan(db));
-    const id=randomUUID();
-    db.prepare('INSERT INTO observations VALUES (?,?,?,?,?,?,?)').run(id,student,user.id,data.area,data.day,field(data.body,4000),now);
-    db.prepare('DELETE FROM writing_drafts WHERE account=? AND kind=? AND student=? AND entry=?').run(user.id,'note',student,'');
-    return {ok:true,observation:db.prepare('SELECT o.*,a.name AS authorName FROM observations o JOIN accounts a ON a.id=o.author WHERE o.id=?').get(id)};
+    const edit=data.observation!==undefined;
+    const id=edit?field(data.observation,80):randomUUID(),body=field(data.body,4000);
+    if(edit){
+      const old=db.prepare(observationQuery+' AND o.student=? AND o.id=?').get(student,id);
+      if(!old)reject(404,'해당 학생의 관찰 기록을 찾을 수 없습니다.');
+      if(old.version!==data.version)reject(409,'다른 화면에서 수정했습니다. 작성한 내용을 복사한 뒤 새로고침하세요.');
+      require('./work-copy').guard(db,user,'note',student,id);
+      if(old.body!==body||old.area!==data.area||old.day!==data.day){
+        db.prepare('INSERT INTO observation_edits VALUES (?,?,?,?,?,?,?)')
+          .run(id,old.version+1,user.id,data.area,data.day,body,now);
+        require('./access-control').audit(db,user.id,'담임 관찰 기록 수정',id);
+      }
+    }else db.prepare('INSERT INTO observations VALUES (?,?,?,?,?,?,?)').run(id,student,user.id,data.area,data.day,body,now);
+    db.prepare("DELETE FROM writing_drafts WHERE account=? AND kind='note' AND student=? AND entry=?").run(user.id,student,edit?id:'');
+    return {ok:true,observation:db.prepare(observationQuery+' AND o.id=?').get(id)};
   } else {
     const old=db.prepare('SELECT version FROM student_sections WHERE student=? AND area=?').get(student,data.area);
     if ((old?.version||0)!==data.version) reject(409,'학생부가 다른 화면에서 변경됐습니다. 내용을 복사한 뒤 새로고침하세요.');
     // This snapshot and its replacement share the same write transaction.
     const body=sectionBody(db,data.body,data.area);
+    require('./work-copy').guard(db,user,'section',student,data.area);
     if (old) db.prepare(`INSERT INTO section_history(student,area,version,body,editor,updated)
       SELECT student,area,version,body,editor,updated FROM student_sections
       WHERE student=? AND area=? AND version=?`).run(student,data.area,old.version);

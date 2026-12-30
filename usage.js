@@ -7,7 +7,7 @@ const {reject}=require('./account-store');
 
 // Keep the home page and PDF on the same roster and activity boundaries.
 const currentStudents=`SELECT a.id,coalesce(min(c.grade),0) grade FROM accounts a
-    LEFT JOIN memberships m ON a.id=m.account LEFT JOIN school_rooms c ON c.room=m.room WHERE a.role='student' AND a.id NOT IN (SELECT student FROM graduates) GROUP BY a.id`;
+    LEFT JOIN memberships m ON a.id=m.account LEFT JOIN school_rooms c ON c.room=m.room WHERE a.role='student' AND a.id NOT IN (SELECT student FROM graduates) AND a.id NOT IN (SELECT account FROM account_holds) GROUP BY a.id`;
 const currentActivities=`SELECT owner,day,mode FROM active_programs WHERE day>=? AND day<?
     UNION ALL SELECT owner,day,'class' mode FROM active_activities a WHERE day>=? AND day<?
     AND NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=a.id)`;
@@ -26,7 +26,7 @@ function dashboard(db,user,school) {
   const missing={...unassigned(db,school),students:0};
   const grouped=db.prepare(`WITH roster AS (${currentStudents}), work AS (
       SELECT r.student,count(*) reports,sum(r.status='submitted') pending
-      FROM records r JOIN active_activities a ON r.activity=a.id
+      FROM live_reports r JOIN active_activities a ON r.activity=a.id
       WHERE r.status!='draft' AND a.day>=? AND a.day<? GROUP BY r.student
     )
     SELECT s.grade,count(*) students,count(w.student) active,
@@ -90,7 +90,7 @@ function usage(db,user) {
   // A traditional classroom task has no sign-up list, so use submitted work.
   totals.organizers=operators.size;
   const participants=new Set();
-  for (const r of db.prepare(`SELECT m.student,count(*) n FROM participants m JOIN active_programs p ON m.program=p.id
+  for (const r of db.prepare(`SELECT m.student,count(*) n FROM live_participants m JOIN active_programs p ON m.program=p.id
     WHERE m.state='accepted' AND p.day>=? AND p.day<? GROUP BY m.student`).iterate(from,until)) {
     if (!students.has(r.student)) continue;
     participants.add(r.student);
@@ -98,7 +98,7 @@ function usage(db,user) {
   }
   for (const r of db.prepare(`SELECT r.student,r.status,r.reviewer,a.day,s.program,s.fileMode,
     (SELECT count(*) FROM assignment_files f WHERE f.activity=r.activity AND f.student=r.student AND f.linked=1) files
-    FROM records r JOIN active_activities a ON r.activity=a.id LEFT JOIN submission_steps s ON s.activity=a.id
+    FROM live_reports r JOIN active_activities a ON r.activity=a.id LEFT JOIN submission_steps s ON s.activity=a.id
     WHERE r.status!='draft' AND a.day>=? AND a.day<?`).iterate(from,until)) {
     const student=students.get(r.student),m=byMonth(r.day);
     if (!student) continue;
@@ -163,11 +163,11 @@ function teacherUsage(db,user,grade=null) {
       SELECT DISTINCT m.account FROM memberships m JOIN school_rooms c ON c.room=m.room WHERE c.grade=:grade
     ), submitted AS (
       SELECT a.id, count(*) AS reports, sum(r.status='approved') AS approved
-      FROM active_activities a JOIN records r ON r.activity=a.id
+      FROM active_activities a JOIN live_reports r ON r.activity=a.id
       WHERE a.day>=:from AND a.day<:until AND r.status!='draft'
         AND (:grade IS NULL OR r.student IN pupils) GROUP BY a.id
     ), enrolled AS (
-      SELECT program,count(*) AS total FROM participants WHERE state='accepted'
+      SELECT program,count(*) AS total FROM live_participants WHERE state='accepted'
         AND (:grade IS NULL OR student IN pupils) GROUP BY program
     )
     SELECT p.owner,p.title,p.category,p.day,p.subject,

@@ -161,7 +161,14 @@ async function download(db,user,id,res) {
   const f = db.prepare(`SELECT f.id,f.name,f.size,f.student,f.activity FROM assignment_files f
     JOIN active_activities a ON a.id=f.activity JOIN records r ON r.activity=f.activity AND r.student=f.student
     WHERE f.id=? AND f.linked=1 AND (f.student=? OR (?='teacher' AND r.status!='draft'))`).get(id,user.id,user.role);
-  if (f && user.id!==f.student) {
+  // A former student's file is evidence, not a grant to open or edit a report.
+  // Resolve the current course owner again on every download, even after handoff.
+  const archived=f&&user.role==='teacher'&&db.prepare(`SELECT 1 FROM former_course_members m
+    JOIN courses c ON c.id=m.course JOIN course_programs cp ON cp.course=c.id
+    JOIN program_steps ps ON ps.program=cp.program JOIN active_activities a ON a.id=ps.activity
+    WHERE c.year=(SELECT year FROM school_settings) AND m.student=? AND ps.activity=?
+      AND c.teacher=? AND a.owner=c.teacher`).get(f.student,f.activity,user.id);
+  if (f && user.id!==f.student&&!archived) {
     const rights=reportAccess(db,user,f.activity,f.student);
     if(rights.gradeRead&&!rights.manage)reject(403,'교과세특 첨부 원본은 담당 교사만 받을 수 있습니다.');
   }

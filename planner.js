@@ -16,7 +16,7 @@ function profile(db,user) {
     trash:db.prepare(`SELECT p.id,p.title,p.day,t.removed,'program' kind FROM trashed_programs t
       JOIN current_programs p ON p.id=t.id WHERE p.owner=?
       UNION ALL SELECT a.id,a.title,a.day,t.removed,'classwork' FROM trashed_classwork t
-      JOIN current_activities a ON a.id=t.id WHERE a.owner=? ORDER BY removed DESC`).all(user.id,user.id)
+      JOIN current_activities a ON a.id=t.id WHERE a.owner=? AND EXISTS(SELECT 1 FROM memberships WHERE account=a.owner AND room=a.room) ORDER BY removed DESC`).all(user.id,user.id)
   };
 }
 
@@ -36,15 +36,15 @@ function snapshot(db,user,now=kstMinute()) {
   // its deadlines. Teachers get aggregate counts, never the content of drafts.
   const rows=teacher?db.prepare(`SELECT s.activity,p.id program,p.title,s.label,s.deadline,
       EXISTS(SELECT 1 FROM recruitments q WHERE q.program=p.id AND q.started='') recruiting,
-      (SELECT count(*) FROM participants m WHERE m.program=p.id AND m.state='accepted') total,
+      (SELECT count(*) FROM live_participants m WHERE m.program=p.id AND m.state='accepted') total,
       count(r.student) received,count(CASE WHEN r.status='submitted' THEN 1 END) waiting,
       coalesce(sum(r.version),0) version
     FROM active_programs p JOIN program_steps s ON s.program=p.id
-    LEFT JOIN records r ON r.activity=s.activity AND r.status IN ('submitted','approved')
+    LEFT JOIN live_reports r ON r.activity=s.activity AND r.status IN ('submitted','approved')
     WHERE p.owner=? GROUP BY s.activity`).all(user.id)
   :db.prepare(`SELECT s.activity,p.id program,p.title,s.label,s.deadline,r.status,r.version,
       r.reviewer IS NOT NULL AS reviewed, EXISTS(SELECT 1 FROM step_revisions v WHERE v.activity=s.activity AND v.schedule_version>0) AS rescheduled
-    FROM participants m JOIN active_programs p ON p.id=m.program JOIN program_steps s ON s.program=p.id
+    FROM live_participants m JOIN active_programs p ON p.id=m.program JOIN program_steps s ON s.program=p.id
     LEFT JOIN records r ON r.activity=s.activity AND r.student=m.student
     WHERE m.student=? AND m.state='accepted'`).all(user.id);
   const seen=new Map(db.prepare('SELECT activity,token FROM notification_reads WHERE account=?').all(user.id).map(r=>[r.activity,r.token]));
@@ -106,6 +106,7 @@ function update(db,user,op,data) {
   if (!program && data.kind!=='classwork') reject(400,'활동 유형을 확인하세요.');
   const entry=program?db.prepare('SELECT id FROM current_programs WHERE id=? AND owner=?').get(id,user.id)
     :db.prepare(`SELECT id FROM current_activities WHERE id=? AND owner=?
+      AND EXISTS(SELECT 1 FROM memberships WHERE account=current_activities.owner AND room=current_activities.room)
       AND NOT EXISTS(SELECT 1 FROM program_steps WHERE activity=current_activities.id)`).get(id,user.id);
   if (!entry) reject(404,'직접 개설한 활동을 선택하세요.');
   // Store one tombstone per program. All rounds, answers, files and review
