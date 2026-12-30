@@ -36,7 +36,11 @@ function createJournal(options={}) {
   const journal={handle,entryInfo,pilot:false,adminSession(key){
     return db.prepare("SELECT s.expires FROM sessions s JOIN accounts a ON a.id=s.account WHERE digest=? AND expires>? AND a.role='admin' AND a.id='admin' AND a.must_change_password=0").get(key,Date.now());
   },logoutAdmin(key){db.prepare("DELETE FROM sessions WHERE digest=? AND account='admin'").run(key);}};
-  const cycle=require('./year-cycle'),years=cycle.manager(db);
+  const cycle=require('./year-cycle'),years=cycle.manager(db,key=>{
+    if(options.directory){trialGeneration++;trialLocked=true;trialAI=false;}
+    options.parent?.logoutAdmin(key);
+    jobs.clear();require('./report-text').clear(db);
+  });
   const courseImports=require('./course-import').manager(db);
   const transfers = createUploadQueue();
   const jobs = ai.createJobs(db);

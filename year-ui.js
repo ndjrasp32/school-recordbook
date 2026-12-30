@@ -13,6 +13,36 @@ const yearUI=(()=>{
   const seat=s=>s.grade+'학년 '+s.room+'반 '+s.number+'번';
   const duties=t=>[...t.home.map(([g,c])=>g+'-'+c+' 담임'),...t.lead.map(g=>g+'학년부장')].join(' · ')||'활동교사';
   const table=(head,rows,label)=>placementUI.searchable(`<div class="sch-scroll placement-table" tabindex="0"><table><thead><tr>${head.map(x=>'<th scope="col">'+h(x)+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map((v,i)=>'<td data-col="'+h(head[i])+'">'+h(String(v??''))+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`,label,rows.length);
+  function wizard(d){
+    const active=d.students>0&&!d.pending,ready=workspace.placement?.canClose&&d.planned;
+    const total=d.counts.reduce((a,b)=>a+b,0);
+    const plan=workspace.placement;
+    const go=(key,text)=>`<button type="button" class="btn btn-outline" data-placement="${key}">${text}</button>`;
+    const step=(title,detail,done)=>`<li class="${done?'done':''}"><b>${title}</b><span>${detail}</span></li>`;
+    return section(`<div class="place-row"><h2>학년도 개설 마법사</h2><span class="year-step">${d.year}학년도</span></div>
+      <ol class="year-path">
+       ${step('학생 명단',active?d.students+'명 등록':'전체 명렬표 준비',active)}
+       ${step('교사와 담당 반',d.homes+' / '+total+'개 반 담임 배정',d.homes===total)}
+       ${step('학년도 시작',active?'학급 활동 가능':'검토 후 시작',active)}
+       ${step('교과 시간표',d.timetable.map(c=>c.term+'학기 '+c.n+'반 확정').join(' · ')+(d.provisional.length?'　임시안 있음':'')||'시작 후 별도 확정',d.timetable.length>0)}
+      </ol>
+      ${active?`<p>담임과 일반 활동은 시간표 확정 전에도 운영할 수 있습니다. 3월에 시간표가 바뀌면 교과 수업반에서 임시안을 검토하고 준비된 반부터 확정하세요.</p>
+        <div class="sch-line"><button type="button" class="btn btn-primary" data-panel="courses">시간표 등록 · 변경 관리</button><button class="btn btn-outline" type="button" data-panel="roles">교사 권한 확인</button></div>
+        <details ${d.planned?'open':''} class="year-next"><summary>${d.year+1}학년도 준비 · 진급과 신입생을 함께 등록</summary>
+        <p>① 반배정표에서 이전 학년·반·번호와 이름을 대조해 배정안을 저장합니다. ② 새 신입생 명단과 업무분장을 올립니다. ③ 전체 명단을 확인하고 마감과 개설을 한 번에 확정합니다.</p>
+        <div class="sch-line">${go('promote','반배정표 양식 · 업로드')}${go('review','배정 확인 · '+plan.ready+'명 배정 / '+plan.missing+'명 확인')}</div>
+        ${ready?advancePanel(d):'<p>졸업 예정자를 제외한 학생의 배정안을 모두 저장하면 다음 단계가 열립니다. 전출·유급 또는 학급 수 변경이 있으면 전체 명단 방식을 검토하세요.</p>'}</details>`:
+        '<p>처음 개설할 때는 전 학년 명렬표와 업무분장으로 시작하세요. 진급 배정표와 교과 시간표는 필요하지 않습니다.</p>'}`);
+  }
+  function advancePanel(d){
+    return `<form data-year-action="advance"><h3>${d.year+1}학년도 신입생과 교사 등록</h3>
+      <p>진급생은 고정 아이디를 유지하고 신입생은 가나다순으로 발급합니다. 새 업무분장의 담임과 학년부장을 함께 확인합니다.</p>
+      <div class="sch-line"><a class="btn btn-outline" href="api/admin/intake-template.xlsx" download>신입생 엑셀 양식</a></div>
+      <div class="sch-pair"><label>신입생 명단 · XLSX 또는 CSV<input type="file" name="roster" accept=".xlsx,.csv" required></label>
+      <label>새 학년도 업무분장 · HWP<input type="file" name="duty" accept=".hwp" required></label></div>
+      <p>신입생은 이름, 반, 번호를 넣으세요. 연락처는 선택입니다. 업무분장 제목에 새 학년도와 전체 학급의 담임 배정이 필요합니다.</p>
+      ${message}${submitButton('진급생 · 신입생 · 교사 함께 검토')}</form>`;
+  }
   function importPanel(d){
     return section(`<form data-year-action="read"><div class="place-row"><h2>${d.year}학년도 명단 등록</h2><span class="year-step">1 / 3　파일 선택</span></div>
       <p>전체 학생 명단과 업무분장에서 반별 인원, 담임, 학년부장과 교과를 대조합니다. 먼저 미리보기에서 인원과 계정 연결을 확인하세요.</p>
@@ -30,6 +60,7 @@ const yearUI=(()=>{
     const candidates=d.rows.filter(r=>r.candidates.length).sort((a,b)=>Number(b.ambiguous)-Number(a.ambiguous));
     const missing=d.rows.filter(r=>!r.id).length;
     return section(`<div class="place-row"><h2>${d.year}학년도 명단 검토</h2><span class="year-step">2 / 3　인원과 권한 확인</span></div>
+      ${d.advance?`<p class="ed-warning">진급 ${ss.filter(x=>!x.fresh).length}명 · 신입생 ${ss.filter(x=>x.fresh).length}명 · 졸업 예정 ${d.graduating}명입니다. 진급생의 계정은 이전 학급과 번호로 연결했습니다.</p>`:''}
       <p class="year-totals"><b>학생 ${ss.length}명</b><b>교사 ${ts.length}명</b><b>담임 ${ts.filter(t=>t.home.length).length}명</b><b>학년부장 ${ts.filter(t=>t.lead.length).length}명</b></p>
       <p>${d.counts.map((n,i)=>(i+1)+'학년 '+n+'개 반 '+ss.filter(s=>s.grade===i+1).length+'명').join('　·　')}　/　취소선 ${d.excluded}건 제외</p>
       ${d.missingYear?`<p class="ed-warning">${h(d.missingYear)}에서 학년도를 찾지 못했습니다. ${d.year}학년도 문서인지 확인하세요.</p>`:''}
@@ -48,6 +79,7 @@ const yearUI=(()=>{
       ${d.absent.length?`<details open><summary>명단에서 빠진 기존 계정 ${d.absent.length}명 · 사용 중지 예정</summary>${table(['구분','이름','아이디','이전 학급'],d.absent.map(s=>[s.role==='teacher'?'교사':'학생',s.name,s.id,s.room||'—']),'중지할 계정 검색')}</details>`:''}
       ${actionButton('cancel','파일 다시 선택')}`)+(!missing?section(`<form data-year-action="start"><div class="place-row"><h2>최종 확인</h2><span class="year-step">3 / 3　학년도 시작</span></div>
       <p>기존에 비밀번호를 변경한 계정은 비밀번호를 유지합니다. 신규·첫 로그인 전 계정은 개인별 임시 비밀번호를 발급합니다. 공통 비밀번호를 지정할 경우 개인별 인증코드도 필요합니다.</p>
+      ${d.advance?`<p>확정하면 기존 기록은 3년 보관으로 전환되고 모든 계정이 로그아웃됩니다. 이전 개인 AI 키는 삭제됩니다. 전출·유급과 백업을 먼저 확인하세요.</p><label>확인 문구　${d.year-1}학년도 종료<input name="close" autocomplete="off" required></label>`:''}
       <div class="sch-pair"><label>공통 임시 비밀번호 (선택)<input type="password" name="password" minlength="8" maxlength="256" autocomplete="new-password" placeholder="비워 두면 개인별로 발급"></label>
       <label>확인 문구　${d.year}학년도 시작<input name="confirm" autocomplete="off" required></label></div>
       <label class="year-check"><input type="checkbox" required> 학생·교사 명단과 권한, 사용 중지 대상을 확인했습니다.</label>
@@ -66,13 +98,12 @@ const yearUI=(()=>{
   function view(){
     const d=workspace.yearInfo;if(!d)return '';
     if(preview)return previewPanel(preview);
-    return section(`<div class="place-row"><h2>${d.year}학년도 · ${d.pending?'시작 준비':d.opened||d.students?'운영 중':'명단 등록 전'}</h2>
+    return wizard(d)+section(`<div class="place-row"><h2>${d.year}학년도 · ${d.pending?'시작 준비':d.opened||d.students?'운영 중':'명단 등록 전'}</h2>
       ${d.tickets?actionButton('tickets','초기 발급표 다운로드 · '+d.tickets+'명'):''}</div>
       <p class="year-totals"><b>학생 ${d.students}명</b><b>교사 ${d.teachers}명</b><span>제출 기록 ${d.reports}건</span><span>학생부 ${d.sections}건</span></p>
-      <p><b>교사 명단 교체</b>　학년도 종료 후 새 학생 명단과 업무분장표를 올리세요. 기존 계정을 연결해 새 담당 반과 보직을 적용하고, 명단에서 빠진 교사는 사용을 중지해 이전 기록을 보존합니다.</p>
+      <p>진급 배정안을 사용할 때는 위 마법사에서 다음 학년도를 준비하세요. 전 학년 명단으로 다시 개설할 때만 아래 학년도 종료를 사용하세요.</p>
       ${d.tickets?'<p>첫 비밀번호 변경 전인 계정만 발급표에 포함됩니다. 관리자가 개별 전달한 뒤 내려받은 파일을 삭제하세요.</p>':''}
       ${d.pending?'<p>지난 학년도는 마감했습니다. 전체 명단을 확정하면 학생과 교사가 다시 로그인할 수 있습니다.</p>':''}
-      ${d.students&&!d.pending?'<div class="sch-line"><button type="button" class="btn btn-primary" data-panel="courses">교과 수업반 배정</button><button type="button" class="btn btn-outline" data-panel="roles">교사 권한 확인</button></div>':''}
       ${d.trialAvailable?'<a class="btn btn-outline" href="trial/">분리된 시험 공간 열기</a>':''}`)+
       pilotControls(d)+(d.canStart?importPanel(d):'')+
       section(`<h2 tabindex="-1" data-year-archive>종료 학년도 보관함</h2><p>종료일로부터 3년간 보관합니다. 만료 후에는 내려받기가 차단됩니다. 학교의 보존 의무와 백업을 확인한 뒤 관리자가 파기합니다.</p>
@@ -121,9 +152,14 @@ const yearUI=(()=>{
         if(active()){await refresh();notify(d.trialLocked?'교사와 학생이 시험 공간에 로그인할 수 있습니다.':'시험 로그인을 중지했습니다.');}
         return;
       }
-      if(op==='read'){
+      if(op==='read'||op==='advance'){
         const files=[data.get('roster'),data.get('duty')];
-        const start=await send('begin',{sizes:files.map(f=>f.size)});if(!active())return;
+        if(op==='advance'){
+          const file=files[0];
+          files[0]=new Blob([/\.xlsx$/i.test(file.name)?await placementSheet(file):await readRosterFile(file)]);
+          if(!active())return;
+        }
+        const start=await send('begin',{advance:op==='advance',sizes:files.map(f=>f.size)});if(!active())return;
         job=start.token;links={};
         for(const [index,f] of files.entries()){
           for(let offset=0;offset<f.size;){
@@ -137,7 +173,7 @@ const yearUI=(()=>{
         }
         log.textContent='반별 인원과 교사 배정을 대조하고 있습니다.';
       }
-      if(op==='read'||op==='link'){
+      if(op==='read'||op==='advance'||op==='link'){
         data.delete('query');
         const choices=op==='link'?Object.fromEntries(data):{};
         const next=await send('preview',{job,links:choices});if(!active())return;
@@ -150,7 +186,7 @@ const yearUI=(()=>{
       if(op==='start'){
         if(root.querySelector('[data-year-action=link]')?.dataset.homeEdit)throw Error('기존 계정 연결 선택을 먼저 반영하세요.');
         log.textContent='계정별 비밀번호를 설정하고 있습니다. 화면을 닫지 마세요.';
-        await send('start',{job,links,token:preview.token,confirm:data.get('confirm'),password:data.get('password')});
+        await send('start',{job,links,token:preview.token,confirm:data.get('confirm'),close:data.get('close'),password:data.get('password')});
         for(let step=0;step<240;step++){
           await new Promise(r=>setTimeout(r,1200));if(!active())return;
           const result=await send('progress',{job});if(!active())return;
@@ -160,6 +196,9 @@ const yearUI=(()=>{
         throw Error('처리 상태를 확인하려면 새로고침하세요.');
       }
     }catch(err){
+      if(op==='start'&&data.has('close')&&err.status===401){
+        notify('다시 로그인한 뒤 학년도 관리에서 개설 결과와 초기 발급표를 확인하세요.');return;
+      }
       if(!active())return;
       log.textContent=err.message;
       if(op==='end'&&err.status===409){

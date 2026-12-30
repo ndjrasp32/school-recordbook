@@ -107,3 +107,39 @@ else:raise AssertionError()
 `;
   execFileSync('/usr/bin/python3',['-I','-B','-c',code,join(__dirname,'school-forms.py')]);
 });
+
+test('개설 마법사 · 동명이인 진급과 졸업, 교사 교체, 신입생 배정을 동시에 처리한다',async t=>{
+  const db=provision(t),place=data=>processPlacement(db,admin,data,()=>{});
+  const first={year:2027,counts:[1,1,1],students:[{name:'같은이름',grade:1,room:1,number:1},
+    {name:'같은이름',grade:1,room:1,number:2},{name:'졸업예정',grade:3,room:1,number:3}],
+    teachers:[{name:'계속교사',subject:'정보',home:[[1,1]],lead:[]},{name:'이전교사',subject:'수학',home:[],lead:[1]}]};
+  const start=(f,d)=>cycle.apply(db,admin,f,{confirm:f.year+'학년도 시작',...d},()=>{});
+  await start(first,{token:cycle.plan(db,first).token});
+  db.exec("UPDATE accounts SET must_change_password=0; DELETE FROM year_tickets;");
+  const hash=db.prepare("SELECT hash FROM accounts WHERE id='2027001'").pluck().get();
+  const csv='이전학년,이전반,이전번호,이름,새학년,새반,새번호\n1,1,1,같은이름,2,1,8\n1,1,2,같은이름,2,1,7';
+  const promotion=await place({op:'preview',csv});
+  await place({op:'save',csv,token:promotion.token});
+  const next={year:2028,counts:first.counts,teachers:[{...first.teachers[0],home:[[2,1]]},{name:'새교사',subject:'수학',home:[[1,1]],lead:[2]}],
+    intake:'이름,반,번호,연락처\n가상학생,1,1,'};
+  const review=cycle.plan(db,next);
+  assert.equal(review.graduating,1);
+  assert.equal(review.rows.find(x=>x.number===8).id,'2027001');
+  const input={token:review.token,close:'2027학년도 종료'};
+  assert.throws(()=>cycle.plan(db,{...next,counts:[2,1,1]}),/학급 수/);
+  await assert.rejects(start(next,{...input,close:''}),/마감/);
+  db.exec("CREATE TRIGGER prevent_open BEFORE INSERT ON yearly_setup BEGIN SELECT RAISE(ABORT,'rollback'); END");
+  await assert.rejects(start(next,input),/rollback/);
+  assert.equal(cycle.dashboard(db).year,2027);
+  assert.equal(cycle.dashboard(db).archives.length,0);
+  db.exec('DROP TRIGGER prevent_open');
+  await start(next,input);
+  assert.equal(cycle.dashboard(db).students,3);
+  assert.equal(cycle.dashboard(db).archives.length,1);
+  assert.equal(db.prepare("SELECT hash FROM accounts WHERE id='2027001'").pluck().get(),hash);
+  assert.equal(db.prepare("SELECT number FROM student_profiles WHERE account='2027001'").pluck().get(),8);
+  assert.equal(db.prepare("SELECT count(*) FROM account_holds").pluck().get(),1);
+  assert.ok(db.prepare("SELECT 1 FROM staff_roles WHERE scope='2학년 1반' AND kind='home'").get());
+  assert.ok(db.prepare("SELECT 1 FROM accounts WHERE id='2028001'").get());
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+});

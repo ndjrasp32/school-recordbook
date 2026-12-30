@@ -67,9 +67,10 @@ const placementUI=(()=>{
       <p class="place-summary">배정 완료 <b>${s.ready}명</b>　확인 필요 <b class="placement-warn">${s.missing}명</b>　졸업 예정 <b>${s.graduating}명</b></p>
       ${s.missing?'<p>확인할 학생을 위에 모았습니다. 현재 반과 번호는 계정 관리에서 수정할 수 있습니다.</p>':''}
       ${searchable(table(sorted),'배정 명단 검색',sorted.length)}
-      ${s.canClose?`<form class="place-close" data-placement="close"><h3>${s.year}학년도 마감 및 진급 확정</h3>
+      ${s.canClose?`${s.ready?'<p>신입생과 교사 배정까지 함께 하려면 개설 마법사로 돌아가세요.</p>'+button('year','개설 마법사에서 계속'):''}
+      <details><summary>진급만 처리하고 교사 권한은 직접 지정</summary><form class="place-close" data-placement="close"><h3>${s.year}학년도 마감 및 진급 확정</h3>
       <p>학년 말 업무와 백업을 마친 뒤에만 진행하세요. 기존 기록은 학년도 보관함에서 3년간 관리됩니다. 전출·유급 등 예외가 있으면 확정하지 마세요. 졸업생 로그인이 종료되고 교사의 담당 반·담임·학년부장 권한은 다시 지정해야 합니다. 모든 사용자가 로그아웃됩니다.</p>
-      <div class="place-file"><label>확정할 학년도 ${s.year+1} 입력<input name="year" inputmode="numeric" autocomplete="off" pattern="${s.year+1}" required maxlength="4"></label>${primary('학년도 전환 및 진급 확정')}</div>${msg}</form>`:
+      <div class="place-file"><label>확정할 학년도 ${s.year+1} 입력<input name="year" inputmode="numeric" autocomplete="off" pattern="${s.year+1}" required maxlength="4"></label>${primary('학년도 전환 및 진급 확정')}</div>${msg}</form></details>`:
       '<p>졸업 예정자를 제외한 학생의 반배정을 모두 마치면 전환할 수 있습니다.</p>'}`;
   }
 

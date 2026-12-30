@@ -52,9 +52,9 @@ function roster(db) {
 
 // Generate the ID only once. Later admissions use the next unused sequence,
 // even when the new student's name sorts before previously issued IDs.
-function intake(db,csv) {
-  const {year,revision,counts}=structure(db);
-  const occupied=new Set(roster(db).map(s=>key(s.room,s.number)));
+function intake(db,csv,next=false) {
+  const {year:current,revision,counts}=structure(db),year=current+Number(next);
+  const occupied=new Set((next?[]:roster(db)).map(s=>key(s.room,s.number)));
   const {last}=db.prepare("SELECT coalesce(max(CAST(substr(id,5) AS INTEGER)),0) last FROM accounts "+
     "WHERE id GLOB ?").get(year+'[0-9][0-9][0-9]');
   const rows=readRows(csv,admission).map(({line,values:[name,r,n,phone]})=>{
@@ -77,6 +77,7 @@ function intake(db,csv) {
     if (e.status===400) e.message=e.message.replace(/^(\d+)행/,(_,index)=>(rows[index-2]?.line||index)+'행');
     throw e;
   }
+  if(next)return rows.map(({name,room,number,phone,id})=>({name,grade:1,room,number,phone,id}));
   return {source,token:fingerprint([revision,source]),rows:rows.map(({phone,...s})=>s)};
 }
 
@@ -222,4 +223,18 @@ async function processPlacement(db,user,data,checkSession) {
     throw error;
   }
 }
-module.exports={processPlacement,closeYear};
+// The old seat, name and destination were already checked by propose/state.
+// Bind returning students by account, never by the order of identical names.
+function opening(db,csv){
+  const current=state(db);
+  if(!current.canClose||!current.ready)reject(409,'진급 배정안을 먼저 완성하세요. 졸업생 이외의 미배정 학생을 확인하세요.');
+  const held=new Set(db.prepare('SELECT account FROM account_holds').pluck().all());
+  const students=current.rows.filter(s=>!s.graduating).map(s=>{
+    if(held.has(s.id))reject(409,'진급 대상 중 사용 중지된 계정이 있습니다. 계정 상태를 먼저 확인하세요.');
+    const match=/^(\d+)학년 (\d+)반$/.exec(s.newRoom);
+    if(!match||Number(match[1])!==s.grade+1||Number(match[2])>current.counts[s.grade])reject(409,'배정안의 새 학급을 다시 확인하세요.');
+    return {name:s.name,grade:s.grade+1,room:Number(match[2]),number:s.newNumber,fixed:s.id};
+  });
+  return {current,students:[...students,...intake(db,csv,true)]};
+}
+module.exports={processPlacement,closeYear,opening};

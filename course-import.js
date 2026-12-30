@@ -41,6 +41,7 @@ function manager(db){
     if(user.role!=='admin')reject(403,'관리자만 사용할 수 있습니다.');
     check();
     if(data.op==='list')return courses.list(db,user);
+    if(data.op==='version')return require('./timetable').review(db,user,data.seq,courses.list(db,user));
     if(data.op==='begin'){
       const {sizes,kind}=data;
       if(!Array.isArray(sizes)||!['files','save'].includes(kind)||

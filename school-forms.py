@@ -177,8 +177,17 @@ def pdf_duties(blob,homes,subs):
     return years,homes,subs,leads,subjects
 
 def parse(student,staff):
-    years,rows,counts,excluded,home,sub=roster(student)
-    dy,h,s,leads,subjects=pdf_duties(staff,home,sub) if staff.startswith(b'%PDF') else duties(staff)
+    if student:
+        years,rows,counts,excluded,home,sub=roster(student)
+        dy,h,s,leads,subjects=pdf_duties(staff,home,sub) if staff.startswith(b'%PDF') else duties(staff)
+    else:
+        check(not staff.startswith(b'%PDF'),'진급과 함께 시작할 때는 담임 배정을 확인할 업무분장 HWP 원본이 필요합니다.')
+        dy,h,s,leads,subjects=duties(staff)
+        check(len(dy)==1,'업무분장 제목에 새 학년도를 표시하세요.')
+        years,rows,excluded,home,sub=dy,[],0,h,s
+        check(all(1<=g<=12 and 1<=c<=99 for g,c in h),'업무분장의 학급 범위를 확인하세요.')
+        counts=[sum(grade==g for grade,c in h) for g in range(1,max(g for g,c in h)+1)]
+        check(all(counts) and set(h)=={(g,c) for g,n in enumerate(counts,1) for c in range(1,n+1)} and len(set(h.values()))==len(h) and set(s)<=set(h),'업무분장의 담임 누락 또는 중복을 확인하세요.')
     check(years|dy,'학생 명단 또는 업무분장 문서의 제목에 학년도를 표시하세요.')
     check(len(years|dy)==1,'두 문서의 학년도가 다르거나 여러 학년도가 적혀 있습니다.')
     for duty,roster_names,staff_names in [('담임',home,h),('부담임',sub,s)]:
@@ -193,7 +202,7 @@ def parse(student,staff):
 if __name__=='__main__':
     try:
         buf=sys.stdin.buffer.read(16*1024*1024+5);n=struct.unpack_from('>I',buf,0)[0]
-        check(0<n<=8*1024*1024 and 0<len(buf)-4-n<=8*1024*1024)
+        check(0<=n<=8*1024*1024 and 0<len(buf)-4-n<=8*1024*1024)
         print(json.dumps(parse(buf[4:4+n],buf[4+n:]),ensure_ascii=False))
     except FormError as e:print(json.dumps(dict(error=str(e))))
     except Exception: print(json.dumps(dict(error='문서를 해석할 수 없습니다. HWP 5 원본과 표 머리글, 셀 병합을 확인하세요.')))
