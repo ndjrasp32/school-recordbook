@@ -1956,6 +1956,7 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
   border-left:3px solid #c87e16; border-radius:6px; font-size:.9rem; line-height:1.6;
 }
 .editing-notice span { flex:1 1 215px; }
+.app-shell .edit-busy .copy-status button.btn { display:none; }
 .edit-busy textarea[readonly],.edit-busy input[readonly] { background:#f4f6f8; }
 .edit-busy :is(button[type=submit],button:not([type])) { opacity:.55; cursor:not-allowed; }
 

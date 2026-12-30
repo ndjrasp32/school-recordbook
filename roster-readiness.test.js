@@ -510,7 +510,14 @@ test('같은 교사의 새 탭은 본래 탭의 편집권과 자동 보관본을
   assert.throws(()=>save(two),{status:409});
   assert.throws(()=>save(undefined),{status:409});
   assert.throws(()=>req('','put',area,{editToken:two,fields:[['body','다른 탭']]}),{status:409});
-  assert(req('','put',area,{editToken:one,fields:[['body','기존 초안']]}).token);
+  const saved=req('','put',area,{editToken:one,fields:[['body','기존 초안']]});
+  assert(saved.token);
+  const drop=editToken=>req(saved.token,'drop',area,{editToken});
+  assert.throws(()=>drop(two),{status:409});
+  assert.throws(()=>drop(undefined),{status:409});
+  assert.deepEqual(req('','get').fields,[['body','기존 초안']]);
+  assert.equal(drop(one).token,'');
+  assert.equal(req('','get').token,'');
   assert.equal(save(one).section.version,1);
   assert.equal(req(two,'peek').stale,true);
   assert.throws(()=>save(two),{status:409});

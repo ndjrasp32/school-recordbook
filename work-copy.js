@@ -131,7 +131,7 @@ function handle(db,user,d){
     reject(409,'배정이 달라졌습니다. 다시 확인해 주세요.');
   if(lock)return edit(db,user,d);
   const base=version(db,user,d);
-  if(d.op==='put'&&['section','note','review'].includes(d.kind)&&d.entry)
+  if((d.op==='put'||d.op==='drop')&&['section','note','review'].includes(d.kind)&&d.entry)
     guard(db,user,d.kind==='review'?'revision':d.kind,d.student,d.entry,d.editToken,false);
   if(base!==d.base)reject(409,'새 저장본이 있습니다. 다시 열어 확인하세요.');
   const key=[user.id,year,d.kind,d.student,d.entry],now=Date.now();

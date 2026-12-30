@@ -1475,7 +1475,8 @@ root.addEventListener('click',async event => {
           if(r.stale){snapshot=read();flush();}
         });
         button(r.stale?'내 보관본 지우고 현재 문장 유지':'보관본 지우기',async()=>{
-          if(!current()||!confirm('이전에 자동 보관한 내용만 지울까요? 정식 저장본은 유지됩니다.'))return;
+          if(f.classList.contains('edit-busy'))return notify('편집이 가능할 때 보관본을 정리하세요.');
+          if(!current()||!f.isConnected||!confirm('이전에 자동 보관한 내용만 지울까요? 정식 저장본은 유지됩니다.'))return;
           for(const b of bar.querySelectorAll('button'))b.disabled=true;
           try{await send('drop',{token});token='';resume();}catch(error){
             for(const b of bar.querySelectorAll('button'))b.disabled=false;
