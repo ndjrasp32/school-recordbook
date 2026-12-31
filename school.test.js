@@ -1329,7 +1329,37 @@ test('학년도 시작·종료, 최초 코드, 동명이인 연결, 3년 보관�
   assert.throws(()=>require('./access-control').lifecycle(db,'admin',{action:'delete',id:'former',confirm:'former',revision:previous.revision}),{status:409});
   assert.equal(db.prepare('SELECT number FROM student_profiles WHERE account=?').get(user.id).number,2);
   assert(await require('./account-store').matchesPassword(personal,db.prepare('SELECT hash FROM accounts WHERE id=?').get(user.id).hash));
+  const programs=require('./programs'),teacher={role:'teacher',id:'t2027001'};
+  const prior=()=>programs.priorRecord(db,teacher,user.id,2027);
+  await t.test('진급한 동명이인 구분, 현 담임의 읽기 전용 열람과 담당 변경',()=>{
+    assert.throws(prior,{status:403});
+    const assign=db.prepare("INSERT INTO staff_roles VALUES(?,'home','2학년 1반')");
+    assign.run(teacher.id);
+    for(const [activity,status,area] of [['draft','draft','자율활동'],['deleted','approved','자율활동'],['subject','approved','교과세특']]){
+      db.prepare("INSERT INTO activities VALUES(?,'t2027001','1학년 1반','제외 활동',?,'2027-05-05','','')").run(activity,area);
+      db.prepare("INSERT INTO records VALUES(?,'2027001',1,?,'제외','','','',NULL,'2027-05-05')").run(activity,status);
+      db.prepare("INSERT INTO closed_entries VALUES('activity',?,2027)").run(activity);
+    }
+    db.prepare("INSERT INTO trashed_classwork VALUES('deleted','2027-06-01')").run();
+    const record=prior();
+    assert.deepEqual([record.term.room,record.term.number],['1학년 1반',1]);
+    assert.deepEqual(record.reports.map(r=>[r.doing,r.feedback,r.attachments[0]?.id]),[['활동','피드백','file']]);
+    assert.deepEqual(record.observations.map(r=>r.body),['관찰']);
+    assert.deepEqual(record.sections.map(r=>r.body),['문장']);
+    assert.deepEqual(programs.priorRecord(db,teacher,'2027002',2027).reports,[]);
+    assert.throws(()=>programs.priorRecord(db,user,user.id,2027),{status:403});
+    assert.throws(()=>programs.priorRecord(db,teacher,user.id,2028),{status:404});
+    assert.throws(()=>programs.write(db,teacher,'section',{student:user.id,year:2027,area:'자율활동',body:'변경',version:0}),{status:409});
+    assert.throws(()=>programs.write(db,teacher,'observation',{student:user.id,observation:'obs',area:'자율활동',day:'2028-05-05',body:'변경',version:1}),{status:404});
+    const current=programs.annual(db,teacher,user.id);
+    assert.deepEqual([current.reports,current.observations,current.sections],[[],[],[]]);
+    db.prepare("DELETE FROM staff_roles WHERE teacher=? AND kind='home' AND scope='2학년 1반'").run(teacher.id);
+    assert.throws(prior,{status:403});
+    assign.run(teacher.id);
+    assert.deepEqual(prior().sections,record.sections);
+  });
   db.prepare("UPDATE annual_closures SET closed='2010-01-01T00:00:00.000Z'").run();
+  assert.throws(prior,{status:404});
   await assert.rejects(act(admin,{op:'archive',year:2027},func,'a'),{status:409});
   await act(admin,{...erase,closed:'2010-01-01T00:00:00.000Z'},func,'a');
   for(const table of ['records','observations','assignment_files','assignment_chunks','year_names','archived_sections','closed_entries','activities'])

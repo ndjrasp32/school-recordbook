@@ -1975,6 +1975,42 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 .review-guide .btn {white-space:normal;overflow-wrap:anywhere;max-width:100%}
 @media(max-width:560px){.report-followup button {width:100%}}
 
+/* The editable school year stays mounted while a teacher reads older work. */
+.record-years {display:flex;gap:4px;flex-wrap:wrap;margin:0 0 18px;padding:4px;border:1px solid #dce3eb;border-radius:10px;background:#fff;width:fit-content;max-width:100%}
+.app-shell .record-years .year-choice {display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:8px 18px;font-weight:700;color:#344962;background:transparent;border:0;border-radius:7px}
+.record-years .year-choice small {color:inherit;font-size:12px;font-weight:500}
+.app-shell .record-years .year-choice:hover {background:#eef2f7}
+.app-shell .record-years .year-choice[aria-pressed=true] {color:white;background:#722b45}
+.record-years .year-choice:focus-visible {outline:2px solid #466b91;outline-offset:1px}
+.past-intro,.past-intro>div,.past-term>header {display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;justify-content:space-between}
+.past-intro b {color:#385778;background:#e6edf5;padding:5px 10px;border-radius:6px;font-size:13px}
+.school-ui .past-status {margin:12px 0 18px;color:#53647a}
+.past-term {overflow:hidden;background:#fff;border:1px solid #dbe1e7;border-radius:12px;margin-bottom:20px;overflow-wrap:anywhere}
+.past-term>header {background:#f9fafc;padding:16px 22px;border-bottom:1px solid #dbe1e7;color:#465d77;font-size:13px}
+.school-ui .past-term h2 {margin:0;color:#192c41;font-size:19px}
+.past-term h2 span {font-size:14px;font-weight:500;margin-left:10px;color:#485b74}
+.past-columns {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+.past-columns>div {padding:20px 22px;min-width:0}
+.past-columns>div+div {border-left:1px solid #e3e8ee}
+.past-columns h3:first-child {margin-top:0}
+.school-ui .past-term details {margin:0;padding:0;border:0;border-bottom:1px solid #e7ebf0;border-radius:0}
+.school-ui .past-term summary {padding:12px 0;margin:0;color:var(--ink);font-size:14px;line-height:1.6}
+.past-term summary small,.past-term .note-glimpse {display:block;padding-left:18px;font-weight:400;color:#526881;font-size:13px}
+.past-term details>p {padding:0 4px 0 17px;line-height:1.75}
+.past-term .past-attachment {display:flex;align-items:center;gap:8px;white-space:normal;overflow-wrap:anywhere;text-align:left;max-width:100%}
+.past-attachment svg {width:17px;height:17px;flex-shrink:0}
+@media(max-width:900px) {
+ .past-columns {grid-template-columns:minmax(0,1fr)}
+ .past-columns>div+div {border-left:0;border-top:1px solid #e3e8ee}
+ .past-term>header,.past-columns>div {padding:16px}
+}
+@media(max-width:620px) {
+ .record-years {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+ .app-shell .record-years .year-choice {padding:6px;gap:6px}
+ .record-years .year-choice:last-child:nth-child(odd) {grid-column:1/-1}
+ .past-intro .btn {padding-inline:9px;font-size:13px}
+}
+
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

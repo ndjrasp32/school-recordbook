@@ -370,6 +370,65 @@ function annual(db,user,id) {
   return {student:row,home,lead,programs,reports,observations,sections,recordRules:activeRules(db)};
 }
 
+// Previous years are a separate, read-only projection. Never put these rows
+// in annual(), which also drives current-year exports and AI evidence.
+function priorYears(db,student){
+  const {expires}=require('./year-cycle');
+  const now=new Date().toISOString();
+  return db.prepare(`SELECT n.year,n.grade,n.room,n.number,c.closed
+    FROM year_names n JOIN annual_closures c ON c.year=n.year
+    WHERE n.account=? AND n.grade IS NOT NULL AND n.year<(SELECT year FROM school_settings)
+      AND NOT EXISTS(SELECT 1 FROM year_reviews x WHERE x.year=n.year)
+      AND NOT EXISTS(SELECT 1 FROM graduates WHERE student=n.account)
+      AND NOT EXISTS(SELECT 1 FROM account_holds WHERE account=n.account)
+    ORDER BY n.year`).all(student).map(({closed,...row})=>({...row,until:expires(closed)}))
+    .filter(row=>row.until>now);
+}
+
+function priorRecord(db,user,student,year) {
+  requireRole(user,'teacher');
+  student=field(student,64);
+  if(!staffAccess(db,user.id,student).home)reject(403,'현재 담임만 이전 학년도 기록을 볼 수 있습니다.');
+  const term=priorYears(db,student).find(r=>r.year===year);
+  if(!term)reject(404,'해당 학년도의 보관 기록이 없거나 열람 기간이 지났습니다.');
+  const programs=db.prepare(`SELECT p.id,p.title,p.category,p.day,p.subject
+    FROM participants m JOIN programs p ON p.id=m.program
+    JOIN closed_entries e ON e.kind='program' AND e.id=p.id
+    WHERE e.year=? AND m.student=? AND m.state='accepted' AND p.category!='교과세특'
+      AND NOT EXISTS(SELECT 1 FROM course_programs cp WHERE cp.program=p.id)
+      AND NOT EXISTS(SELECT 1 FROM trashed_programs t WHERE t.id=p.id)
+    ORDER BY p.day DESC,p.title`).all(year,student);
+  const accepted=new Set(programs.map(p=>p.id));
+  const reports=db.prepare(`SELECT r.activity,r.student,r.status,r.doing,r.learning,r.next,r.feedback,
+      a.title,a.category,a.subject,a.day,s.program,s.label stepLabel,s.position
+    FROM records r JOIN activities a ON a.id=r.activity
+    JOIN closed_entries e ON e.kind='activity' AND e.id=a.id
+    LEFT JOIN program_steps s ON s.activity=a.id
+    WHERE e.year=? AND r.student=? AND r.status!='draft' AND a.category!='교과세특'
+      AND NOT EXISTS(SELECT 1 FROM trashed_classwork t WHERE t.id=a.id)
+    ORDER BY a.day DESC,s.position,a.title`).all(year,student)
+    .filter(r=>!r.program||accepted.has(r.program));
+  assignments.populate(db,reports);
+  forms.populate(db,reports);
+  for(const r of reports){
+    delete r.student;
+    r.attachments=r.attachments.map(({id,name,size})=>({id,name,size}));
+  }
+  const observations=db.prepare(`SELECT o.area,o.day,o.body FROM latest_observations o
+    JOIN closed_entries e ON e.kind='observation' AND e.id=o.id
+    WHERE e.year=? AND o.student=? ORDER BY o.day DESC,o.id`).all(year,student);
+  const sections=db.prepare(`SELECT area,body FROM archived_sections
+    WHERE year=? AND student=? AND latest=1 ORDER BY area`).all(year,student);
+  const choices=new Map(db.prepare('SELECT entry,area FROM student_area_choices WHERE student=?').all(student).map(r=>[r.entry,r.area]));
+  for(const a of [...programs,...reports]){
+    const chosen=choices.get(a.program||a.activity||a.id);
+    if(chosen&&a.category.split(separator).includes(chosen))a.destination=chosen;
+  }
+  const remainingMs=Date.parse(term.until)-Date.now();
+  if(remainingMs<=0)reject(404,'열람 기간이 지났습니다.');
+  return {student,term,programs,reports,observations,sections,remainingMs};
+}
+
 function report(db,user,activity,student) {
   const access=reportAccess(db,user,activity,student);
   const current=db.prepare("SELECT * FROM records WHERE activity=? AND student=? AND status!='draft'").get(activity,student);
@@ -442,12 +501,17 @@ function sectionHistory(db,user,q) {
 }
 
 function writeAnnual(db,user,data,observation) {
+  function requireCurrentYear(){
+    if(data.year!==undefined&&Number(data.year)!==structure(db).year)
+      reject(409,'이전 학년도 기록은 조회만 가능합니다.');
+  }
   const student=field(data.student,64);
   const {home,lead}=staffAccess(db,user.id,student);
   if (!home && (observation || !lead)) reject(403,'담당 범위와 권한을 확인하세요.');
   if (!areas.includes(data.area)) reject(400,'학생부 영역을 선택하세요.');
   const now=new Date().toISOString();
   if (observation) {
+    requireCurrentYear();
     checkDate(data.day,...yearSpan(db));
     const edit=data.observation!==undefined;
     const id=edit?field(data.observation,80):randomUUID(),body=field(data.body,4000);
@@ -480,6 +544,7 @@ function writeAnnual(db,user,data,observation) {
         reject(409,'선택한 보고서나 관찰 기록이 변경되었습니다. 최신 근거를 확인한 뒤 다시 작성하세요.');
     }
     const body=sectionBody(db,data.body,data.area);
+    requireCurrentYear();
     require('./work-copy').guard(db,user,'section',student,data.area,data.editToken);
     if (old) db.prepare(`INSERT INTO section_history(student,area,version,body,editor,updated)
       SELECT student,area,version,body,editor,updated FROM student_sections
@@ -502,7 +567,11 @@ function read(db,user,op,q) {
   if (op==='program') return detail(db,user,q.get('id'));
   if (op==='roster') return annualRoster(db,user,q.get('room'));
   if (op==='history') return sectionHistory(db,user,q);
-  if (op==='annual') return annual(db,user,q.get('student'));
+  if (op==='annual') {
+    const result=annual(db,user,q.get('student'));
+    if(result.home)result.priorYears=priorYears(db,result.student.id);
+    return result;
+  }
   if (op==='report') return report(db,user,field(q.get('activity'),80),field(q.get('student'),64));
   if (op==='search') {
     const grade=Number(q.get('grade')||0);
@@ -560,4 +629,4 @@ function write(db,user,op,data) {
   reject(404,'경로를 찾을 수 없습니다.');
 }
 
-module.exports={read,write,recordRulesFor,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};
+module.exports={read,write,priorRecord,recordRulesFor,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};

@@ -329,7 +329,7 @@ function createJournal(options={}) {
       }
       // Keep student identifiers, searches and job IDs out of proxy access logs.
       // Existing read links remain supported for older clients.
-      const privateRead=req.method==='POST'&&['annual','history','report','search','job','download','evidence','export'].some(op=>route==='/api/school/'+op);
+      const privateRead=req.method==='POST'&&['annual','history','report','search','job','download','evidence','export','prior-year','prior-file'].some(op=>route==='/api/school/'+op);
       if (privateRead) {
         const params=await readBody(req,4096);
         const active=sessionUser();
@@ -342,6 +342,21 @@ function createJournal(options={}) {
       if (route.startsWith('/api/school/')) {
         const op=route.slice('/api/school/'.length), q=url.searchParams;
         if (req.method==='GET'||privateRead) {
+          if (op==='prior-year'||op==='prior-file') {
+            if(!privateRead)reject(405,'학생 기록 화면에서 다시 시도하세요.');
+            const student=field(q.get('student'),64),year=Number(q.get('year'));
+            const event=op==='prior-file'?'이전 학년도 첨부 열람':'이전 학년도 학생 기록 조회';
+            track(event,'',0);
+            const record=programs.priorRecord(db,user,student,year);
+            track(event,year+' · '+student,1);
+            if(op==='prior-file'){
+              const id=field(q.get('id'),80);
+              const file=record.reports.flatMap(r=>r.attachments).find(f=>f.id===id);
+              if(!file)reject(404,'해당 제출 기록의 첨부파일을 찾을 수 없습니다.');
+              return await assignments.streamFile(db,file,res);
+            }
+            return json(res,200,record);
+          }
           if (op==='history'&&!privateRead) reject(405,'앱 화면에서 다시 시도해 주세요.');
           if (op==='job') return json(res,200,jobs.get(user,q.get('id')));
           if (op==='responses.csv') {

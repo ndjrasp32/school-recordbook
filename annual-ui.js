@@ -4,7 +4,7 @@
 // version editing began from, including when a report is opened and closed.
 function studentEditor(initial,{get,post,providers,localTime,lastDay,active,nextStudent}) {
   let data=initial, area=workspace.areas[0], source=workspace.ai.personal?'personal':'shared';
-  const student=data.student.id;
+  const student=data.student.id,schoolYear=data.recordRules.schoolYear;
   const buffers=new Map(),picked=new Map(),targets=new Set();
   let filter='',routing=false,generating=false,historyRows=[];
   const areas=workspace.areas;
@@ -307,14 +307,96 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
         `<button type="button" class="ed-link" data-adjacent="${h(next.id)}">다음 학생 · ${h(next.name)} →</button>`:
         link('back','학급 명단으로 돌아가기')}</div>`;
   }
+  // Keep the current editor mounted. Switching years must not discard drafts,
+  // change AI selections or expose controls for any closed report.
+  let yearRequest=0,expiryTimer;
+  function yearPicker(){
+    if(!data.home||!data.priorYears?.length||panel!=='annual')return '';
+    const tab=(key,title)=>button('year',title,'year-choice',`data-year="${key}" aria-pressed="${key==='current'}"`);
+    return `<div class="record-years" role="group" aria-label="학생 기록 학년도">
+      ${tab('all','전체 학년')}
+      ${data.priorYears.map(t=>tab(t.year,h(t.grade)+'학년 <small>'+t.year+'</small>')).join('')}
+      ${tab('current',h(data.student.grade)+'학년 <small>올해</small>')}
+    </div><section data-year-reader hidden aria-label="학년도별 기록 조회"></section>`;
+  }
+  function readOnlyYear(info){
+    const {term,programs,reports,observations,sections}=info;
+    const groups=new Map(programs.map(p=>[p.id,{...p,reports:[]}]));
+    for(const r of reports){
+      const id=idOf(r);
+      if(!groups.has(id))groups.set(id,{...r,reports:[]});
+      groups.get(id).reports.push(r);
+    }
+    function reportText(r){
+      return `<div class="ed-report"><div class="ed-row"><strong>${h(r.stepLabel||'활동 보고서')}</strong>${tag(r.status)}</div>
+      ${[['한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['검토 의견',r.feedback]].filter(([,v])=>v)
+        .map(([k,v])=>`<div><b>${k}</b><p class="journal-text">${h(v)}</p></div>`).join('')}
+      ${reportQuestions.review(r)}
+      ${term.current?attachmentList(r.attachments||[]):r.attachments.map(f=>button('prior-file',icons.download+' '+h(f.name)+' · '+fileSize(f.size),'ed-link past-attachment',
+        `data-year="${term.year}" data-id="${h(f.id)}" data-name="${h(f.name)}"`)).join('')}</div>`;
+    }
+    const items=[...groups.values()].sort((a,b)=>b.day.localeCompare(a.day));
+    return `<article class="past-term">
+      <header><h2>${term.year}학년도 <span>${h(term.room)}${term.number?' '+h(term.number)+'번':''}</span></h2>
+        <span>활동 ${items.length} · 보고서 ${reports.length} · 관찰 ${observations.length}</span></header>
+      <div class="past-columns"><div><h3>참여 활동</h3>
+        ${items.map(p=>`<details><summary><span>${date(p.day)}　${h(p.title)}</span>
+        <small>${h(p.destination||p.category)} · ${p.reports.length?'보고서 '+p.reports.length+'건':'제출 기록 없음'}</small></summary>
+        ${p.reports.sort((a,b)=>(a.position||0)-(b.position||0)).map(reportText).join('')||'<p>참여 이력만 있습니다.</p>'}</details>`).join('')||'<p>참여한 활동이 없습니다.</p>'}
+        <h3>담임 관찰 기록</h3>
+        ${observations.map(o=>`<details><summary>${date(o.day)}　${h(short(o.area))} <span class="note-glimpse">${h(o.body.slice(0,45))}${o.body.length>45?'…':''}</span></summary><p class="journal-text">${h(o.body)}</p></details>`).join('')||'<p>저장한 관찰 기록이 없습니다.</p>'}
+      </div><div><h3>학생부 저장본</h3>
+        ${areas.map(a=>{
+          const text=sections.find(s=>s.area===a)?.body;
+          return `<details ${text?'open':''}><summary>${h(short(a))}${text?'':' · 기록 없음'}</summary><p class="journal-text">${text?h(text):'저장된 내용이 없습니다.'}</p></details>`;
+        }).join('')}
+      </div></div></article>`;
+  }
+  async function showYear(el){
+    const key=el.dataset.year,seq=++yearRequest;
+    const reader=root.querySelector('[data-year-reader]'),live=root.querySelector('[data-live-year]');
+    if(!reader||!live||!data.home)return;
+    const pick=k=>root.querySelectorAll('.record-years [data-year]').forEach(b=>b.setAttribute('aria-pressed',String(k===b.dataset.year)));
+    const valid=()=>active()&&seq===yearRequest&&reader.isConnected&&panel==='annual';
+    clearTimeout(expiryTimer);
+    pick(key);
+    reader.replaceChildren();
+    live.hidden=key!=='current';reader.hidden=!live.hidden;
+    if(!live.hidden){
+      root.querySelector('.record-years [data-year="current"]')?.focus({preventScroll:true});
+      return;
+    }
+    const back=button('year','올해 기록으로 돌아가기','btn btn-outline','data-year="current"');
+    reader.innerHTML=`<div class="past-intro"><div>${sub('back','← 학급 명단')} <b>조회 전용</b></div>${back}</div>
+      <p class="past-status" role="status">학년도별 기록을 불러오고 있습니다.</p>`;
+    const message=reader.querySelector('.past-status');
+    try{
+      const years=data.priorYears.filter(t=>key==='all'||String(t.year)===key).reverse();
+      const records=await Promise.all(years.map(t=>post('prior-year',{student,year:t.year})));
+      if(!valid())return;
+      if(!records.length||records.some((r,i)=>r.student!==student||r.term.year!==years[i].year))throw Error('학생과 학년도를 다시 확인하세요.');
+      const remaining=Math.min(...records.map(r=>r.remainingMs));
+      if(remaining>0&&remaining<=sessionDeadline-Date.now()&&remaining<2147483647)expiryTimer=setTimeout(()=>{
+        if(valid()){reader.replaceChildren();reader.innerHTML=back;reader.prepend('보관 기간을 다시 확인해 주세요. ');}
+      },remaining);
+      if(key==='all')records.unshift({...data,term:{...data.student,year:workspace.school.year,current:true}});
+      message.textContent='저장된 내용만 표시합니다. 이전 학년도 기록은 올해 학생부 작성과 AI 근거에 포함되지 않습니다.';
+      reader.insertAdjacentHTML('beforeend',records.map(readOnlyYear).join(''));
+    }catch(e){
+      if(!valid())return;
+      message.textContent=e.status===403||e.status===404?'담당 학급과 보관 기간을 확인하세요.':'기록을 불러오지 못했습니다. 학년 버튼을 다시 눌러 주세요.';
+      if(e.status===401||e.status===403)throw e;
+    }
+  }
+
   function view() {
-    return `<div class="ed-toolbar"><div>${sub('back','← 학급 명단')}${link('jump','학생부 직접 작성 ↓')}</div>
+    return `${yearPicker()}<div data-live-year><div class="ed-toolbar"><div>${sub('back','← 학급 명단')}${link('jump','학생부 직접 작성 ↓')}</div>
       <div>${link('json','확정 근거 JSON')}${sub('csv',icons.download+' 학생부 저장본 CSV')}</div></div>
       ${data.home?'<section class="batch-bar">'+batchBar()+'</section>':
         '<p class="ed-caption">학년부장은 자율·진로·행발을 직접 수정하고 저장할 수 있습니다. 저장된 담임 관찰 기록과 교과세특은 조회만 가능합니다.</p>'}
       <div class="editing-notice" data-editing-banner hidden role="status"></div>
       <section class="ed-spread"><div class="ed-list">${timeline()}</div><div class="ed-editor">${editor()}</div></section>
-      <dialog class="q-modal annual-modal" aria-labelledby="ed-modal-title"></dialog>`;
+      <dialog class="q-modal annual-modal" aria-labelledby="ed-modal-title"></dialog></div>`;
   }
 
   const limit=()=>data.recordRules.limits[area];
@@ -494,7 +576,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
       f.elements.body.readOnly=true;
       try {
         const id=f.dataset.entry;
-        const {observation}=await post('observation',{...fields,student,editToken:f.dataset.editToken,...(id?{observation:id,version:Number(f.dataset.version)}:{})});
+        const {observation}=await post('observation',{...fields,student,year:schoolYear,editToken:f.dataset.editToken,...(id?{observation:id,version:Number(f.dataset.version)}:{})});
         if (!active()||!f.isConnected) return;
         if(id){
           data.observations=data.observations.filter(o=>o.id!==id);
@@ -519,7 +601,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     b.saving=true;b.error='';
     f.elements.body.readOnly=true;
     try {
-      const {section:row}=await post('section',{student,area:a,body:b.text,version:b.version,basis:b.basis,editToken:f.dataset.editToken});
+      const {section:row}=await post('section',{student,year:schoolYear,area:a,body:b.text,version:b.version,basis:b.basis,editToken:f.dataset.editToken});
       if (!active()) return;
       data.sections=data.sections.filter(s=>s.area!==a).concat(row);
       Object.assign(b,{version:row.version,text:row.body,ai:false});
@@ -641,6 +723,12 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
   }
   async function action(el) {
     const op=el.dataset.do.slice(3),b=buffer(area);
+    if(op==='year')return showYear(el);
+    if(op==='prior-file'){
+      const {year,id,name}=el.dataset;
+      if(!confirm('학생의 이전 학년도 첨부파일을 내려받습니다. 안전한 개인 저장 위치를 사용하세요.'))return;
+      return privateDownload('prior-file',{student,year,id},name,()=>active()&&el.isConnected);
+    }
     if(['keep-mine','take-latest'].includes(op)&&b.conflict) {
       const latest=b.conflict;
       data.sections=data.sections.filter(s=>s.area!==area).concat(latest);

@@ -482,7 +482,7 @@ async function privateDownload(op,params,name,active) {
   if (!active()) return;
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
-  a.download='school-'+workspace.school.year+'-'+name;
+  a.download='school-'+(op==='prior-file'?params.year:workspace.school.year)+'-'+name;
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }

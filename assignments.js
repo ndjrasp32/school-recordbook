@@ -173,6 +173,12 @@ async function download(db,user,id,res) {
     if(rights.gradeRead&&!rights.manage)reject(403,'교과세특 첨부 원본은 담당 교사만 받을 수 있습니다.');
   }
   if (!f) reject(404,'열 수 있는 첨부 파일이 없습니다.');
+  return streamFile(db,f,res);
+}
+
+// Both callers resolve and authorize the linked file before sending any bytes.
+async function streamFile(db,f,res) {
+  const id=f.id;
   const filename = encodeURIComponent(f.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
   res.writeHead(200, {'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename=\"assignment\"; filename*=UTF-8''"+filename,
     'Cache-Control':'private, no-store','X-Accel-Buffering':'no','Content-Length':f.size,'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"});
@@ -189,4 +195,4 @@ async function download(db,user,id,res) {
   } catch { res.destroy(); }
 }
 
-module.exports = { limits, expire, start, checkPart, append, setRecordFiles, populate, download };
+module.exports = { limits, expire, start, checkPart, append, setRecordFiles, populate, download, streamFile };
