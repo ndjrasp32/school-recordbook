@@ -56,6 +56,16 @@ function snapshot(db,user,now=kstMinute()) {
       AND a.category!='교과세특' AND NOT EXISTS(SELECT 1 FROM program_steps s WHERE s.activity=a.id)
       AND EXISTS(SELECT 1 FROM memberships m WHERE m.account=r.student)
     ORDER BY r.updated DESC,r.activity`).all(user.id);
+  // Only the current room's undated tasks. Keep bodies, student identifiers
+  // and files out of the compact calendar. Returns have their own notices.
+  const classwork=teacher?[]:db.prepare(`SELECT a.id activity,a.title,r.status
+    FROM memberships m JOIN active_activities a ON a.room=m.room
+    LEFT JOIN records r ON r.student=m.account AND r.activity=a.id
+    WHERE m.account=? AND a.category!='교과세특'
+      AND NOT EXISTS(SELECT 1 FROM program_steps s WHERE s.activity=a.id)
+      AND (r.reviewer IS NULL OR r.status NOT IN ('returned','draft'))
+    ORDER BY CASE r.status WHEN 'draft' THEN 0 WHEN 'submitted' THEN 2 WHEN 'approved' THEN 3 ELSE 1 END,
+      a.day DESC,a.title,a.id`).all(user.id);
   const seen=new Map(db.prepare('SELECT activity,token FROM notification_reads WHERE account=?').all(user.id).map(r=>[r.activity,r.token]));
   const hideDone=!teacher && !!db.prepare('SELECT hide_done FROM planner_preferences WHERE account=?').get(user.id)?.hide_done;
   const reminders={new:'새 제출 기한',soon:'마감 임박',tomorrow:'내일 마감',today:'오늘 마감',past:'기한 경과'};
@@ -80,7 +90,7 @@ function snapshot(db,user,now=kstMinute()) {
   const group=r=>r.done?3:r.phase==='past'&&!r.revise?2:1;
   rows.sort((a,b)=>group(a)-group(b)||(group(a)>=2?-1:1)*a.deadline.localeCompare(b.deadline)||a.title.localeCompare(b.title,'ko')||a.activity.localeCompare(b.activity));
   const pending=teacher?0:db.prepare("SELECT count(*) n FROM participants m JOIN active_programs p ON p.id=m.program JOIN recruitments q ON q.program=p.id WHERE m.student=? AND q.started=''").get(user.id).n;
-  return {rows,corrections,pending,now,hideDone,unread};
+  return {rows,corrections,classwork,pending,now,hideDone,unread};
 }
 
 // All writes are inside the journal's BEGIN IMMEDIATE transaction.

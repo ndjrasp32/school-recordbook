@@ -1324,6 +1324,7 @@ button:disabled { opacity:.62; cursor: default; }
 .plan-month i.urgent {background:#c44e28}
 .plan-month i.past {background:#8896a5}
 .plan-month i.done {background:#198161}
+.plan-results {display:grid;gap:18px;min-width:0;scroll-margin-top:89px}
 .plan-list,.app-shell .write-layout>.journal-panel {scroll-margin-top:89px}
 .app-shell .plan-row {width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:18px 22px;text-align:left;border-radius:0;border-bottom:1px solid #e6ebef}
@@ -1967,7 +1968,11 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 .report-followup span {flex:1 1 230px}
 #record .report-error {margin:6px 0 0;color:#a21d39;font-size:14px;font-weight:600}
 #record textarea[aria-invalid=true] {border-color:#b62243}
-.journal-review {scroll-margin-top:95px}
+.journal-review,.review-guide {scroll-margin-top:95px}
+.review-guide {display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;margin:6px 0 10px}
+.review-guide .report-tip {margin:0}
+.app-shell .review-guide [data-next-review][hidden] {display:none!important}
+.review-guide .btn {white-space:normal;overflow-wrap:anywhere;max-width:100%}
 @media(max-width:560px){.report-followup button {width:100%}}
 
 /* entry */

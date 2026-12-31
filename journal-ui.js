@@ -365,8 +365,13 @@ function write(a) {
 }
 
 function teacherActivity(a) {
-  const submitted = new Set(workspace.records.filter(r => r.activity === a.id && r.status === 'submitted').map(r => r.student));
-  const students = workspace.roster.filter(s => s.room === a.room && (!studentFilter || s.id === studentFilter)).sort((a,b) => Number(submitted.has(b.id))-Number(submitted.has(a.id)) || compareText(a.id,b.id));
+  const reports=new Map(workspace.records.filter(r=>r.activity===a.id).map(r=>[r.student,r]));
+  const waiting=s=>reports.get(s.id)?.status==='submitted';
+  // The roster already follows current seat numbers. Keep that order in both groups.
+  const students=workspace.roster.filter(s=>s.room===a.room&&(!studentFilter||s.id===studentFilter))
+    .sort((a,b)=>Number(waiting(b))-Number(waiting(a)));
+  const count=students.filter(waiting).length;
+  const more=workspace.records.filter(r=>r.status==='submitted').length-count;
   return `<section class="panel journal-panel"><h2>${h(a.title)}</h2><small>${activityArea(a)}</small><p class="journal-text">${h(a.guide)}</p>
     ${a.inherited?'<p class="notice">담임 학급 제출물입니다. 학생별로 확인하고 확정하거나 보완을 요청할 수 있습니다.</p>':''}
     ${a.peers?.length||a.reviewers?.length?`<details><summary>공동 검토자 · ${a.reviewers.length}명</summary>
@@ -374,9 +379,13 @@ function teacherActivity(a) {
       ${a.peers.map(t=>`<label class="sch-chip"><input type="checkbox" name="reviewer" value="${h(t.id)}" ${a.reviewers.includes(t.id)?'checked':''}><span>${h(t.name)} · ${h(t.id)}</span></label>`).join('')}
       <button class="btn btn-outline">공동 검토자 저장</button></form></details>`:''}
     ${plannerUI.removeButton(a,'classwork')}<div class="section-head"><h3>학생 기록</h3><span>${h(a.room)}</span></div>
-    <p class="report-tip">${!students.length?'이 학급에 학생이 보이지 않으면 관리자에게 학급 배정을 확인해 주세요.':submitted.size?'검토 대기 중인 학생의 이름을 눌러 보고서를 확인하세요.':'학생이 보고서를 제출하면 이름 옆에 ‘검토 대기’가 표시됩니다.'}</p>${students.map(s => {
-      const r = workspace.records.find(row => row.activity === a.id && row.student === s.id);
-      return `<details class="journal-review"><summary><strong>${h(s.name)}</strong> <small>${h(s.id)}</small> ${r ? tag(r.status) : '<span class="tag tag-gray">제출 전</span>'}</summary>
+    <div class="review-guide" tabindex="-1">
+      <p class="report-tip">${!students.length?'이 학급에 학생이 보이지 않으면 관리자에게 학급 배정을 확인해 주세요.':count?'검토 대기 '+count+'건 · 학생 이름을 눌러 보고서를 확인하세요.':reports.size?'현재 목록에서 검토할 보고서를 모두 처리했습니다.':'학생이 제출하면 이곳에서 보고서를 검토할 수 있습니다.'}</p>
+      ${count?`<button type="button" class="btn btn-outline" data-next-review hidden>다음 검토 · ${students[0].number?h(students[0].number)+'번 ':''}${h(students[0].name)} 보고서 보기</button>`:
+        more?`<button type="button" class="btn btn-outline" data-panel="activities" data-jump="class-waiting">남은 학급 보고서 검토 · ${more}건</button>`:''}
+    </div>${students.map(s => {
+      const r=reports.get(s.id);
+      return `<details class="journal-review"><summary><strong>${s.number?h(s.number)+'번 ':''}${h(s.name)}</strong> <small>${h(s.id)}</small> ${r ? tag(r.status) : '<span class="tag tag-gray">제출 전</span>'}</summary>
         ${r ? `<dl>${[['내가 한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['교사 피드백',r.feedback]].filter(([,v]) => v).map(([k,v]) => `<dt>${k}</dt><dd class="journal-text">${h(v)}</dd>`).join('')}</dl>
         ${r.attachments?.length ? '<h4>제출 과제물</h4>' + attachmentList(r.attachments) : ''}
         ${r.status === 'submitted' ? `<form class="review" data-copy="review" data-pupil="${h(s.id)}" data-entry="${h(a.id)}" data-activity="${h(a.id)}" data-student="${h(s.id)}" data-version="${r.version}">
@@ -387,6 +396,8 @@ function teacherActivity(a) {
 }
 
 function refreshClassReviews(){
+  const field=document.activeElement;
+  const editing=field?.closest('form.review');
   // Keep only forms still present for the same student, task and submission version.
   const key=f=>JSON.stringify([f.dataset.activity,f.dataset.student,f.dataset.version]);
   const active=new Map([...root.querySelectorAll('form.review')].map(f=>[key(f),f]));
@@ -397,6 +408,7 @@ function refreshClassReviews(){
     f.closest('details').open=old.closest('details').open;
     f.replaceWith(old);
   }
+  if(editing&&field.isConnected)field.focus({preventScroll:true});
 }
 
 function focusActivity() {
@@ -414,6 +426,17 @@ function activityPage(teacher) {
     if (!teacher) statuses.set(r.activity, r.status);
   }
   const statusOf = id => statuses.get(id) || 'missing';
+  const revisions=new Set(teacher?[]:[...workspace.planner.rows,...(workspace.planner.corrections||[])].filter(r=>r.revise).map(r=>r.activity));
+  function studentTag(a){
+    const status=statusOf(a.id);
+    if(a.rejoining)return '<span class="tag tag-gray">재참여 대기 · 읽기 전용</span>';
+    if(a.former)return '<span class="tag tag-gray">이전 수업 · 읽기 전용</span>';
+    if(['submitted','approved'].includes(status))return '<span class="tag tag-green">제출 완료</span>';
+    if(revisions.has(a.id))return tag('returned');
+    if(!a.program&&!workspace.rooms.includes(a.room))return '<span class="tag tag-gray">이전 학급 · 읽기 전용</span>';
+    if(a.deadline&&a.deadline<workspace.serverNow)return '<span class="tag tag-gray">기한 경과 · 읽기 전용</span>';
+    return tag(status);
+  }
   const waiting = id => counts.get(id) || 0;
   const activities = teacher ? [...workspace.activities].sort((a,b)=>waiting(b.id)-waiting(a.id)) : plannerUI.activityOrder();
   const current = activities.find(a => a.id === selected) || activities[0];
@@ -421,7 +444,7 @@ function activityPage(teacher) {
   if (!current && !teacher && workspace.activities.length) return `<section class="panel empty-state"><h2>남은 보고서가 없습니다</h2><p>숨긴 기록은 언제든 다시 볼 수 있습니다.</p>${plannerUI.hideControl()}</section>`;
   if (!current) return `<section class="panel empty-state"><h2>아직 등록된 활동이 없습니다</h2>${teacher ? (workspace.rooms.length?'<p>담당 반 학생 모두에게 기한 없이 한 번씩 보고서를 받습니다.</p><button class="btn btn-primary" data-panel="create" data-jump="homeroom">학급 활동 만들기</button>':'<p>담당 학급이 지정되면 이곳에서 학급 보고서를 검토할 수 있습니다.</p>') : '<button class="btn btn-outline" data-panel="discover">신청할 활동 찾기</button><p>활동에 참여하면 이곳에서 기록을 시작할 수 있어요.</p>'}</section>`;
   return `<div class="write-layout"><section class="panel activity-list"><div class="activity-list-head"><strong>${teacher ? '담당 반 활동' : '참여 활동'}</strong><span>${activities.length}개</span></div>
-     ${teacher?'':'<div class="plan-extra">'+plannerUI.hideControl()+'</div>'}<div class="activity-list-scroll">${activities.map(a => `<button data-activity="${h(a.id)}" class="activity-select-card journal-item ${a.id === selected ? 'selected' : ''}">${activityLabel(a)}${teacher ? `<small>검토 대기 ${waiting(a.id)}건</small>` : a.rejoining?'<span class="tag tag-gray">재참여 대기 · 읽기 전용</span>':a.former?'<span class="tag tag-gray">이전 수업 · 읽기 전용</span>':['submitted','approved'].includes(statusOf(a.id))?'<span class="tag tag-green">제출 완료</span>':tag(statusOf(a.id))}</button>`).join('')}</div></section>
+     ${teacher?'':'<div class="plan-extra">'+plannerUI.hideControl()+'</div>'}<div class="activity-list-scroll">${activities.map(a => `<button data-activity="${h(a.id)}" class="activity-select-card journal-item ${a.id === selected ? 'selected' : ''}">${activityLabel(a)}${teacher ? `<small>검토 대기 ${waiting(a.id)}건</small>` : studentTag(a)}</button>`).join('')}</div></section>
     ${teacher ? teacherActivity(current) : write(current)}</div>`;
 }
 
@@ -975,7 +998,7 @@ async function navigate(button,target,{home=false,reload=false,courseId}={}) {
     throw error;
   } finally {button.removeAttribute('aria-busy');}
 }
-async function refresh(goHome=false,move=null) {
+async function refresh(goHome=false,move=null,reviewForm=null) {
   const epoch=sessionEpoch,version=++refreshVersion;
   const stale=()=>epoch!==sessionEpoch||version!==refreshVersion||(move&&!move.valid());
   const requested=move?.target??panel;
@@ -1065,7 +1088,17 @@ async function refresh(goHome=false,move=null) {
     sessionDeadline=Date.now()+workspace.expiresInMs;
     sessionTimer=setTimeout(checkSessionTime,workspace.expiresInMs+50);
   }
-  render();
+  if(reviewForm?.isConnected&&panel==='activities'&&workspace.user.role==='teacher'&&
+     !workspace.passwordChangeRequired&&selected===reviewForm.dataset.activity){
+    refreshClassReviews();
+    const guide=root.querySelector('.review-guide');
+    if(guide&&!document.activeElement?.closest('form.review')){
+      const next=guide.querySelector('button');
+      if(next)next.hidden=false;
+      (next||guide).focus({preventScroll:true});
+      guide.scrollIntoView({block:'start'});
+    }
+  }else render();
   if (goHome||(move&&!move.reload)) {
     window.scrollTo(0,0);
     root.querySelector('h1')?.focus({preventScroll:true});
@@ -1122,7 +1155,7 @@ root.addEventListener('submit', async event => {
   }
   const subjects = data.subjects?.trim() ? data.subjects.split('|') : [];
   const bulkImport = form.id === 'import-students' || form.id === 'import-teachers';
-  const controls = [...form.querySelectorAll(form.id === 'record'||bulkImport ? 'button:enabled, input:enabled, select:enabled, textarea:enabled' : 'button:enabled')];
+  const controls = [...form.querySelectorAll(form.id === 'record'||form.matches('form.review')||bulkImport ? 'button:enabled, input:enabled, select:enabled, textarea:enabled' : 'button:enabled')];
   form.dataset.submitting="true";
   controls.forEach(el => el.disabled = true);
   try {
@@ -1212,9 +1245,13 @@ root.addEventListener('submit', async event => {
         return;
       }
       await api('review',payload);
+      if(!form.isConnected)return;
+      await refresh(false,null,form);
+      notify(status==='returned'?'학생에게 보완을 요청했습니다.':'보고서를 확정했습니다.');
+      return;
     }
     await refresh();
-    notify(form.matches('form.review')?(status==='returned'?'학생에게 보완을 요청했습니다.':'보고서를 확정했습니다.'):'서버에 저장했습니다.');
+    notify('서버에 저장했습니다.');
   } catch (error) {
     const message = form.querySelector('.form-message');
     if (message) message.textContent = error.message;
@@ -1338,6 +1375,7 @@ root.addEventListener('click',async event => {
   const button = event.target.closest('button');
   if (!button || issuing) return;
   try {
+    if(button.hasAttribute('data-next-review'))return jumpToTask('activities','class-waiting');
     if(button.classList.contains('find-tasks'))return findTasks();
     if(button.hasAttribute('data-ticket-export')&&issuedCredentials.length){
       if(!confirm('아이디와 임시 비밀번호가 포함됩니다. 본인에게만 개별 전달하고 발급표를 삭제하세요. 내려받을까요?'))return;

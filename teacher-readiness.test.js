@@ -187,7 +187,7 @@ test('학생 캘린더가 선택 날짜와 보완 상태에 맞는 과제만 바
   rows[1].done=true;assert.doesNotMatch(top(),/data-plan="open"/);
   Object.assign(rows[1],{done:false,revise:true});assert.match(top(),/보완하기/);
   await date('2027-03-10');rows.length=0;
-  workspace.activities.push({room:'가상 학급',title:'독서',id:'reading'});
+  workspace.planner.classwork=[{title:'독서',activity:'reading'}];
   assert.match(top(),/data-plan="classwork" data-id="reading"/);
 });
 
@@ -229,4 +229,66 @@ test('학급 제출 검토와 일반·교과 검토 건수는 서로 섞이지 �
   assert.match(page(),/data-jump="class-waiting">학급 제출 검토 · 1건/);
   assert.match(page(),/일반·교과 검토 대기 없음/);
   workspace.records.pop();assert.doesNotMatch(page(),/class-waiting/);
+});
+
+test('기한 없는 학급 목록에서 임시 저장을 이어 쓰고 날짜 선택은 해당 일정에만 초점을 둔다',async()=>{
+  const workspace={user:{role:'student'},activities:['old','closed','new','draft','done'].map(id=>({id})),
+    records:[{activity:'done',status:'submitted'}],planner:{now:'2027-04-03T08:00',hideDone:false,
+      rows:[{activity:'closed',deadline:'2027-04-02T15:00',title:'마감',phase:'past'}],
+      classwork:[{activity:'draft',title:'이어 쓸 글',status:'draft'},{activity:'new',title:'첫 기록'},{activity:'done',title:'제출한 글',status:'submitted'}]}};
+  let target;
+  const root={querySelector:selector=>({querySelector:()=>({focus(){target=selector;}}),scrollIntoView(){}})};
+  const ui=vm.runInNewContext(source('planner-ui.js')+'\nplannerUI',{workspace,root,panel:'calendar',selected:'',icons:{check:'',calendar:''},
+    sessionEpoch:1,h:String,render(){},matchMedia:()=>({matches:true})});
+  const html=()=>ui.view('calendar');
+  assert.deepEqual(Array.from(ui.activityOrder(),a=>a.id),['draft','new','closed','old','done']);
+  assert.match(html(),/data-plan="undated">기한 없는 학급 활동 3개/);
+  assert.match(html(),/data-id="draft">이어서 작성/);
+  assert.match(ui.hideControl(),/숨기기 \(1\)/);
+  workspace.planner.hideDone=true;
+  assert.doesNotMatch(html(),/제출한 글/);
+  workspace.planner.corrections=[{activity:'revise',title:'이전 학급 보완',revise:true,deadline:'',notice:'보완 요청'}];
+  await ui.action({dataset:{plan:'date',id:'2027-04-02'}});
+  assert.equal(target,'[data-schedule]');
+  assert.doesNotMatch(html(),/data-undated/);
+  await ui.action({dataset:{plan:'undated'}});
+  assert.equal(target,'[data-undated]');
+  assert.match(html(),/data-undated/);
+});
+
+test('명단 확정 후 신청 결과를 갱신하되 이동한 화면과 작성 중인 양식을 덮지 않는다',async()=>{
+  const old=()=>({rows:[],pending:1,now:'2027-03-15T10:00'});
+  const workspace={user:{id:'student',role:'student'},planner:old(),discovery:[{state:'pending'}]};
+  let updates=0,requests=0,poll,leave=true;
+  const app={workspace,sessionEpoch:1,panel:'discover',issuing:false,document:{addEventListener(){}},
+    setInterval:fn=>{poll=fn;return 1;},root:{querySelector:()=>null},render(){updates++;},
+    api:async path=>{
+      if(path==='school/planner')return {...old(),account:'student',pending:0};
+      assert.equal(path,'school/discover');requests++;
+      if(leave)app.panel='activities';
+      return [{state:'accepted'}];
+    }};
+  const ui=vm.runInNewContext(source('planner-ui.js')+'\nplannerUI',app);
+  ui.start();await poll();
+  assert.equal(workspace.discovery[0].state,'pending');assert.equal(updates,0);
+  app.panel='discover';leave=false;ui.reset();await poll();
+  assert.equal(workspace.discovery[0].state,'accepted');assert.equal(updates,1);
+  app.panel='activities';workspace.planner=old();ui.reset();await poll();
+  assert.equal(updates,1);assert.equal(requests,2);
+});
+
+test('학급 검토에서 다른 학생의 기존 의견 입력란은 학생과 활동 및 제출 버전이 같을 때만 유지한다',()=>{
+  const src=source('journal-ui.js');
+  const make=(student,version,activity='activity')=>{
+    const details={open:false};
+    return {dataset:{student,version,activity},closest:()=>details,replaceWith(node){this.kept=node;}};
+  };
+  const old=[make('first','1'),make('second','2')],next=[make('first','2'),make('second','2'),make('other','2'),make('second','2','another')];
+  old[1].closest().open=true;
+  let forms=old;
+  const sync=vm.runInNewContext(src.slice(src.indexOf('function refreshClassReviews'),src.indexOf('function focusActivity'))+'\nrefreshClassReviews',
+    {document:{},root:{querySelectorAll:()=>forms},render(){forms=next;}});
+  sync();
+  assert.equal(next[1].kept,old[1]);assert.equal(next[1].closest().open,true);
+  for(const i of [0,2,3])assert.equal(next[i].kept,undefined);
 });

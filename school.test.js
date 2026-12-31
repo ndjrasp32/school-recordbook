@@ -828,8 +828,13 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     const revise=(status,version)=>call(student,'record',{...report,activity:aid,status,version});
     const transfer=(from,to)=>call('admin','admin/rooms',{id:student,previousRooms:[from],rooms:[to]});
     const alerts=async who=>(await school(who,'planner')).corrections.filter(r=>r.activity===aid);
+    const tasks=async who=>(await school(who,'planner')).classwork.filter(r=>r.activity===aid);
+    assert.deepEqual(await tasks(student),[{activity:aid,title,status:null}]);
+    assert.deepEqual(await tasks('other'),[]);
     await revise('submitted',0);
+    assert.deepEqual(await tasks(student),[{activity:aid,title,status:'submitted'}]);
     await call('other','review',{student,activity:aid,version:1,status:'returned',feedback:'보완'});
+    assert.deepEqual(await tasks(student),[]);
     await transfer(room,'1학년 2반');
     const [tip]=await alerts(student);
     assert(tip.unread&&tip.revise&&!tip.deadline);
@@ -842,12 +847,14 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     assert.equal((await alerts(student))[0].unread,false);
     await revise('submitted',3);
     assert.deepEqual(await alerts(student),[]);
+    assert.deepEqual(await tasks(student),[]);
     await transfer('1학년 2반',room);
     await call('other','review',{student,activity:aid,version:4,status:'returned',feedback:'다시 보완'});
     await school(student,'read-notices',{tokens:[tip.token]});
     assert.equal((await alerts(student))[0].unread,true);
     await school('other','trash',{kind:'classwork',id:aid});
     assert.deepEqual(await alerts(student),[]);
+    assert.deepEqual(await tasks(student),[]);
   });
 
   await t.test('내 교과목은 본인만, 기존 활동·배정은 보존하고 비밀번호 변경 시 모든 세션 종료',async()=>{
