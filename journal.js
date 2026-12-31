@@ -73,6 +73,7 @@ function createJournal(options={}) {
       return {...common,recordRules:programs.recordRulesFor(school.year),accounts,staff:Object.fromEntries(accounts.filter(a=>a.role==='teacher').map(a=>[a.id,roles(db,a.id)]))};
     }
     const teacher = user.role === 'teacher';
+    const courseCount=teacher?db.prepare('SELECT count(*) FROM courses WHERE year=(SELECT year FROM school_settings) AND teacher=?').pluck().get(user.id):0;
     const activities = teacher ? db.prepare(`SELECT a.*,t.name AS teacher,v.inherited
       FROM class_review_scope v JOIN active_activities a ON a.id=v.activity JOIN accounts t ON t.id=a.owner
       WHERE v.teacher=? ORDER BY a.day DESC,a.title,a.id`).all(user.id)
@@ -115,6 +116,7 @@ function createJournal(options={}) {
       records=records.filter(r=>visible.has(r.activity));
     }
     assignments.populate(db, records);
+    if(teacher)programs.addRequests(db,records);
     if (!teacher) {
       for (const a of activities) if (a.program) {
         if(a.former||a.rejoining)a.deadline=null;
@@ -124,7 +126,7 @@ function createJournal(options={}) {
       forms.populate(db,records);
     }
     const plan=planner.snapshot(db,user);
-    return { ...common, pending:plan.pending, planner:plan, profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, hasCourses:teacher&&require('./courses').assigned(db,user.id), programs:programs.listPrograms(db,user),
+    return { ...common, pending:plan.pending, planner:plan, profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, courseCount,hasCourses:courseCount>0, programs:programs.listPrograms(db,user),
       areas:programs.areas,programCategories:programs.categories,serverNow:kstMinute(),fileLimits: assignments.limits, rooms: roomsOf(user.id), subjects: teacher ? subjectsOf(db, user.id) : [], categories, activities, records, roster };
   }
 
@@ -184,15 +186,24 @@ function createJournal(options={}) {
       // Keep the feedback visible while the student revises a returned record.
       db.prepare(`INSERT INTO records(activity,student,version,status,doing,learning,next,feedback,updated)
         VALUES (?,?,1,?,?,?,?, '',?) ON CONFLICT(activity,student) DO UPDATE SET version=version+1,
-        status=excluded.status,doing=excluded.doing,learning=excluded.learning,next=excluded.next,updated=excluded.updated`)
+        status=excluded.status,doing=excluded.doing,learning=excluded.learning,next=excluded.next,
+        feedback=CASE WHEN excluded.status='submitted' THEN '' ELSE records.feedback END,updated=excluded.updated`)
         .run(activity.id, student, data.status, field(data.doing ?? '', 4000, required), field(data.learning ?? '', 4000, required), field(data.next ?? '', 4000, false), now);
       forms.save(db,activity.id,student,answers);
     } else {
       if (!previous || previous.status !== 'submitted') reject(409, '제출된 기록을 선택해 주세요.');
       if (!['approved','returned'].includes(data.status)) reject(400, '검토 상태를 확인해 주세요.');
       copies.guard(db,user,'revision',student,activity.id,data.editToken);
+      const feedback=field(data.feedback,4000,data.status==='returned');
+      if(data.status==='returned'){
+        db.prepare('INSERT INTO request_history VALUES(?,?,?,?)').run(activity.id,student,previous.version+1,feedback);
+      }else if(feedback&&data.finalReview!==true&&db.prepare(
+        'SELECT 1 FROM request_history WHERE activity=? AND student=? AND body=? LIMIT 1'
+      ).get(activity.id,student,feedback)){
+        reject(409,'이전 보완 요청이 의견란에 남아 있습니다. 새로고침한 뒤 최종 의견을 확인하세요.');
+      }
       db.prepare('UPDATE records SET version=version+1,status=?,feedback=?,reviewer=?,updated=? WHERE activity=? AND student=?')
-        .run(data.status, field(data.feedback, 4000, data.status === 'returned'), user.id, now, activity.id, student);
+        .run(data.status,feedback,user.id,now,activity.id,student);
     }
     db.prepare('DELETE FROM writing_drafts WHERE account=? AND kind=? AND entry=? AND student=?')
       .run(user.id,studentEdit?'report':'review',activity.id,student);
@@ -386,7 +397,7 @@ function createJournal(options={}) {
                 const submitted=entries.all(s.id);
                 forms.populate(db,submitted);
                 for (const r of submitted) rows.push([...info,r.day,r.title,r.category,
-                  {approved:'확정',submitted:'검토 대기',returned:'보완 요청'}[r.status],r.doing,r.learning,r.next,r.feedback,forms.summary(r)]);
+                  {approved:'확정',submitted:'검토 대기',returned:'보완 요청'}[r.status],r.doing,r.learning,r.next,r.status==='submitted'?'':r.feedback,forms.summary(r)]);
               } else {
                 const text=Object.fromEntries(sections.all(s.id).map(r=>[r.area,r.body]));
                 rows.push([...info,...programs.areas.map(a=>text[a])]);

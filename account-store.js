@@ -31,7 +31,7 @@ function openDatabase(dir=dataDirectory()) {
   db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
   try {
     const { user_version: version } = db.prepare('PRAGMA user_version').get();
-    if (version > 18) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
+    if (version > 19) throw new Error('현재 서버보다 새로운 DB 형식입니다.');
     if (version === 0) {
       db.exec(`CREATE TABLE accounts_next (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('student','teacher','admin')),
@@ -167,6 +167,16 @@ function openDatabase(dir=dataDirectory()) {
     if (version < 16) require('./work-copy').migrate(db);
     if (version < 17) require('./school-duty').migrate(db);
     if (version < 18) require('./school-duty').continuity(db);
+    if (version < 19) db.exec(`
+      CREATE TABLE IF NOT EXISTS request_history (
+        activity TEXT NOT NULL, student TEXT NOT NULL, version INTEGER NOT NULL,
+        body TEXT NOT NULL, PRIMARY KEY(activity,student,version),
+        FOREIGN KEY(activity,student) REFERENCES records(activity,student) ON DELETE CASCADE
+      ) WITHOUT ROWID;
+      -- Never infer that a historical final evaluation was a correction.
+      INSERT OR IGNORE INTO request_history SELECT activity,student,version,feedback
+        FROM records WHERE status!='approved' AND feedback!='';
+      PRAGMA user_version=19;`);
     db.exec('COMMIT; PRAGMA foreign_keys=ON');
     return db;
   } catch (error) {

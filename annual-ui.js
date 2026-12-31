@@ -144,7 +144,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
   }
   function reportBody(r) {
     return `<div class="ed-report"><div class="ed-row"><strong>${h(r.stepLabel||'활동 보고서')}</strong>${tag(r.status)}</div>
-    ${[['한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['검토 의견',r.feedback]].filter(x=>x[1]).map(([k,v])=>`<div><b>${k}</b><p>${h(v)}</p></div>`).join('')}
+    ${[['한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],[r.status==='returned'?'보완 요청':'검토 의견',r.status==='submitted'?'':r.feedback]].filter(x=>x[1]).map(([k,v])=>`<div><b>${k}</b><p>${h(v)}</p></div>`).join('')}
     ${reportQuestions.review(r)}${r.attachments.length?attachmentList(r.attachments):''}${fileActions(r)}
     <button class="ed-link" type="button" data-do="report" data-id="${h(r.activity)}" data-who="${h(student)}">보고서 열기 →</button></div>`;
   }
@@ -291,7 +291,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
         <div class="ed-row">${link('keep-mine','내 문장 유지 후 편집')}${link('take-latest','최신 문장 불러오기')}</div></section>`:''}
       ${b.basis&&!draftValid(b,area)?'<p class="ed-over" role="alert" data-basis-warning>작성 근거가 달라져 저장할 수 없습니다. 새 초안을 만들거나 편집란을 비우고 직접 다시 작성하세요.</p>':''}
       <input type="hidden" name="basis" value="${h(b.basis?JSON.stringify(b.basis):'')}">
-      <div class="ed-row ed-label"><label for="ed-body">${h(area===workspace.areas[0]?'자율·자치활동':area)}</label><output for="ed-body" data-ed-count>${count(b.text)}</output></div>
+      <div class="ed-who">${h(data.student.name)} · ${h(studentCode(data.student.room,data.student.number)||student)}</div><div class="ed-row ed-label"><label for="ed-body">${h(area===workspace.areas[0]?'자율·자치활동':area)}</label><output for="ed-body" data-ed-count>${count(b.text)}</output></div>
       <textarea id="ed-body" aria-describedby="ed-limit-note" name="body" maxlength="6000" rows="8" required placeholder="${data.home&&keys.length&&grounds(area).n?'직접 작성하거나 위에서 전송 내용을 확인한 뒤 AI 초안을 만들어 보세요.':'근거를 확인하고 이 영역의 학생부 문장을 작성하세요.'}" ${b.saving?'readonly':''}>${h(b.text)}</textarea>
       <div id="ed-limit-note" class="ed-limit-note">${h(handbookLabel(data.recordRules))}<br>한글 3바이트 · 영문·숫자·공백·줄바꿈 1바이트</div>
       <div class="ed-over" role="alert" data-ed-warning>${warning(b.text)}</div>
@@ -304,7 +304,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
   function nextLink(){
     const next=nextStudent?.();
     return `<div class="batch-help"><span>학생부는 영역별로 저장합니다.</span>${next?
-        `<button type="button" class="ed-link" data-adjacent="${h(next.id)}">다음 학생 · ${h(next.name)} →</button>`:
+        `<button type="button" class="ed-link" data-adjacent="${h(next.id)}">다음 학생 · ${h(next.name)} (${h(studentCode(next.room,next.number)||next.id)}) →</button>`:
         link('back','학급 명단으로 돌아가기')}</div>`;
   }
   // Keep the current editor mounted. Switching years must not discard drafts,
@@ -329,7 +329,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     }
     function reportText(r){
       return `<div class="ed-report"><div class="ed-row"><strong>${h(r.stepLabel||'활동 보고서')}</strong>${tag(r.status)}</div>
-      ${[['한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['검토 의견',r.feedback]].filter(([,v])=>v)
+      ${[['한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],[r.status==='returned'?'보완 요청':'검토 의견',r.status==='submitted'?'':r.feedback]].filter(([,v])=>v)
         .map(([k,v])=>`<div><b>${k}</b><p class="journal-text">${h(v)}</p></div>`).join('')}
       ${reportQuestions.review(r)}
       ${term.current?attachmentList(r.attachments||[]):r.attachments.map(f=>button('prior-file',icons.download+' '+h(f.name)+' · '+fileSize(f.size),'ed-link past-attachment',
@@ -391,7 +391,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
 
   function view() {
     return `${yearPicker()}<div data-live-year><div class="ed-toolbar"><div>${sub('back','← 학급 명단')}${link('jump','학생부 직접 작성 ↓')}</div>
-      <div>${link('json','확정 근거 JSON')}${sub('csv',icons.download+' 학생부 저장본 CSV')}</div></div>
+      <details class="record-files"><summary>자료 내려받기</summary><div>${sub('csv',icons.download+' 학생부 저장본 CSV')}${link('json','확정 근거 JSON')}</div></details></div>
       ${data.home?'<section class="batch-bar">'+batchBar()+'</section>':
         '<p class="ed-caption">학년부장은 자율·진로·행발을 직접 수정하고 저장할 수 있습니다. 저장된 담임 관찰 기록과 교과세특은 조회만 가능합니다.</p>'}
       <div class="editing-notice" data-editing-banner hidden role="status"></div>
@@ -819,5 +819,5 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     }
   }
   return {view,update,dirty,input,change,action,save,nextLink,
-    selectSection:a=>{area=a;filter=a;},section:()=>filter};
+    selectSection:(a,f=a)=>{area=a;filter=f;},section:()=>filter,writingArea:()=>area};
 }

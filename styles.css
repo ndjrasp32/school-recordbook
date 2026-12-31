@@ -2011,6 +2011,46 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
  .past-intro .btn {padding-inline:9px;font-size:13px}
 }
 
+/* 교사 업무와 회차별 보고서 검토 */
+.course-entry,.review-hub {background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:18px}
+.course-entry,.grade-pick,.class-review-nav,.flow-choices,.record-files>div,.submit-filter,.filter-feedback{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.course-entry {justify-content:space-between;border-inline-start:4px solid var(--green)}
+.course-entry strong,.review-item strong,.ed-who {color:var(--ink);font-weight:750}
+.course-entry p,.review-hub>p,.review-item small,.grade-pick span,.filter-feedback{color:var(--muted);font-size:14px;line-height:1.6}
+.course-entry p,.review-item small {display:block;margin:4px 0 0}
+.review-hub>.sch-line {justify-content:space-between;margin-bottom:14px}
+.review-hub h2{margin:0}
+.review-hub>p{margin:12px 0}
+.review-item {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:center;border-top:1px solid var(--line);padding:16px 0;overflow-wrap:anywhere}
+.review-item:last-child{padding-bottom:0}
+.flow-kind{display:inline-block;font-size:13px;font-weight:700;color:var(--green);background:#f8eff3;border-radius:7px;padding:6px 10px}
+.app-shell .flow-choices button{background:#fff;border-radius:9px;border:1px solid #d0d8df;color:var(--ink);font:inherit;font-size:14px;font-weight:650;min-height:42px;padding:8px 13px;cursor:pointer}
+.app-shell .flow-choices button:hover{border-color:var(--green)}
+.app-shell .flow-choices button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:white}
+.flow-choices button span{font-variant-numeric:tabular-nums;margin-left:3px}
+.submit-filter{justify-content:space-between;padding:14px 0 6px;border-top:1px solid var(--line);margin-top:12px}
+.app-shell .main-area .submit-filter input[type=search]{width:220px;max-width:100%;height:44px;margin:0}
+.filter-feedback{width:100%;min-height:32px}
+.class-review-nav,.grade-pick {margin:0 0 14px}
+.grade-pick{padding:12px 14px;border-radius:10px;background:#f7f2f5}
+.app-shell .picked-students{max-height:215px;overflow:auto;align-items:flex-start;padding:3px}
+.app-shell .main-area [data-submit-person][hidden],.app-shell .review-next button[hidden],.app-shell [data-next-review][hidden],.app-shell .submit-filter [hidden]{display:none!important}
+.app-shell details.past-requests{margin:12px 0;background:#fff9ed;border:1px solid #e9ddbe;padding:12px 14px;border-radius:10px}
+.app-shell details.past-requests>summary{padding:0;cursor:pointer;font-size:14px;font-weight:700;color:#754e1a}
+.past-requests p{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.record-files>summary{cursor:pointer;padding:10px 14px;border-radius:9px;color:var(--green);border:1px solid var(--line);font-weight:650;font-size:14px}
+.record-files>div{padding:8px 0}
+.ed-who{margin:14px 0 6px;font-size:14px}
+@media(max-width:700px){
+  .course-entry,.review-hub{padding:14px}
+  .review-item{grid-template-columns:auto minmax(0,1fr);gap:10px;padding:14px 0}
+  .review-item .btn{grid-column:1/-1;width:100%}
+  .app-shell .main-area .submit-filter input[type=search],.course-entry>.btn{width:100%}
+  .app-shell .flow-choices button{flex:1 0 auto;padding:8px 10px}
+  .flow-choices {gap:6px}
+  .grade-pick{align-items:flex-start;flex-direction:column}
+}
+
 /* entry */
 .login-brand .brand-mark:has(.school-logo) {background:white;box-shadow:none;border:0;flex:none}
 .school-logo {width:100%;height:100%;object-fit:contain}

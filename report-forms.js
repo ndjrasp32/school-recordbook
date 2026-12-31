@@ -105,7 +105,7 @@ function collect(db,user,activity) {
     ...rows.map(r=>{
       const data=JSON.parse(r.answers||'{}');
       return [task.title,task.label,r.room,r.id,r.name,{approved:'확정',submitted:'검토 대기',returned:'보완 요청'}[r.status]||'미제출',
-        r.doing,r.learning,r.next,...form.map(q=>asText(data[q.id])),r.feedback];
+        r.doing,r.learning,r.next,...form.map(q=>asText(data[q.id])),r.status==='submitted'?'':r.feedback];
     })];
 }
 module.exports={hasAnswers,normalize,install,questions,answers,normalizeAnswers,save,populate,pairs,summary,collect};

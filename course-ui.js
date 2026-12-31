@@ -38,16 +38,21 @@ const courseUI=(()=>{
     <input type="search" aria-label="${label}" data-cr-find="${key}" value="${h(s[key]||'')}" placeholder="${hint}">
     ${extra}<button type="button" class="btn btn-outline" data-course="clear-filter" hidden>조건 해제</button>
     <small role="status" data-cr-count></small></div>`;
+  const tidy=text=>text.toLowerCase().normalize().replace(/\s/g,'');
+  function studentMatches(a,query){
+    return !query||[a.grade+'-'+a.room,a.number,a.name,a.id,recordKey(a),a.saved?'저장됨':'미작성',a.paused?'계정 중지':'']
+      .some(v=>tidy(String(v??'')).includes(query));
+  }
   function filterRows(){
     const input=root.querySelector('[data-cr-find]');
     if(!input)return;
-    const tidy=text=>text.toLowerCase().normalize().replace(/\s/g,'');
     const query=tidy(input.value),issues=!!root.querySelector('[data-cr-issues]')?.checked;
     s[input.dataset.crFind]=input.value;
     s.issues=issues;
     const rows=root.querySelectorAll('[data-cr-row]');
     s.onlyChanges=!!root.querySelector('[data-cr-changes]')?.checked;
-    const matches=[...rows].filter(row=>tidy(row.textContent+' '+row.dataset.crRow).includes(query)&&
+    const people=input.dataset.crFind==='studentQuery'?me()?.students:null;
+    const matches=[...rows].filter((row,i)=>(people?studentMatches(people[i],query):tidy(row.textContent+' '+row.dataset.crRow).includes(query))&&
       (!issues||row.querySelector('.cr-warn'))&&(!s.onlyChanges||row.dataset.crChanged==='1'));
     const count=matches.length,size=60,pages=Math.ceil(count/size);
     s.page=Math.max(0,Math.min(s.page||0,pages-1));
@@ -285,7 +290,7 @@ const courseUI=(()=>{
   }
   function report(r,readOnly=false){
     return `<details class="cr-report"><summary>${h(r.title)}　·　${h(r.day)}　${h(states[r.status])}</summary>
-      ${[['한 일',r.doing],['배운 점',r.learning],['향후 계획',r.next],['교사 평가',r.feedback]].filter(x=>x[1]).map(([k,v])=>`<p><b>${k}</b><br>${h(v)}</p>`).join('')}
+      ${[['한 일',r.doing],['배운 점',r.learning],['향후 계획',r.next],[r.status==='returned'?'보완 요청':'교사 평가',r.status==='submitted'?'':r.feedback]].filter(x=>x[1]).map(([k,v])=>`<p><b>${k}</b><br>${h(v)}</p>`).join('')}
       ${reportQuestions.review(r)}${r.attachments?.length?readOnly?'<p>첨부 '+r.attachments.length+'개</p>':attachmentList(r.attachments):''}</details>`;
   }
   function documentParts(r){
@@ -306,7 +311,8 @@ const courseUI=(()=>{
     const {student:a,reports,history,draft}=s.info,keys=['personal','shared'].filter(k=>workspace.ai[k]);
     const proof=s.preview;
     const index=c.students.findIndex(student=>student.id===a.id);
-    const next=c.students[index+1];
+    const query=tidy(s.studentQuery||'');
+    const next=index<0?null:c.students.slice(index+1).find(person=>studentMatches(person,query));
     const stamp=v=>v.updated?' · '+h(time(v.updated)):'';
     const ai=workspace.trial&&!workspace.trialAI?'<p>시험 공간에서는 외부 AI 전송이 꺼져 있습니다.</p>':!keys.length?
       '<p>AI 초안이 필요하면 학교 공용 키를 요청하거나 개인 키를 등록하세요.</p>'+line(launch('ai','내 AI 설정')):
@@ -338,7 +344,7 @@ const courseUI=(()=>{
         <textarea rows="10" maxlength="6000" name="body" data-cr-body placeholder="수업에서 관찰한 탐구 과정과 학생의 성장을 적어 주세요." required>${h(s.body)}</textarea></label>
         ${line(save('검토한 문장 저장')+`<span data-cr-bytes aria-live="polite" class="${new TextEncoder().encode(s.body).length>s.info.budget.limit?'ed-over':''}">${budgetText(s.body)}</span>`+msg)}</form>
         ${history.length?`<details><summary>저장 이력 ${history.length}개</summary>${history.map(v=>`<p><b>v${v.version}${stamp(v)}</b><br>${h(v.body)}</p>${btn('prior','편집창으로 복사',v.version)}`).join('')}</details>`:''}
-        ${line(btn('roster','학생 목록')+(next?btn('student','다음 학생 · '+next.name+' ('+recordKey(next)+')',next.id):''))}`)}</div>`;
+        ${line(btn('roster',query?'검색 결과로 돌아가기':'학생 목록')+(next?btn('student','다음 학생 · '+next.name+' ('+recordKey(next)+')',next.id):''))}`)}</div>`;
   }
   function gradeBar(current){
     return `<div class="cr-line cr-tabs" aria-label="학년부장 영역별 조회">${[...workspace.areas,'교과세특'].map((a,i)=>`<button type="button" data-do="grade-section" data-id="${h(a)}" aria-pressed="${a===current}" class="btn btn-${a===current?'primary':'outline'}">${['자율','진로','행발','교과세특'][i]}</button>`).join('')}</div>`;
@@ -441,9 +447,9 @@ const courseUI=(()=>{
     const c=result.courseData.classes.find(c=>c.id===id);
     if(!c)return {};
     const student=reload&&old.info?.student.id;
-    if(!student||!c.students.some(a=>a.id===student))return {id};
+    if(!student||!c.students.some(a=>a.id===student))return reload?{id,studentQuery:old.studentQuery,classQuery:old.classQuery}:{id};
     const info=await post('course-evidence',{course:id,student});
-    const next={id,...evidenceView(info,result.ai),extra:old.extra};
+    const next={id,...evidenceView(info,result.ai),extra:old.extra,studentQuery:old.studentQuery,classQuery:old.classQuery};
     if(result.ai[old.source])next.source=old.source;
     for(const r of info.reports){
       if(old.picked.has(r.activity))next.picked.add(r.activity);

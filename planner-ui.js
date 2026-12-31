@@ -155,7 +155,7 @@ const plannerUI=(()=>{
         <p>변경하면 모든 기기에서 로그아웃됩니다.</p>
         ${[['current','현재 비밀번호'],['password','새 비밀번호 (8자 이상)'],['confirm','새 비밀번호 확인']].map(([name,label])=>`<label>${label}<input type="password" name="${name}" required minlength="8" maxlength="256" autocomplete="${name==='current'?'current-password':'new-password'}"></label>`).join('')}
         <button class="btn btn-primary">비밀번호 변경</button><p class="form-message" role="status"></p></form></div>
-      ${admin?'':teacher()?`<div><form class="panel journal-panel" data-plan-form="subjects"><h2>담당 교과목</h2>
+      ${admin?'':teacher()?`<div>${workspace.hasCourses||workspace.roles.home.length||workspace.ai.personal?'<section class="panel journal-panel"><h2>내 AI 설정</h2><p>학교 공용 키를 확인하거나 개인 키를 관리하세요.</p><button type="button" class="btn btn-outline" data-panel="ai">AI 연결 설정</button></section>':''}<form class="panel journal-panel" data-plan-form="subjects"><h2>담당 교과목</h2>
         <p>교과목을 선택하거나 직접 입력하세요. 기존 활동의 과목은 바뀌지 않습니다.</p>
         <div class="plan-field"><select aria-label="학교 교과목 선택" name="pick"><option value="">직접 입력</option>${profile.choices.map(name=>`<option>${h(name)}</option>`).join('')}</select>
         <button type="button" class="btn btn-outline" data-plan="add-subject">과목 추가</button></div>

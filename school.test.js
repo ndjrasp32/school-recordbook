@@ -104,6 +104,14 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     const scope=await school('lead','roster?room='+encodeURIComponent('1학년 전체'));
     assert.deepEqual(scope.map(s=>s.id),['s001','s002']);
     assert.equal((await school('owner','search?q=s&grade=1')).length,2);
+    const all=await school('owner','search?grade=1&scope=grade');
+    assert.deepEqual(all.map(s=>s.id).sort(),['s001','s002']);
+    assert(all.every(s=>!('phone' in s)));
+    await school('s001','search?grade=1&scope=grade',undefined,403);
+    await school('owner','search?grade=0&scope=grade',undefined,400);
+    const page=await school('owner','search?q=s&grade=1&page=0');
+    assert.equal(page.total,2);assert.deepEqual(page.rows,all);
+    await school('owner','search?q=s&page=-1',undefined,400);
     assert.equal((await school('owner','search?q=s'))[0].phone,undefined);
   });
   await t.test('관리자만 중지된 교사의 빈 활동을 선별 정리하고 보호 자료와 계정은 분리한다',async()=>{
@@ -212,6 +220,9 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     db.prepare("UPDATE program_steps SET deadline='2001-03-05T09:00' WHERE activity=?").run(task);
     await call('s003','record',{...returned,version:2,status:'draft'});
     await call('s003','record',{...returned,version:3,status:'submitted'});
+    const again=await school('owner','report?activity='+task+'&student=s003');
+    assert.deepEqual(again.current.requests,['보완']);
+    assert.equal(again.current.feedback,'');
     db.prepare('UPDATE program_steps SET deadline=? WHERE activity=?').run(activity.steps[0].deadline,task);
   });
   await t.test('임시 저장 비공개, 과제물 다운로드, 검토와 수정 이력, 연간 학생부 충돌 방지',async()=>{
@@ -1160,7 +1171,7 @@ test('기존 6형식의 저장 문장을 보존하면서 배정·이력·일정 
       INSERT INTO student_sections VALUES('child','자율활동','기존 문장','staff','2027-03-01T01:00:00Z',4);`);
     const prior=db.prepare('SELECT * FROM student_sections').get();
     db.close();db=openDatabase();
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version,18);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version,19);
     assert.deepEqual(db.prepare('SELECT * FROM student_sections').get(),prior);
     assert.equal(db.prepare('SELECT count(*) n FROM section_history').get().n,0);
     require('./programs').write(db,{role:'teacher',id:'staff'},'section',{student:'child',area:'자율활동',body:'새 문장',version:4});
@@ -1210,7 +1221,7 @@ test('7형식에서 기존 보고서는 유지하고 미시작 모집의 자동 
   const learner={id:'pupil',role:'student'};
   assert.deepEqual(require('./planner').snapshot(db,learner).rows.map(r=>r.program),['running']);
   db.close();db=openDatabase();
-  assert.equal(db.pragma('user_version',{simple:true}),18);
+  assert.equal(db.pragma('user_version',{simple:true}),19);
   assert.deepEqual(db.pragma('foreign_key_check'),[]);
   assert.deepEqual(require('./programs').listPrograms(db,learner).map(p=>p.id),['running']);
 });

@@ -250,6 +250,8 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     assert.equal((await request('api/record',s,record)).status,409);
     Object.assign(record,{version:3,doing:'추가 사례'});
     assert.equal((await request('api/record',s,record)).status,200);
+    assert.equal((await get(s)).records[0].feedback,'');
+    assert.equal((await request('api/review',t,{...review,version:4,status:'approved'})).status,409);
     Object.assign(review,{version:4,status:'approved',feedback:'관찰 내용을 확인함'});
     assert.equal((await request('api/review',t,review)).status,200);
     assert.equal((await request('api/record',s,{...record,version:5})).status,409);
@@ -260,6 +262,9 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
     await stop();
     await start();
     assert.equal((await get(t)).records[0].status,'approved');
+    assert.deepEqual((await get(t)).records[0].requests,['사례를 하나 더 적어주세요']);
+    assert.equal((await get(s)).records[0].feedback,'관찰 내용을 확인함');
+    assert.doesNotMatch(await (await request('api/export.csv?student=first',t)).text(),/사례를 하나 더/);
     await context.test('학급 자료는 개설자와 지정된 공동 검토자만 조회 및 반출',async()=>{
       const peer=await signin('web-teacher','teacher-test2');
       assert.equal((await get(peer)).activities.length,0);
@@ -425,7 +430,7 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       assert.deepEqual(Buffer.from(await original.arrayBuffer()),bytes);
       assert.equal(await approvedTask(),undefined);
       for (const [cookie,code] of [[peer,403],[admin,403],[otherT,404],['',401]]) assert.equal((await evidence(cookie)).status,code);
-      const reviewFile = (version,status) => request('api/review',t,{activity:task,version,status,student:'second',feedback:'파일 검토 완료'});
+      const reviewFile = (version,status,finalReview=false) => request('api/review',t,{activity:task,version,status,student:'second',feedback:'파일 검토 완료',finalReview});
       assert.equal((await reviewFile(2,'returned')).status,200);
       assert.equal(await approvedTask(),undefined);
       const second = {...file,id:randomUUID(),size:3,name:'보충 자료.xyz'};
@@ -436,7 +441,8 @@ test('두 학급에서 학생 기록 제출, 보완, 확정 및 내보내기', a
       assert.equal((await save(3,'submitted',[file.id,randomUUID()])).status,409);
       assert.equal((await save(3,'submitted',[second.id])).status,200);
       assert.equal((await download(peer)).status,404);
-      assert.equal((await reviewFile(4,'approved')).status,200);
+      assert.equal((await reviewFile(4,'approved')).status,409);
+      assert.equal((await reviewFile(4,'approved',true)).status,200);
       await stop(); await start();
       const r = await approvedTask();
       assert.equal(r.review.feedback,'파일 검토 완료');
@@ -547,7 +553,7 @@ test('기존 계정·수업·기록·세션의 참조를 유지하며 DB를 한 
     require('./storage').migrate();
     for (let i=0;i<2;i++) {
       const db = openDatabase();
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version,18);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version,19);
       assert.equal(db.prepare("SELECT subject FROM activities WHERE id='task'").get().subject,'');
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
       assert.deepEqual(snapshot(db),before);

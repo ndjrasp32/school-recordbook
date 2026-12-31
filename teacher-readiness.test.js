@@ -86,8 +86,13 @@ test('계정 중지 학생은 새 활동 명단에서 제외하고 이미 작성
   assert.throws(()=>recheck(student,1),{status:403});
   assert.throws(()=>recheck(teacher,1,Array(41).fill('pupil')),{status:400});
   assert.equal(search().length,1);
+  const grade=()=>read(db,teacher,'search',new URLSearchParams({scope:'grade',grade:1}));
+  assert.deepEqual(grade(),search());
+  const whole={...common,mode:'direct',wholeGrade:true,students:grade().map(s=>s.id)};
   db.prepare('INSERT INTO account_holds VALUES(?,?)').run(student.id,new Date().toISOString());
   assert.equal(search().length,0);
+  assert.deepEqual(grade(),[]);
+  assert.throws(()=>change('create',whole),/학년 명단이 바뀌었습니다/);
   assert.deepEqual(recheck(teacher,1),[]);
   assert.equal(detail().students[0].paused,1);
   assert.throws(()=>change('launch',{program,revision:detail().recruitment.revision}),/사용 중지/);
@@ -95,12 +100,23 @@ test('계정 중지 학생은 새 활동 명단에서 제외하고 이미 작성
   assert.equal(detail().recruitment.started,'');
   assert.equal(db.prepare('SELECT count(*) n FROM programs').get().n,2);
   assert.equal(db.prepare('SELECT doing FROM records WHERE activity=?').get(activity).doing,'작성한 내용');
+  await t.test('이전 버전에서 이관한 보완 요청은 이력에만 표시되고 확정 평가는 그대로 남는다',()=>{
+    db.prepare("UPDATE records SET version=3,feedback='다시 확인' WHERE activity=?").run(activity);
+    const extra=db.prepare('SELECT activity FROM program_steps WHERE program=?').get(program).activity;
+    db.prepare("INSERT INTO records VALUES(?,?,2,'approved','제출','학습','','교사 평가',?,?)").run(extra,student.id,teacher.id,common.day);
+    db.exec('DROP TABLE request_history; PRAGMA user_version=18');
+    db.close();db=openDatabase();
+    assert.equal(db.pragma('user_version',{simple:true}),19);
+    assert.deepEqual(db.prepare('SELECT activity,body FROM request_history').all(),[{activity,body:'다시 확인'}]);
+    assert.equal(db.prepare('SELECT feedback FROM records WHERE activity=?').get(extra).feedback,'교사 평가');
+    assert.deepEqual(db.pragma('foreign_key_check'),[]);
+  });
 });
 
 test('업무 찾기에서 교사용 표현을 실제 권한에 맞는 화면과 연결한다',()=>{
   const js=source('journal-ui.js');
   const model=vm.createContext({workspace:{user:{role:'teacher'},rooms:[]},schoolUI:{tabs:()=>[
-    ['annual','담임 학급'],['programs','내 운영 활동'],['courses','내 수업 · 교과세특'],
+    ['annual','담임 학급'],['programs','활동 관리'],['reviews','보고서 검토'],['courses','내 수업 · 교과세특'],
     ['create','활동 개설'],['profile','내 계정']
   ]}});
   vm.runInContext(js.slice(js.indexOf('function taskIndex()'),js.indexOf('function findTasks()')),model);
@@ -108,8 +124,13 @@ test('업무 찾기에서 교사용 표현을 실제 권한에 맞는 화면과 
   assert.equal(find('생기부 쓰기').id,'annual');
   assert.equal(find('활동 만들기').id,'create');
   assert.equal(find('세특 작성').id,'courses');
-  assert.equal(find('과제 확인').jump,'waiting');
-  assert.equal(find('보고서 검토').jump,'waiting');
+  for(const query of ['과제 확인','보고서 검토','제출 현황','미제출'])assert.equal(find(query).id,'reviews');
+  assert.equal(find('기한 변경').id,'programs');
+  assert.equal(find('이전 학년').id,'annual');
+  assert.equal(find('작년 기록').id,'annual');
+  model.workspace.hasCourses=true;
+  assert.equal(find('교과 활동 개설').id,'courses');
+  assert.equal(find('교과 보고서 검토').id,'reviews');
   assert.equal(find('학급 활동 만들기'),undefined);
   assert.equal(find('계정 관리'),undefined);
   model.workspace.rooms=['1학년 1반'];

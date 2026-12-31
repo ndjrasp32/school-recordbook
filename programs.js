@@ -107,6 +107,16 @@ function assign(db, data) {
   for (const kind of ['home','lead']) for (const scope of new Set(data[kind])) put.run(id,kind,String(scope));
 }
 
+function gradeRoster(db,grade){
+  if(!Number.isInteger(grade)||grade<1||grade>structure(db).counts.length)reject(400,'대상 학년을 지정하세요.');
+  const rows=db.prepare(`SELECT a.id,a.name,m.room,p.number,c.grade FROM school_rooms c
+    JOIN memberships m ON m.room=c.room JOIN accounts a ON a.id=m.account
+    LEFT JOIN student_profiles p ON p.account=a.id WHERE c.grade=? AND a.role='student'
+    AND NOT EXISTS(SELECT 1 FROM account_holds h WHERE h.account=a.id)
+    ORDER BY c.num,p.number,a.id LIMIT 10001`).all(grade);
+  if(rows.length>10000)reject(400,'한 활동의 최대 인원은 10,000명입니다. 활동을 나눠 개설하세요.');
+  return rows;
+}
 function create(db, user, data, course=false) {
   const {grade,mode,capacity,day,steps}=data;
   const category=categoryOf(data);
@@ -118,6 +128,12 @@ function create(db, user, data, course=false) {
   if (!Number.isInteger(grade)||grade<0||grade>school.counts.length||!['direct','first','select'].includes(mode))
     reject(400,'참여 대상과 모집 방식을 확인하세요.');
   if (!Number.isInteger(capacity)||capacity<1||capacity>10000) reject(400,'정원은 1~10,000명입니다.');
+  if(data.wholeGrade===true){
+    const ids=new Set(Array.isArray(data.students)?data.students:[]);
+    const rows=gradeRoster(db,grade);
+    if(course||mode!=='direct'||!rows.length||ids.size!==rows.length||rows.some(r=>!ids.has(r.id)))
+      reject(409,'학년 명단이 바뀌었습니다. 참여자 모집에서 학년 전체를 다시 선택하세요.');
+  }
   const closes=mode==='direct'?'':deadline(data.closes);
   if (closes && (closes<kstMinute()||closes.slice(0,10)>=school.until)) reject(400,'신청 마감을 현재 이후로 지정하세요.');
   if (!Array.isArray(steps)||steps.length<1||steps.length>21) reject(400,'중간 보고는 0~20회, 최종 보고는 1회입니다.');
@@ -429,10 +445,23 @@ function priorRecord(db,user,student,year) {
   return {student,term,programs,reports,observations,sections,remainingMs};
 }
 
+// The caller has already scoped these records to the session. Keep requests
+// out of annual evidence, downloads, and the teacher's final evaluation.
+function addRequests(db,records) {
+  if(!records.length)return;
+  const query=db.prepare(`SELECT body FROM request_history
+    WHERE activity=? AND student=? ORDER BY version DESC`);
+  for(const r of records){
+    if(r.version<2)continue;
+    const requests=query.pluck().all(r.activity,r.student);
+    if(requests.length)r.requests=requests;
+  }
+}
 function report(db,user,activity,student) {
   const access=reportAccess(db,user,activity,student);
   const current=db.prepare("SELECT * FROM records WHERE activity=? AND student=? AND status!='draft'").get(activity,student);
   if (!current) reject(404,'제출된 보고서가 없습니다.');
+  addRequests(db,[current]);
   assignments.populate(db,[current]);
   forms.populate(db,[current]);
   const edits=db.prepare(`SELECT e.original,e.edited,a.name FROM report_edits e JOIN accounts a ON a.id=e.editor
@@ -589,13 +618,19 @@ function read(db,user,op,q) {
         WHERE a.role='student' AND NOT EXISTS(SELECT 1 FROM account_holds WHERE account=a.id)
           AND (?=0 OR c.grade=?) AND (?='' OR m.room=?)`).all(JSON.stringify(ids),grade,grade,room,room);
     }
-    if (!query && !room) return [];
-    return db.prepare(`SELECT a.id,a.name,m.room,p.number,c.grade FROM accounts a JOIN memberships m ON m.account=a.id
+    if(q.get('scope')==='grade')return gradeRoster(db,grade);
+    const paged=q.has('page'),page=Number(q.get('page')||0);
+    if(!Number.isSafeInteger(page)||page<0||page>10000)reject(400,'검색 페이지를 확인하세요.');
+    if (!query && !room) return paged?{rows:[],total:0}:[];
+    const result=db.prepare(`SELECT a.id,a.name,m.room,p.number,c.grade,count(*) OVER() AS matches
+      FROM accounts a JOIN memberships m ON m.account=a.id
       LEFT JOIN student_profiles p ON p.account=a.id LEFT JOIN school_rooms c ON c.room=m.room
       WHERE a.role='student' AND NOT EXISTS (SELECT 1 FROM account_holds WHERE account=a.id)
         AND (?=0 OR c.grade=?) AND (?='' OR m.room=?) AND (instr(lower(a.name),lower(?))>0 OR instr(lower(a.id),lower(?))>0
         OR (c.grade IS NOT NULL AND p.number IS NOT NULL AND printf('%d%02d%02d',c.grade,c.num,p.number)=?))
-      ORDER BY c.grade,c.num,p.number,a.id LIMIT 150`).all(grade,grade,room,room,query,query,query);
+      ORDER BY c.grade,c.num,p.number,a.id LIMIT 150 OFFSET ?`).all(grade,grade,room,room,query,query,query,page*150);
+    const rows=result.map(({matches,...student})=>student);
+    return paged?{rows,total:result[0]?.matches||0}:rows;
   }
   reject(404,'경로를 찾을 수 없습니다.');
 }
@@ -629,4 +664,4 @@ function write(db,user,op,data) {
   reject(404,'경로를 찾을 수 없습니다.');
 }
 
-module.exports={read,write,priorRecord,recordRulesFor,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};
+module.exports={read,write,addRequests,priorRecord,recordRulesFor,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};

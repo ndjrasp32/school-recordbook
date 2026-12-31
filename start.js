@@ -1,6 +1,6 @@
 'use strict';
 
-const uiVersion='1.18.0';
+const uiVersion='1.19.0';
 let workspace;
 const root = document.querySelector('#app');
 const h = escapeHtml;
@@ -94,7 +94,7 @@ function loadMenu(id) {
     courses:['questions-ui.js','course-ui.js'],
     grade:['questions-ui.js','annual-ui.js','course-ui.js'],
     annual:['questions-ui.js','annual-ui.js'],
-    programs:['questions-ui.js'],create:['questions-ui.js'],activities:['questions-ui.js'],records:['questions-ui.js']
+    reviews:['questions-ui.js'],programs:['questions-ui.js'],create:['questions-ui.js'],activities:['questions-ui.js'],records:['questions-ui.js']
   };
   return Promise.all((files[id]||[]).map(loadAsset));
 }
