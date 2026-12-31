@@ -143,6 +143,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
       ${e.version>1?button('note-history','수정 이력 보기','ed-link',attr):''}</div>`:'<small>담임 관찰 · 조회 전용</small>'}</div>`;
   }
   function reportBody(r) {
+    if(r.status==='revising')return `<div class="ed-report"><strong>${h(r.stepLabel||'활동 보고서')}</strong> · 보완 중<p>학생이 다시 제출하면 내용을 확인할 수 있습니다.</p></div>`;
     return `<div class="ed-report"><div class="ed-row"><strong>${h(r.stepLabel||'활동 보고서')}</strong>${tag(r.status)}</div>
     ${[['한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],[r.status==='returned'?'보완 요청':'검토 의견',r.status==='submitted'?'':r.feedback]].filter(x=>x[1]).map(([k,v])=>`<div><b>${k}</b><p>${h(v)}</p></div>`).join('')}
     ${reportQuestions.review(r)}${r.attachments.length?attachmentList(r.attachments):''}${fileActions(r)}
@@ -150,7 +151,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
   }
   function entries() {
     const groups=new Map(data.programs.map(p=>[p.id,{...p,reports:[]}]));
-    for (const r of data.reports) {
+    for (const r of [...data.reports,...(data.revisions||[])]) {
       const id=idOf(r);
       if (!groups.has(id)) groups.set(id,{...r,id,reports:[]});
       groups.get(id).reports.push(r);
@@ -205,7 +206,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
     const options=[...new Set([...areas,...all.flatMap(e=>e.categories)])];
     const canSelect=data.home&&show.some(e=>eligible(e).length);
     return `<div class="ed-row ed-head"><h2>연간 활동 기록</h2>${data.home?link('note','＋ 관찰 기록 추가'):''}</div>
-      <div class="ed-row ed-stats"><span>활동 <b>${show.filter(e=>!e.note).length}</b>　보고서 <b>${show.reduce((n,e)=>n+(e.reports?.length||0),0)}</b>${data.home?'　관찰 <b>'+show.filter(e=>e.note).length+'</b>':''}</span>
+      <div class="ed-row ed-stats"><span>활동 <b>${show.filter(e=>!e.note).length}</b>　보고서 <b>${show.reduce((n,e)=>n+(e.reports?.filter(r=>r.status!=='revising').length||0),0)}</b>${data.home?'　관찰 <b>'+show.filter(e=>e.note).length+'</b>':''}</span>
       <select aria-label="기록 영역 필터" data-ed-filter><option value="">전체 영역</option>${options.map(a=>`<option value="${h(a)}" ${a===filter?'selected':''}>${h(short(a))}</option>`).join('')}</select></div>
       ${canSelect?`<div class="proof-tools"><span>AI 근거 선택</span>${link('all','목록 전체 선택')}${link('none','해제')}</div>`:''}
       <div class="ed-stream" tabindex="0" aria-label="최근 활동부터 보기">${show.map(e=>{
@@ -213,7 +214,7 @@ function studentEditor(initial,{get,post,providers,localTime,lastDay,active,next
         const multi=e.categories.length>1&&rows.some(r=>canPick(r)||available(r).length);
         const fileCount=rows.flatMap(included).length;
         const fileHint=data.home&&areas.includes(e.destination)&&rows.some(r=>available(r).length)?`<small class="doc-hint">${fileCount?'첨부 본문 '+fileCount+'개 선택됨':'펼쳐서 첨부 본문 선택'}</small>`:'';
-        const state=rows.length===1?tag(rows[0].status):rows.length?`<span class="tag tag-blue">확정 ${rows.filter(r=>r.status==='approved').length}/${rows.length}</span>`:'<span class="tag tag-gray">미제출</span>';
+        const state=rows.length===1?tag(rows[0].status):rows.length?`<span class="tag tag-blue">확정 ${rows.filter(r=>r.status==='approved').length}/${rows.length}${rows.some(r=>r.status==='revising')?' · 보완 중':''}</span>`:'<span class="tag tag-gray">미제출</span>';
         const name=e.note?'담임 관찰 기록':e.title;
         const action=data.home?`<div class="pick-side">${ids.length?`<input type="checkbox" name="entry" aria-label="${h(name)} 근거 선택" value="${h(e.id)}" ${ids.every(id=>picked.get(id)===e.destination)?'checked':some?'data-partial':''} ${routing||generating?'disabled':''}>`:''}</div>`:'';
         const destination=multi&&data.home?`<div class="route-line"><label>학생부 배정<select name="destination" data-entry="${h(e.id)}" aria-label="${h(name)} 기록 영역" ${routing||generating?'disabled':''}>

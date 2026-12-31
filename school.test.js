@@ -177,7 +177,7 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
       db.prepare('DELETE FROM student_profiles WHERE account=?').run('s001');
     }
   });
-  await t.test('대상 학년과 선착순 마지막 한 자리, 신청 후 선발, 회차 기한과 원자적 취소',async()=>{
+  await t.test('대상 학년과 선착순 마지막 한 자리, 신청 후 선발, 회차 기한과 원자적 취소',async child=>{
     const opens={...activity,mode:'first',grade:1,capacity:1,closes:year+'-05-01T18:00',students:[]};
     const p=(await school('lead','create',opens)).id;
     await school('s003','apply',{program:p},400);
@@ -218,10 +218,22 @@ test('학교 역할과 학급·활동별 접근, 신청·수합, 학생부와 AI
     await call('s003','record',{...returned,version:0,status:'submitted'});
     await call('owner','review',{...returned,version:1,status:'returned',feedback:'보완'});
     db.prepare("UPDATE program_steps SET deadline='2001-03-05T09:00' WHERE activity=?").run(task);
-    await call('s003','record',{...returned,version:2,status:'draft'});
+    await call('s003','record',{...returned,doing:'보이지 않아야 하는 임시 본문',version:2,status:'draft'});
+    await child.test('보완 중인 학생은 미제출과 구분하고 재제출 전까지 본문을 전달하지 않는다',async()=>{
+      const owner=await school('owner','program?id='+pid),annual=await school('home','annual?student=s003');
+      const pending=owner.reports.find(r=>r.activity===task&&r.student==='s003');
+      assert.equal(pending.status,'revising');assert.equal(pending.version,null);
+      assert(annual.revisions.some(r=>r.activity===task&&r.status==='revising'));
+      assert(!annual.reports.some(r=>r.activity===task));
+      const rows=require('./report-forms').collect(db,{role:'teacher',id:'owner'},task);
+      assert.equal(rows.find(r=>r[3]==='s003')[5],'보완 중');
+      assert.doesNotMatch(JSON.stringify([owner,annual,rows]),/보이지 않아야 하는 임시 본문/);
+      await school('owner','report?activity='+task+'&student=s003',undefined,404);
+    });
     await call('s003','record',{...returned,version:3,status:'submitted'});
     const again=await school('owner','report?activity='+task+'&student=s003');
     assert.deepEqual(again.current.requests,['보완']);
+    assert(!(await school('home','annual?student=s003')).revisions.some(r=>r.activity===task));
     assert.equal(again.current.feedback,'');
     db.prepare('UPDATE program_steps SET deadline=? WHERE activity=?').run(activity.steps[0].deadline,task);
   });

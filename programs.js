@@ -284,9 +284,10 @@ function detail(db,user,id) {
       AND (p.state!='accepted' OR EXISTS(SELECT 1 FROM live_participants l WHERE l.program=p.program AND l.student=p.student))
       ORDER BY p.rowid`).all(id);
   const steps=db.prepare('SELECT * FROM submission_steps WHERE program=? ORDER BY position').all(id);
-  const reports=db.prepare(`SELECT r.student,r.activity,r.status,r.version,
+  const reports=db.prepare(`SELECT r.student,r.activity,CASE WHEN r.status='draft' THEN 'revising' ELSE r.status END status,
+    CASE WHEN r.status!='draft' THEN r.version END version,
     EXISTS (SELECT 1 FROM report_edits e WHERE e.activity=r.activity AND e.student=r.student AND e.version=r.version-1 AND r.status='approved') AS amended FROM live_reports r
-    JOIN program_steps step ON step.activity=r.activity WHERE step.program=? AND r.status!='draft'`).all(id);
+    JOIN program_steps step ON step.activity=r.activity WHERE step.program=? AND (r.status!='draft' OR r.reviewer IS NOT NULL)`).all(id);
   for(const step of steps) {
     step.questions=forms.questions(db,step.activity);
     step.questionVersion=db.prepare('SELECT question_version FROM step_revisions WHERE activity=?').get(step.activity)?.question_version||0;
@@ -359,6 +360,16 @@ function annualRoster(db,user,room) {
     ORDER BY c.num,sp.number IS NULL,sp.number,a.id`).all(grade,Number(!!whole),room);
 }
 
+// A returned draft is still pending. Only expose the activity identity, never
+// the revision text, answers, files or edit metadata. Caller checks roster scope.
+function pendingRevisions(db,student){
+  return db.prepare(`SELECT r.activity,a.day,a.title,a.category,t.name teacher,
+      s.program,s.label stepLabel,s.position,'revising' status
+    FROM records r JOIN active_activities a ON a.id=r.activity JOIN accounts t ON t.id=a.owner
+    LEFT JOIN submission_steps s ON s.activity=a.id
+    WHERE r.student=? AND r.status='draft' AND r.reviewer IS NOT NULL AND a.category!='교과세특'
+    ORDER BY a.day,a.id`).all(student);
+}
 function annual(db,user,id) {
   const {row,home,lead}=staffAccess(db,user.id,id);
   if (!home && !lead) reject(403,'담임 또는 학년부장 권한이 필요합니다.');
@@ -598,6 +609,10 @@ function read(db,user,op,q) {
   if (op==='history') return sectionHistory(db,user,q);
   if (op==='annual') {
     const result=annual(db,user,q.get('student'));
+    result.revisions=pendingRevisions(db,result.student.id).map(r=>{
+      const entry=result.programs.find(p=>p.id===r.program);
+      return {...r,categories:r.category.split(separator),destination:entry?.destination||(!r.category.includes(separator)?r.category:'')};
+    });
     if(result.home)result.priorYears=priorYears(db,result.student.id);
     return result;
   }
@@ -664,4 +679,4 @@ function write(db,user,op,data) {
   reject(404,'경로를 찾을 수 없습니다.');
 }
 
-module.exports={read,write,addRequests,priorRecord,recordRulesFor,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};
+module.exports={read,write,pendingRevisions,addRequests,priorRecord,recordRulesFor,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};

@@ -122,6 +122,9 @@ test('업무 찾기에서 교사용 표현을 실제 권한에 맞는 화면과 
   vm.runInContext(js.slice(js.indexOf('function taskIndex()'),js.indexOf('function findTasks()')),model);
   const find=query=>model.matchTasks(model.taskIndex(),query)[0];
   assert.equal(find('생기부 쓰기').id,'annual');
+  assert.equal(find('학생 검색').jump,'pupil-search');
+  assert.equal(find('관찰 기록 추가').id,'annual');
+  assert.equal(find('기한 연장').id,'programs');
   assert.equal(find('활동 만들기').id,'create');
   assert.equal(find('세특 작성').id,'courses');
   for(const query of ['과제 확인','보고서 검토','제출 현황','미제출'])assert.equal(find(query).id,'reviews');
@@ -136,10 +139,18 @@ test('업무 찾기에서 교사용 표현을 실제 권한에 맞는 화면과 
   model.workspace.rooms=['1학년 1반'];
   assert.equal(find('학급 활동 만들기').jump,'homeroom');
   model.workspace.user.role='student';
-  model.schoolUI.tabs=()=>[['activities','활동 기록 쓰기'],['calendar','제출 캘린더']];
+  model.schoolUI.tabs=()=>[['activities','활동 기록 쓰기'],['calendar','제출 캘린더'],['discover','활동 신청'],['notices','알림']];
+  assert.equal(find('보완 요청').id,'notices');
+  assert.equal(find('첨부파일').id,'activities');
+  assert.equal(find('신청 현황').id,'discover');
+  assert.equal(find('학생 검색'),undefined);
   assert.equal(find('과제 제출').id,'activities');
   assert.equal(find('생기부 쓰기'),undefined);
   assert.equal(find('과제 확인'),undefined);
+  model.workspace.user.role='admin';
+  model.schoolUI.tabs=()=>[['roles','교사 권한'],['courses','교과 수업반']];
+  assert.equal(find('담임 변경').id,'roles');
+  for(const q of ['수업반 배정','반편성 수정','시간표 변경'])assert.equal(find(q).id,'courses');
 });
 
 test('다른 학생의 명단 변경은 보고서 검토를 유지하고 검토 대상 이동과 권한 상실은 차단한다',async()=>{
@@ -312,4 +323,26 @@ test('학급 검토에서 다른 학생의 기존 의견 입력란은 학생과 
   sync();
   assert.equal(next[1].kept,old[1]);assert.equal(next[1].closest().open,true);
   for(const i of [0,2,3])assert.equal(next[i].kept,undefined);
+});
+
+test('검토할 다음 회차를 안내할 때 현재 검색한 학생과 상태 안에서만 찾는다',()=>{
+  const src=source('journal-ui.js');
+  const button={dataset:{}},live={},clear={},filter={query:'학생B',status:'submitted'};
+  const bar={querySelectorAll:()=>[],querySelector:key=>key==='[role=status]'?live:clear};
+  const other={dataset:{roundCol:'second'},querySelector:()=>({dataset:{id:'second',who:'B'}})};
+  const row={dataset:{submitPerson:'학생B'},querySelector:()=>({dataset:{submission:'approved'}}),querySelectorAll:()=>[other]};
+  const root={
+    querySelector:key=>key==='.submit-filter'?bar:key==='.review-next'?{querySelector:()=>button}:null,
+    querySelectorAll:key=>key==='[data-submit-person]'?[row]:['first','second'].map(round=>({dataset:{round,roundLabel:round==='first'?'중간 보고':'최종 보고'}}))
+  };
+  const run=vm.runInNewContext(src.slice(src.indexOf('function filterReports()'),src.indexOf("root.addEventListener('input',e=>",src.indexOf('function filterReports()')))+'\nfilterReports',{root,reportFilter:filter});
+  run();
+  assert.equal(button.hidden,false);
+  assert.equal(button.dataset.id,'second');
+  assert.equal(button.dataset.who,'B');
+  assert.match(button.textContent,/최종 보고.*1건/);
+  filter.query='학생A';run();assert.equal(button.hidden,true);
+  filter.query='학생B';filter.status='missing';run();assert.equal(button.hidden,true);
+  filter.status='returned';row.querySelector=()=>({dataset:{submission:'revising'}});
+  run();assert.equal(row.hidden,false);assert.equal(button.hidden,true);
 });

@@ -631,6 +631,13 @@ test('교과세특 새로고침은 배정과 확정 근거를 재확인하며 AI
   courses.installView({id:'c',info:{student:{id:'s'}},picked:new Set(['active','removed']),
     docs:new Map([['kept',{}],['removed',{}]]),preview:{hash:'old'},source:'personal',extra:true});
   const data={courseData:{classes:[{id:'c',students:[{id:'s'}]}]},ai:{shared:{}}};
+  const back={id:'c',owner:'staff',year:2027,studentQuery:'가상',page:1,revision:3,term:1};
+  const scope={school:{year:2027},user:{id:'staff'},courseData:{classes:[{id:'c',revision:3,term:1,students:[]}]}};
+  const restore=()=>courses.prepareView(scope,{courseId:'c',courseBack:back});
+  assert.equal((await restore()).studentQuery,'가상');
+  assert.equal((await restore()).page,1);
+  scope.courseData.classes[0].revision++;
+  assert.equal((await restore()).studentQuery,undefined);
   const next=await courses.prepareView(data,{reload:true});
   assert.deepEqual([...next.picked],['active']);
   assert.deepEqual([...next.docs.keys()],['kept']);

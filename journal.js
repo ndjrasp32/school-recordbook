@@ -117,6 +117,10 @@ function createJournal(options={}) {
     }
     assignments.populate(db, records);
     if(teacher)programs.addRequests(db,records);
+    const revisions=teacher?db.prepare(`SELECT r.activity,r.student,'revising' status FROM records r
+      WHERE r.status='draft' AND r.reviewer IS NOT NULL AND (? IS NULL OR r.student=?)
+        AND EXISTS(SELECT 1 FROM class_review_scope v JOIN memberships m ON m.room=v.room
+          WHERE v.activity=r.activity AND v.teacher=? AND m.account=r.student)`).all(studentFilter,studentFilter,user.id):[];
     if (!teacher) {
       for (const a of activities) if (a.program) {
         if(a.former||a.rejoining)a.deadline=null;
@@ -127,7 +131,7 @@ function createJournal(options={}) {
     }
     const plan=planner.snapshot(db,user);
     return { ...common, pending:plan.pending, planner:plan, profile:planner.profile(db,user), roles:teacher?roles(db,user.id):undefined, courseCount,hasCourses:courseCount>0, programs:programs.listPrograms(db,user),
-      areas:programs.areas,programCategories:programs.categories,serverNow:kstMinute(),fileLimits: assignments.limits, rooms: roomsOf(user.id), subjects: teacher ? subjectsOf(db, user.id) : [], categories, activities, records, roster };
+      areas:programs.areas,programCategories:programs.categories,serverNow:kstMinute(),fileLimits: assignments.limits, rooms: roomsOf(user.id), subjects: teacher ? subjectsOf(db, user.id) : [], categories, activities, records, revisions, roster };
   }
 
   function change(user, route, data) {
@@ -396,8 +400,9 @@ function createJournal(options={}) {
               if (reports) {
                 const submitted=entries.all(s.id);
                 forms.populate(db,submitted);
-                for (const r of submitted) rows.push([...info,r.day,r.title,r.category,
-                  {approved:'확정',submitted:'검토 대기',returned:'보완 요청'}[r.status],r.doing,r.learning,r.next,r.status==='submitted'?'':r.feedback,forms.summary(r)]);
+                const pending=programs.pendingRevisions(db,s.id);
+                for (const r of [...submitted,...pending].sort((a,b)=>a.day.localeCompare(b.day))) rows.push([...info,r.day,r.title,r.category,
+                  {approved:'확정',submitted:'검토 대기',returned:'보완 요청',revising:'보완 중'}[r.status],r.doing,r.learning,r.next,r.status==='submitted'?'':r.feedback,forms.summary(r)]);
               } else {
                 const text=Object.fromEntries(sections.all(s.id).map(r=>[r.area,r.body]));
                 rows.push([...info,...programs.areas.map(a=>text[a])]);

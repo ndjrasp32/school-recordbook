@@ -95,16 +95,18 @@ function collect(db,user,activity) {
     .get(user.id,field(activity,80));
   if (!task) reject(404,'운영 중인 회차를 찾을 수 없습니다.');
   const form=questions(db,activity);
-  const rows=db.prepare(`SELECT m.room,s.id,s.name,r.status,r.doing,r.learning,r.next,r.feedback,a.answers
+  const rows=db.prepare(`SELECT m.room,s.id,s.name,
+    CASE WHEN pending.activity IS NOT NULL THEN 'revising' ELSE r.status END status,r.doing,r.learning,r.next,r.feedback,a.answers
     FROM live_participants p JOIN accounts s ON s.id=p.student JOIN memberships m ON m.account=s.id
     LEFT JOIN school_rooms c ON c.room=m.room LEFT JOIN student_profiles sp ON sp.account=s.id
     LEFT JOIN records r ON r.student=s.id AND r.activity=? AND r.status!='draft'
+    LEFT JOIN records pending ON pending.student=s.id AND pending.activity=? AND pending.status='draft' AND pending.reviewer IS NOT NULL
     LEFT JOIN report_answers a ON a.activity=r.activity AND a.student=r.student
-    WHERE p.program=? AND p.state='accepted' ORDER BY c.grade,c.num,sp.number,s.id`).all(activity,task.program);
+    WHERE p.program=? AND p.state='accepted' ORDER BY c.grade,c.num,sp.number,s.id`).all(activity,activity,task.program);
   return [['활동','회차','학급','학생 아이디','이름','제출 상태','한 일','배운 점','다음 계획',...form.map(q=>q.label),'검토 의견'],
     ...rows.map(r=>{
       const data=JSON.parse(r.answers||'{}');
-      return [task.title,task.label,r.room,r.id,r.name,{approved:'확정',submitted:'검토 대기',returned:'보완 요청'}[r.status]||'미제출',
+      return [task.title,task.label,r.room,r.id,r.name,{approved:'확정',submitted:'검토 대기',returned:'보완 요청',revising:'보완 중'}[r.status]||'미제출',
         r.doing,r.learning,r.next,...form.map(q=>asText(data[q.id])),r.status==='submitted'?'':r.feedback];
     })];
 }

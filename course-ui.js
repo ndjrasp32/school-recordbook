@@ -442,12 +442,17 @@ const courseUI=(()=>{
   }
   // Only restore the current in-memory selection after rechecking assignment
   // and approval. Never reuse an AI preview, consent or a previous draft body.
-  async function prepareView(result,{reload,courseId}){
+  async function prepareView(result,{reload,courseId,courseBack}){
     const old=s,id=reload?old.id:courseId;
     const c=result.courseData.classes.find(c=>c.id===id);
     if(!c)return {};
     const student=reload&&old.info?.student.id;
-    if(!student||!c.students.some(a=>a.id===student))return reload?{id,studentQuery:old.studentQuery,classQuery:old.classQuery}:{id};
+    if(!student||!c.students.some(a=>a.id===student)){
+      const back=reload?old:courseBack;
+      if(!back||back.id!==id||(!reload&&(back.term!==c.term||back.year!==result.school.year||
+          back.owner!==result.user.id||back.revision!==c.revision)))return {id};
+      return {id,studentQuery:back.studentQuery,classQuery:back.classQuery,page:back.page};
+    }
     const info=await post('course-evidence',{course:id,student});
     const next={id,...evidenceView(info,result.ai),extra:old.extra,studentQuery:old.studentQuery,classQuery:old.classQuery};
     if(result.ai[old.source])next.source=old.source;
@@ -600,7 +605,12 @@ const courseUI=(()=>{
       }
       if(op==='return-class'){
         if(!schoolUI.canLeave())return;
-        await navigate(b,'courses',{courseId:id});return;
+        const courseBack=schoolUI.courseReturn();
+        if(await navigate(b,'courses',{courseId:id,courseBack})&&panel==='courses'&&s.id===id&&courseBack?.id===id&&
+           courseBack.revision===me()?.revision&&courseBack.year===workspace.school.year&&courseBack.term===me()?.term){
+          window.scrollTo(0,courseBack.scroll);
+        }
+        return;
       }
       if(op==='former'){
         const result=await post('course-former',{course:s.id});
@@ -617,7 +627,10 @@ const courseUI=(()=>{
         return;
       }
       if(op==='review'){
-        if(await navigate(b,'programs')&&panel==='programs')await schoolUI.loadProgram(id);
+        // Carry only navigation state. The roster itself is reloaded with current permissions.
+        const c=me(),back={id:c.id,term:c.term,revision:c.revision,year:workspace.school.year,owner:workspace.user.id,
+          studentQuery:s.studentQuery,classQuery:s.classQuery,page:s.page,scroll:window.scrollY};
+        if(await navigate(b,'programs')&&panel==='programs')await schoolUI.loadProgram(id,'',back);
         return;
       }
       if(op==='csv'){

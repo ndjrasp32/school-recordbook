@@ -598,29 +598,31 @@ const schoolUI=(()=>{
     const person=s=>`<b>${h(s.name)}</b>${s.paused?' <span class="tag sch-late">계정 중지</span>':''}<br><small>${h(studentLabel(s))} · ${h(s.id)}</small>`;
     if (state.detail.recruitment?.started==='') return selection(p,students,steps,person)+settingsFor(p,steps);
     const waiting=reports.filter(r=>r.status==='submitted');
+    const pending=new Map();
+    for(const r of waiting)pending.set(r.activity,(pending.get(r.activity)||0)+1);
     const picked=steps.find(s=>s.activity===state.focusRound)?.activity||
-      steps.find(step=>waiting.some(r=>r.activity===step.activity))?.activity||steps.at(-1).activity;
+      steps.find(step=>pending.has(step.activity))?.activity||steps.at(-1).activity;
     const first=waiting.find(r=>r.activity===picked)||waiting[0];
     const column=s=>`data-round-col="${h(s.activity)}" class="${s.activity===picked?'current-round':''}"`;
-    const head=steps.map(s=>`<span data-round="${h(s.activity)}" class="${s.activity===state.focusRound?'plan-focus':''}">${h(s.label)}${s.fileMode==='progress'?'':' · '+({none:'글만',optional:'첨부 선택',required:'첨부 필수'}[s.fileMode])}<br><small>${when(s.deadline)}</small></span>`);
+    const head=steps.map(s=>`<span data-round="${h(s.activity)}" data-round-label="${h(s.label)}" class="${s.activity===state.focusRound?'plan-focus':''}">${h(s.label)}${s.fileMode==='progress'?'':' · '+({none:'글만',optional:'첨부 선택',required:'첨부 필수'}[s.fileMode])}<br><small>${when(s.deadline)}</small></span>`);
     const rows=accepted.map(s=>`<tr data-submit-person="${h(s.name+' '+s.id+' '+studentLabel(s))}"><td>${person(s)}</td>${steps.map(step=>{
       const r=lookup.get(s.id+':'+step.activity);
       return `<td ${column(step)} data-submission="${h(r?.status||'missing')}">${r?reportButton(r):`<span class="tag ${step.deadline<workspace.serverNow?'sch-late':'tag-gray'}">${step.deadline<workspace.serverNow?'기한 경과':'미제출'}</span>`}</td>`;
     }).join('')}<td>${p.course?'수강생':p.mode==='direct'?button('remove','제외',s.id):'확정'}</td></tr>`).join('');
-    return `<div class="sch-line program-summary">${panel==='reviews'?button('list','← 보고서 검토'):''}${p.course?`<button type="button" class="btn btn-outline" data-course="return-class" data-id="${h(p.course)}">← 수업반으로</button>`:panel==='reviews'?'':button('list','← 활동 관리')}${plannerUI.removeButton(p,'program')}<div>참여 <b>${accepted.length} / ${p.capacity}명</b>　·　검토 대기 <b>${reports.filter(r=>r.status==='submitted').length}건</b>${p.closes?'　·　신청 마감 '+when(p.closes):''}</div></div>`+
+    return `<div class="sch-line program-summary">${panel==='reviews'?button('list','← 보고서 검토'):''}${p.course?`<button type="button" class="btn btn-outline" data-course="return-class" data-id="${h(p.course)}">← 수업반으로</button>`:panel==='reviews'?'':button('list','← 활동 관리')}${plannerUI.removeButton(p,'program')}<div>참여 <b>${accepted.length} / ${p.capacity}명</b>　·　전체 회차 검토 대기 <b>${waiting.length}건</b>${p.closes?'　·　신청 마감 '+when(p.closes):''}</div></div>`+
       (p.mode==='direct'&&!p.course&&candidates.length?box(`<p>재참여 대기 · ${candidates.map(s=>h(studentLabel(s)+' '+s.name)).join(', ')}<br>복귀 시 정원이 차서 자동 배정되지 않았습니다. 자리가 나면 학생을 검색해 다시 추가하세요.</p>`):'')+
       box(`<details class="program-guide" ${!accepted.length&&p.mode==='direct'&&!p.course?'open':''}><summary>활동 안내${p.course?' · 관리자가 수강생 배정':p.mode==='direct'?' · 참여 학생 추가':''}</summary><p class="journal-text">${h(p.guide)}</p>
         ${p.mode==='direct'&&!p.course?`<form data-school="add"><p>학생을 검색해 선택한 뒤 ‘선택 학생 추가’를 누르면 제출 일정이 바로 열립니다.</p>${picker(p.grade)}${save('선택 학생 추가')}</form>`:''}</details>`)+
       settingsFor(p,steps)+(candidates.length?box('<details><summary>미선발 명단 · '+candidates.length+'명</summary>'+table(['학생','신청 시각','결과'],candidates.map(s=>`<tr><td>${person(s)}</td><td>${h(localTime(s.applied))}</td><td>미선발</td></tr>`).join(''))+'</details>'):'')+
       box(`<div class="round-toolbar"><h2>회차별 제출 현황</h2><form data-school="responses" class="response-export">
-        <label><span class="sr-only">조회 및 CSV 회차</span><select name="responseRound" aria-label="조회 및 CSV 회차">${steps.map(s=>opt(s.activity,s.label,picked)).join('')}</select></label>
+        <label><span class="sr-only">조회 및 CSV 회차</span><select name="responseRound" aria-label="조회 및 CSV 회차">${steps.map(s=>opt(s.activity,s.label+' · 대기 '+(pending.get(s.activity)||0)+'건',picked)).join('')}</select></label>
         <a class="btn btn-outline" title="화면 검색 조건에 관계없이 선택 회차 전체를 내려받습니다." download data-bulk="선택한 회차 전체 응답 · 참여 ${accepted.length}명" href="api/school/responses.csv?${qs({activity:picked})}">${icons.download} 회차 전체 CSV</a></form></div>
         ${rows?filterBar(p.id):''}<div class="review-next"><p>${p.course?'확정 후 ‘수업반으로’ 돌아가 학생별 교과세특에서 근거를 선택하세요.':'학생의 제출 상태를 누르면 본문과 과제물을 검토하고 보완 요청이나 확정을 할 수 있습니다.'}</p>
         ${first?`<button type="button" class="btn btn-primary" data-do="report" data-id="${h(first.activity)}" data-who="${h(first.student)}">다음 보고서 검토 · ${waiting.length}건 남음</button>`:''}</div>`+
       (rows?`<div class="round-matrix sch-scroll"><table><thead><tr><th>참여 학생</th>${head.map((label,i)=>`<th ${column(steps[i])}>${label}</th>`).join('')}<th>명단</th></tr></thead><tbody>${rows}</tbody></table></div>`:empty('확정된 참여 학생이 없습니다.')));
   }
   const localTime=t=>new Date(t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'short',timeStyle:'short'});
-  const reportButton=r=>`<button class="sch-report" data-do="report" data-id="${h(r.activity)}" data-who="${h(r.student)}" type="button">${r.amended?'<span class="tag sch-late">확정 후 수정</span>':tag(r.status)}</button>`;
+  const reportButton=r=>r.status==='revising'?tag('revising'):`<button class="sch-report" data-do="report" data-id="${h(r.activity)}" data-who="${h(r.student)}" type="button">${r.amended?'<span class="tag sch-late">확정 후 수정</span>':tag(r.status)}</button>`;
   function review() {
     const {task,student,current:r,manage,canEdit,edits}=state.report;
     return button('back','← 이전 화면')+box(`<div class="sch-line"><h2>${h(student.name)} · ${h(task.title)}</h2>${tag(r.status)}</div>
@@ -952,9 +954,9 @@ const schoolUI=(()=>{
       ${state.results.length?`<div class="sch-hits">${state.results.map(s=>`<button type="button" class="btn btn-outline" data-do="pick" data-id="${h(s.id)}" aria-pressed="${state.picked.has(s.id)}">${h(studentLabel(s)+' · '+s.name+' ('+s.id+')')}</button>`).join('')}</div>`:empty('이 쪽에 추가할 학생이 없습니다.')}`;
   }
   // Discard a response if the teacher navigates away while the request is in flight.
-  async function load(op,params,update) {
+  async function load(op,params,update,restoreSubjects=false) {
     const current=state, seq=state.seq=(state.seq||0)+1;
-    const keepSubjects=op==='annual'&&panel==='grade'&&state.gradeCourses;
+    const keepSubjects=op==='annual'&&panel==='grade'&&(state.gradeCourses||restoreSubjects);
     const result=await get(op,params);
     if (current!==state||seq!==state.seq) return;
     const subjects=keepSubjects&&result.lead?await post('course-grade',{student:params.student}):null;
@@ -973,7 +975,12 @@ const schoolUI=(()=>{
   const loadRoster=room=>load('roster',{room},roster=>Object.assign(state,{search:!state.room||room===state.room?state.search:'',room,roster,annual:null,report:null,editor:null}));
   function context() {
     if(panel==='usage'&&state.aiUsage)return {panel,meter:[...root.querySelectorAll('[data-meter]')].map(el=>[el.dataset.meter,el.value])};
-    return {room:state.room,search:state.search,scroll:state.listTop,student:state.annual?.student.id,program:state.detail?.program.id,
+    const section=root.querySelector('[data-cr-class]')?.value;
+    return {account:workspace.user.id,year:workspace.school.year,access:workspace.accessStamp,
+      area:state.editor?.writingArea(),filter:state.editor?.section(),subjects:!!state.gradeCourses,
+      subject:root.querySelector('[data-cr-subject]')?.value,course:state.gradeCourses?.[section]?.id,
+      courseBack:state.courseBack,reviewType:state.reviewType,
+      room:state.room,search:state.search,scroll:state.listTop,student:state.annual?.student.id,program:state.detail?.program.id,
       round:state.focusRound,report:state.report?.current,panel,kind:state.createKind};
   }
   async function restore(c) {
@@ -984,15 +991,32 @@ const schoolUI=(()=>{
       for(const [k,v] of c.meter)root.querySelector('[data-meter="'+k+'"]').value=v;
       filterMeter();return;
     }
+    if(c.account!==workspace.user.id||c.year!==workspace.school.year||c.access!==workspace.accessStamp)return;
+    const current=state;
     if(c.kind) {state.createKind=c.kind;render();}
+    if(c.reviewType){state.reviewType=c.reviewType;if(!c.program)render();}
     if(c.room) {state.room=c.room;state.search=c.search;state.listTop=c.scroll;await loadRoster(c.room);}
-    if(c.student) await loadStudent(c.student);
-    if(c.program) await loadProgram(c.program,c.round);
-    if(c.report) await loadReport(c.report.activity,c.report.student);
+    if(current!==state)return;
+    if(c.student){
+      if(!state.roster?.some(s=>s.id===c.student))return;
+      await loadStudent(c.student,c);
+      if(current!==state||state.annual?.student.id!==c.student)return;
+      if(c.subjects&&state.gradeCourses){
+        const subject=root.querySelector('[data-cr-subject]'),section=root.querySelector('[data-cr-class]');
+        if(subject&&section){
+          if(c.subject&&[...subject.options].some(o=>o.value===c.subject))subject.value=c.subject;
+          const i=state.gradeCourses.findIndex(t=>c.course&&t.id===c.course&&(!subject.value||t.subject===subject.value));
+          section.value=i<0?'':String(i);
+          section.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+      }
+    }
+    if(c.program)await loadProgram(c.program,c.round,c.courseBack);
+    if(current===state&&c.report) await loadReport(c.report.activity,c.report.student);
   }
   async function adjacent(id) {if(matched().some(s=>s.id===id)){await loadStudent(id);window.scrollTo(0,0);}}
-  const loadStudent=student=>load('annual',{student},annual=>{
-    const selectedArea=state.editor?.writingArea?.(),selectedFilter=state.editor?.section?.();
+  const loadStudent=(student,resume)=>load('annual',{student},annual=>{
+    const selectedArea=resume?.area??state.editor?.writingArea?.(),selectedFilter=resume?.filter??state.editor?.section?.();
     if (state.annual?.student.id===student&&state.annual.home===annual.home) state.editor.update(annual);
     else {
       const editor=studentEditor(annual,{get,post,providers,localTime,lastDay,active:()=>state.editor===editor,
@@ -1004,8 +1028,12 @@ const schoolUI=(()=>{
       state.editor=editor;
     }
     Object.assign(state,{annual,report:null,gradeCourses:null});
-  });
-  const loadProgram=(id,focusRound=state.detail?.program.id===id?state.focusRound:'')=>load('program',{id},detail=>Object.assign(state,{detail,focusRound,report:null,picked:new Map()}));
+  },resume?.subjects);
+  const loadProgram=(id,focusRound=state.detail?.program.id===id?state.focusRound:'',back=state.courseBack)=>
+    load('program',{id},detail=>{
+      const courseBack=back&&detail.program.course===back.id?back:null;
+      Object.assign(state,{detail,focusRound,report:null,picked:new Map(),courseBack});
+    });
   const loadReport=(activity,student)=>load('report',{activity,student},report=>{state.report=report;});
   async function action(b) {
     const {do:op,id,who}=b.dataset;
@@ -1073,10 +1101,11 @@ const schoolUI=(()=>{
       if(op==='review-type'){state.reviewType=id;render();root.querySelector('[data-do=review-type][aria-pressed=true]')?.focus({preventScroll:true});return;}
       if (op==='waiting') {state.waiting=!state.waiting;render();root.querySelector('[data-do=waiting]')?.focus();return;}
       if (op==='list') {
+        reportFilter=null;
         const {waiting,reviewType}=state;
         reset();Object.assign(state,{waiting,reviewType});await refresh();window.scrollTo(0,0);
       }
-      if (op==='program') {await loadProgram(id);if(state===current)window.scrollTo(0,0);}
+      if (op==='program') {reportFilter=null;await loadProgram(id);if(state===current)window.scrollTo(0,0);}
       if (op==='apply'&&confirm('참여를 신청할까요? 담당 교사의 최종 확정 후에 활동을 시작할 수 있습니다.')) {
         await post('apply',{program:id});if (state===current) {await refresh();notify('신청이 접수되었습니다. 명단 확정을 기다려 주세요.');}
       }
@@ -1226,5 +1255,5 @@ const schoolUI=(()=>{
     } catch(error) {if (msg) msg.textContent=error.message;failed(error);}
     finally {delete f.dataset.busy;if (trigger) trigger.disabled=false;}
   }
-  return {tabs,context,restore,syncRoster,preparePanel,installPanel:next=>{state=next;},adjacent,rememberSearch:v=>{state.search=v;},pickKind:kind=>{state.createKind=kind;},showWaiting:()=>{state.waiting=true;render();},reset,loadProgram,roleName,filterTeachers,description,heading,view,submit,change,action,lastDay,canLeave,firstRoster,input,loadUsage,hasEdits:()=>dirty()||!!root.querySelector('.annual-modal[open] textarea')?.value};
+  return {tabs,context,restore,courseReturn:()=>state.courseBack,syncRoster,preparePanel,installPanel:next=>{state=next;},adjacent,rememberSearch:v=>{state.search=v;},pickKind:kind=>{state.createKind=kind;},showWaiting:()=>{state.waiting=true;render();},reset,loadProgram,roleName,filterTeachers,description,heading,view,submit,change,action,lastDay,canLeave,firstRoster,input,loadUsage,hasEdits:()=>dirty()||!!root.querySelector('.annual-modal[open] textarea')?.value};
 })();

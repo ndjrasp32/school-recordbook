@@ -4,7 +4,7 @@ let selected = '';
 let studentFilter = '';
 let editingAccount = '';
 let panel = '';
-const states = { missing: '미입력', draft: '작성 중', submitted: '검토 대기', returned: '보완 요청', approved: '확정' };
+const states = { missing: '미입력', draft: '작성 중', submitted: '검토 대기', returned: '보완 요청', revising: '보완 중', approved: '확정' };
 
 
 window.addEventListener('beforeunload',event=>{
@@ -153,7 +153,7 @@ function login(reloading=false) {
 }
 
 function tag(status = 'missing') {
-  const color = { approved: 'tag-green', submitted: 'tag-blue', returned: 'tag-orange', draft: 'tag-gray' }[status] || 'tag-gray';
+  const color = { approved: 'tag-green', submitted: 'tag-blue', returned: 'tag-orange', revising: 'tag-orange', draft: 'tag-gray' }[status] || 'tag-gray';
   return `<span class="tag ${color}">${states[status]}</span>`;
 }
 
@@ -368,7 +368,7 @@ function write(a) {
 let reportFilter=null;
 function filterBar(activity){
   if(reportFilter?.id!==activity)reportFilter={id:activity,query:'',status:'all'};
-  const options={all:'전체',missing:'미제출',returned:'보완 요청',submitted:'검토 대기',approved:'확정'};
+  const options={all:'전체',missing:'미제출',returned:'보완 요청·진행 중',submitted:'검토 대기',approved:'확정'};
   return `<div class="submit-filter"><div class="flow-choices" role="group" aria-label="제출 상태">
     ${Object.entries(options).map(([id,label])=>`<button type="button" data-state-filter="${id}" aria-pressed="${reportFilter.status===id}">${label} <span>0</span></button>`).join('')}</div>
     <input type="search" value="${h(reportFilter.query)}" aria-label="참여 학생 찾기" placeholder="이름·학번·아이디" maxlength="80">
@@ -379,13 +379,24 @@ function filterReports(){
   if(!bar||!reportFilter)return;
   const counts={all:0,missing:0,returned:0,submitted:0,approved:0};
   const q=reportFilter.query.trim().toLowerCase(),status=reportFilter.status;
+  const rounds=[...root.querySelectorAll('.round-matrix [data-round-label]')];
+  const remaining=new Map();
+  const follow=rounds.length>1&&(status==='all'||status==='submitted');
   const active=q||status!=='all';
   let matches=0,first,waiting=0;
   for(const row of root.querySelectorAll('[data-submit-person]')){
     const cell=row.querySelector('td.current-round')||row;
-    const state=['submitted','returned','approved'].includes(cell.dataset.submission)?cell.dataset.submission:'missing';
+    const raw=cell.dataset.submission;
+    const state=raw==='revising'?'returned':['submitted','returned','approved'].includes(raw)?raw:'missing';
     const match=row.dataset.submitPerson.toLowerCase().includes(q);
-    if(match){counts.all++;counts[state]++;}
+    if(match){
+      counts.all++;counts[state]++;
+      if(follow)for(const other of row.querySelectorAll('td[data-submission="submitted"]:not(.current-round)')){
+        const id=other.dataset.roundCol;
+        if(!remaining.has(id))remaining.set(id,{cell:other,count:0});
+        remaining.get(id).count++;
+      }
+    }
     row.hidden=!match||(status!=='all'&&status!==state);
     if(row.hidden)continue;
     matches++;
@@ -401,12 +412,17 @@ function filterReports(){
   if(review){
     const b=review.querySelector('[data-do=report]');
     if(b){
-      const target=first?.querySelector('button[data-who]');
+      // A different round is offered explicitly, only within the current student search.
+      const nextRound=!first&&rounds.find(el=>remaining.has(el.dataset.round));
+      const other=nextRound&&remaining.get(nextRound.dataset.round);
+      const target=(first||other?.cell)?.querySelector('button[data-who]');
       b.hidden=!target;
       if(target){
         b.dataset.id=target.dataset.id;b.dataset.who=target.dataset.who;
-        b.textContent='다음 보고서 검토 · 이 회차 '+waiting+'건 남음';
+        b.textContent=other?nextRound.dataset.roundLabel+' · '+other.count+'건 검토하기':
+          '다음 보고서 검토 · 이 회차 '+waiting+'건 남음';
       }
+      if(!matches&&other)bar.querySelector('[role=status]').textContent='이 회차의 검토를 마쳤습니다. 다른 회차에 검토할 보고서가 있습니다.';
     }
   }
   const next=root.querySelector('[data-next-review]');
@@ -434,7 +450,7 @@ function requestHistory(r) {
     ${rows.map(v=>`<p class="journal-text">${h(v)}</p>`).join('')}</details>`:'';
 }
 function teacherActivity(a) {
-  const reports=new Map(workspace.records.filter(r=>r.activity===a.id).map(r=>[r.student,r]));
+  const reports=new Map([...workspace.records,...(workspace.revisions||[])].filter(r=>r.activity===a.id).map(r=>[r.student,r]));
   const waiting=s=>reports.get(s.id)?.status==='submitted';
   // The roster already follows current seat numbers. Keep that order in both groups.
   const students=workspace.roster.filter(s=>s.room===a.room&&(!studentFilter||s.id===studentFilter))
@@ -455,7 +471,7 @@ function teacherActivity(a) {
     </div>${students.map(s => {
       const r=reports.get(s.id);
       return `<details class="journal-review" data-submit-person="${h(s.name+' '+s.id+' '+studentCode(s.room,s.number))}" data-submission="${h(r?.status||'missing')}"><summary><strong>${s.number?h(s.number)+'번 ':''}${h(s.name)}</strong> <small>${h(s.id)}</small> ${r ? tag(r.status) : '<span class="tag tag-gray">제출 전</span>'}</summary>
-        ${r ? `<dl>${[['내가 한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['교사 피드백',r.status==='approved'?r.feedback:'']].filter(([,v]) => v).map(([k,v]) => `<dt>${k}</dt><dd class="journal-text">${h(v)}</dd>`).join('')}</dl>
+        ${r?.status==='revising'?'<p>학생이 보완 중입니다. 다시 제출하면 내용을 확인할 수 있습니다.</p>':r ? `<dl>${[['내가 한 일',r.doing],['배운 점',r.learning],['다음 계획',r.next],['교사 피드백',r.status==='approved'?r.feedback:'']].filter(([,v]) => v).map(([k,v]) => `<dt>${k}</dt><dd class="journal-text">${h(v)}</dd>`).join('')}</dl>
         ${r.attachments?.length ? '<h4>제출 과제물</h4>' + attachmentList(r.attachments) : ''}
         ${requestHistory(r)}
         ${r.status === 'submitted' ? `<form class="review" data-copy="review" data-pupil="${h(s.id)}" data-entry="${h(a.id)}" data-activity="${h(a.id)}" data-student="${h(s.id)}" data-version="${r.version}">
@@ -889,6 +905,8 @@ function taskIndex(){
     add('usage','AI 사용량·비용','교사별 토큰과 예상 비용 · 공용·개인 키 구분','usage-ai');
   }
   if(teacher){
+    if(tabs.some(t=>t[0]==='annual'))add('annual','학생 검색','담임 학급에서 이름·학번·아이디로 찾기','pupil-search');
+    else add('grade','학생 검색','담당 학년에서 이름·학번·아이디로 찾기','pupil-search');
     add('annual','이전 학년 기록','학생 이름 → 전체 학년 또는 보관된 학년 선택','past');
     add('annual','학생부 다운로드','학급 전체는 학생부 CSV · 개인은 학생 이름 → 자료 내려받기','download');
     add('programs','기한 변경','활동 열기 → 제출 기한과 질문 수정','deadline');
@@ -901,24 +919,26 @@ function taskIndex(){
     if(workspace.rooms?.length)add('create','담당 반 전체 활동','학급 학생이 한 번 작성하는 기한 없는 활동','homeroom');
   }
   const terms={
+    'pupil-search':'학생 찾기 학생 명단 학급 명단 학반 검색 학생 조회',
     past:'지난 학년 이전 학년도 작년 기록 전년도 과거 활동 활동 이력 학년별 기록',
     download:'학생부 다운로드 생기부 다운 학생부 내려받기 CSV 저장 일괄 다운로드',
-    deadline:'기한 변경 마감 수정 마감일 수정 제출일 변경 질문 수정',
+    deadline:'기한 변경 기한 연장 제출 기한 연장 마감 연장 마감 수정 마감일 수정 제출일 변경 질문 수정',
     'course-new':'교과 활동 만들기 수업 과제 내기 교과 수합',
     reviews:'과제 확인 제출 현황 교과 보고서 검토 제출물 확인 채점 피드백 쓰기 반려 승인 미확인 보완 요청 보고서 확인하기 기록 확정 첨부파일',
     missing:'미제출자 미제출 학생 확인',
-    annual:'생기부 쓰기 생기부 작성 학생부 쓰기 행동특성 종합의견 관찰 메모 학생 찾기 기록 수정 생활기록부',
-    grade:'학년 전체 참여 현황 담임 학생부 조회 학년별 통계',
+    annual:'관찰 기록 추가 관찰 메모 추가 생기부 쓰기 생기부 작성 학생부 쓰기 행동특성 종합의견 관찰 메모 학생 찾기 기록 수정 생활기록부',
+    grade:'학급 명단 학년 전체 참여 현황 담임 학생부 조회 학년별 통계',
     create:'활동 만들기 개설하기 새 활동 동아리 대회 특강 방과후수업 학생 모집 신청 받기 보고서 받기 설문지 만들기 과제 내기 보고서 양식 첨부파일 설정',
     programs:'내 활동 목록 참여 학생 추가 신청자 선정 활동 결과 보고서 수합 응답 내려받기',
     waiting:'과제 확인 채점 보고서 확인하기 검토하기 피드백 쓰기 반려 승인 제출물 확인 제출 검토 미확인',
-    courses:teacher?'교과 세특 작성 교과활동 만들기 수행평가 교과별 자료 수합 수강생 수업 과제 받기':'교과별 학생 명단 시간표 올리기',
+    courses:teacher?'교과 세특 작성 교과활동 만들기 수행평가 교과별 자료 수합 수강생 수업 과제 받기':'교과별 학생 명단 교사 시간표 시간표 올리기 시간표 변경 시간표 수정 반편성 수정 수업반 배정 교과 배정',
     homeroom:'우리 반 전체 담임 반 학급 활동 만들기',
-    activities:teacher?'우리 반 제출물 확인 학급 보고서 검토 학급 과제 확인':'과제물 올리기 보고서 쓰기 과제 제출 보완하기 수정하기',
-    discover:'동아리 신청 신청 결과 확인 참여 신청 모집 중인 활동 찾기',
-    profile:'비번 바꾸기 비밀번호 바꾸기 암호 변경',subjects:'내 과목 바꾸기 담당과목 수정',
+    activities:teacher?'우리 반 제출물 확인 학급 보고서 검토 학급 과제 확인':'첨부파일 파일 첨부 사진 올리기 과제물 올리기 보고서 쓰기 과제 제출 보완하기 수정하기 나의 활동',
+    discover:'신청 현황 신청 내역 동아리 신청 신청 결과 확인 참여 신청 모집 중인 활동 찾기',
+    notices:teacher?'알림 읽기':'보완 요청 보완 중 다시 제출 반려 알림 확인',
+    profile:'비번 바꾸기 비밀번호 바꾸기 초기 비밀번호 암호 변경',subjects:'내 과목 바꾸기 담당과목 수정',
     trash:'삭제 활동 되살리기 복구',calendar:'마감 기한 제출 일정 달력',
-    accounts:'비번 초기화 탈퇴 교사 찾기 학생 찾기 연락처 수정',roles:'담임 반 지정 학년 부장 권한 부여'
+    accounts:'비번 초기화 탈퇴 교사 찾기 학생 찾기 연락처 수정',roles:'담임 변경 담임 교체 담임 배정 담임 반 지정 학급 배정 학년 부장 권한 부여'
   };
   for(const item of tasks)item.terms=terms[item.jump||item.id]||'';
   return tasks;
@@ -1003,6 +1023,10 @@ async function jumpToTask(target,jump){
     }else notify('지금 검토를 기다리는 학급 보고서가 없습니다.');
     return;
   }
+  if(['annual','grade'].includes(target)&&jump==='pupil-search'){
+    const input=root.querySelector('[data-find-student]');
+    if(input){input.focus({preventScroll:true});input.scrollIntoView({block:'center'});return;}
+  }
   if(target==='programs'&&jump==='waiting'){
     schoolUI.showWaiting();
     root.querySelector('h1')?.focus({preventScroll:true});return;
@@ -1074,9 +1098,9 @@ for(const type of ['input','change','submit'])root.addEventListener(type,()=>edi
 
 // Stage navigation without clearing the visible editor. A later click or edit
 // invalidates this intent, including while lazy assets are downloading.
-async function navigate(button,target,{home=false,reload=false,courseId}={}) {
+async function navigate(button,target,{home=false,reload=false,courseId,courseBack}={}) {
   const intent=++menuVersion,edits=editVersion;
-  const move={target,reload,courseId,filter:button.dataset.filter||'',
+  const move={target,reload,courseId,courseBack,filter:button.dataset.filter||'',
     valid:()=>intent===menuVersion&&button.isConnected&&edits===editVersion};
   button.setAttribute('aria-busy','true');
   try {return await refresh(home,move);}
