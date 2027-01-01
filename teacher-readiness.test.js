@@ -117,7 +117,7 @@ test('업무 찾기에서 교사용 표현을 실제 권한에 맞는 화면과 
   const js=source('journal-ui.js');
   const model=vm.createContext({workspace:{user:{role:'teacher'},rooms:[]},schoolUI:{tabs:()=>[
     ['annual','담임 학급'],['programs','활동 관리'],['reviews','보고서 검토'],['courses','내 수업 · 교과세특'],
-    ['create','활동 개설'],['profile','내 계정']
+    ['create','일반 활동 개설'],['profile','내 계정']
   ]}});
   vm.runInContext(js.slice(js.indexOf('function taskIndex()'),js.indexOf('function findTasks()')),model);
   const find=query=>model.matchTasks(model.taskIndex(),query)[0];
@@ -345,4 +345,59 @@ test('검토할 다음 회차를 안내할 때 현재 검색한 학생과 상태
   filter.query='학생B';filter.status='missing';run();assert.equal(button.hidden,true);
   filter.status='returned';row.querySelector=()=>({dataset:{submission:'revising'}});
   run();assert.equal(row.hidden,false);assert.equal(button.hidden,true);
+});
+
+test('제출 후 다음 보고서는 개인 캘린더와 같은 순서이며 완료·기한 경과·현재 보고서를 다시 권하지 않는다',()=>{
+  const planner={now:'2027-03-20T10:00',rows:[
+    {activity:'current',deadline:'2027-03-21T16:00'},
+    {activity:'past',deadline:'2027-03-19T16:00'},
+    {activity:'sent',deadline:'2027-03-22T16:00',done:true},
+    {activity:'work',deadline:'2027-03-23T16:00',title:'<탐구>',label:'최종 보고',status:'draft'}
+  ],corrections:[{activity:'return',title:'보완',label:'학급 활동',revise:true}],
+  classwork:[{activity:'class',title:'독서'}],pending:1,hideDone:true};
+  const ui=vm.runInNewContext(source('planner-ui.js')+'\nplannerUI',{
+    workspace:{planner,user:{role:'student'}},h:v=>String(v).replaceAll('<','&lt;')});
+  const next=()=>ui.afterSubmission('current');
+  assert.match(next(),/&lt;탐구> · 최종 보고 · 3월 23일 16:00까지/);
+  assert.match(next(),/data-id="work">다음 보고서 이어 쓰기/);
+  planner.rows[3].done=true;
+  assert.match(next(),/data-plan="open" data-id="return">다음 보고서 보완/);
+  planner.corrections=[];
+  assert.match(next(),/data-plan="classwork" data-id="class">다음 보고서 작성/);
+  planner.classwork[0].status='approved';
+  assert.equal(next(),'');
+  planner.rows[1].revise=true;
+  assert.match(next(),/data-id="past">다음 보고서 보완/);
+});
+
+test('일반·교과 활동은 같은 중간 보고 날짜 선택기를 쓰고 오류가 난 회차를 가리킨다',()=>{
+  const workspace={school:{until:'2028-03-01'},serverNow:'2027-03-20T10:00'};
+  let focused;
+  const msg={},group={},form={querySelector:key=>key==='[data-rounds]'?group:msg};
+  const field=value=>({value,setAttribute(){},addEventListener(){},focus(){focused=this;},scrollIntoView(){}});
+  const first=field('2027-03-21T12:00'),second=field('2027-03-20T15:00');
+  let middle=[first,second];
+  form.elements={day:{value:'2027-03-20'},finalDue:field('2027-03-24T16:00')};
+  form.querySelectorAll=()=>middle;
+  const ui=vm.runInNewContext(source('school-ui.js')+'\nschoolUI',{
+    workspace,h:String,notify(){},FormData:class {getAll(){return middle.map(f=>f.value);}}});
+  assert.match(ui.roundPicker(),/중간 보고 없음/);
+  assert.match(ui.roundPicker(),/20회/);
+  ui.change({form,name:'rounds',value:'2'});
+  assert.equal((group.innerHTML.match(/datetime-local/g)||[]).length,2);
+  assert.match(group.innerHTML,/2027-03-21T12:00/);
+  assert.equal(ui.checkSchedule(form),false);
+  assert.equal(focused,second);
+  assert.match(msg.textContent,/중간 보고 2차/);
+  second.value='2027-03-24T16:00';
+  assert.equal(ui.checkSchedule(form),false);
+  assert.equal(focused,form.elements.finalDue);
+  second.value='2027-03-22T15:00';
+  assert.equal(ui.checkSchedule(form),true);
+  middle=[];
+  assert.equal(ui.checkSchedule(form),true);
+  form.elements.mode={value:'first'};
+  form.elements.closes=field('2027-03-24T16:00');
+  assert.equal(ui.checkSchedule(form),false);
+  assert.match(msg.textContent,/신청 마감/);
 });

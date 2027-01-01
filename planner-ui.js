@@ -72,7 +72,25 @@ const plannerUI=(()=>{
       workspace.planner.rows.length?'완료한 일정을 숨겼습니다. ‘제출 완료 다시 보기’를 눌러 확인하세요.':
       workspace.planner.corrections?.length?'기한이 정해진 보고서는 없습니다. 위의 보완 요청을 확인하세요.':
       teacher()?'활동을 개설하면 중간·최종 보고 기한이 표시됩니다.':'활동 참여가 확정되면 중간·최종 보고 기한이 표시됩니다.';
-    return `<div class="plan-empty">${notice?icons.bell:icons.calendar}<p>${text}</p>${notice||day||!teacher()||workspace.planner.rows.length?'':`<button type="button" class="btn btn-outline" data-panel="create">활동 개설</button>`}</div>`;
+    return `<div class="plan-empty">${notice?icons.bell:icons.calendar}<p>${text}</p>${notice||day||!teacher()||workspace.planner.rows.length?'':`<button type="button" class="btn btn-outline" data-panel="create">일반 활동 개설</button>`}</div>`;
+  }
+  // Both entry points follow the server's personal calendar order. Date
+  // filters apply to the calendar only, never to a just-submitted report.
+  function nextWork(rows,classwork,includeClass,exclude) {
+    const ready=r=>r.activity!==exclude&&writable(r);
+    const first=rows.find(ready);
+    const correction=!first&&includeClass&&workspace.planner.corrections?.find(ready);
+    const classTask=!first&&includeClass&&!correction&&classwork.find(ready);
+    return {first,correction,classTask};
+  }
+  function afterSubmission(activity) {
+    const {first,correction,classTask}=nextWork(workspace.planner.rows,undated(),true,activity);
+    const task=first||correction||classTask;
+    if(!task)return '';
+    const label=task.revise||correction?'다음 보고서 보완':task.status==='draft'?'다음 보고서 이어 쓰기':'다음 보고서 작성';
+    const due=task.deadline&&!task.revise?' · '+dateName(task.deadline)+' '+task.deadline.slice(11)+'까지':'';
+    return `<div class="report-next"><span>${h(task.title)} · ${h(task.label+due)}</span>
+      <button type="button" class="btn btn-primary" data-plan="${classTask?'classwork':'open'}" data-id="${h(task.activity)}">${label}</button></div>`;
   }
   function calendar() {
     const rows=workspace.planner.rows.filter(visible);
@@ -96,10 +114,8 @@ const plannerUI=(()=>{
     const tasks=undated(),classwork=tasks.filter(visible);
     const onlyClass=!day&&!workspace.planner.rows.length&&tasks.length>0;
     const options=[['open','제출 기한'],['urgent','임박'+(teacher()?'':' · 보완')],['past','경과'],...teacher()?[]:[['done','완료']]];
-    const first=filtered.find(writable);
+    const {first,correction,classTask}=nextWork(filtered,classwork,!day);
     const corrections=workspace.planner.corrections||[];
-    const correction=!first&&!day&&corrections[0];
-    const classTask=!first&&!day&&!correction&&classwork.find(writable);
     const pending=workspace.planner.pending||0;
     const empty=!day&&!first&&!classTask&&!correction&&!workspace.planner.rows.length&&!tasks.length;
     const classDraft=classTask?.status==='draft';
@@ -316,5 +332,5 @@ const plannerUI=(()=>{
     if (id==='profile') return profile();
     return '';
   }
-  return {view,bell,activityOrder,nextRound,roundAction,hideControl,removeButton,submit,action,start,reset,complete};
+  return {view,bell,afterSubmission,activityOrder,nextRound,roundAction,hideControl,removeButton,submit,action,start,reset,complete};
 })();

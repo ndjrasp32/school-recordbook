@@ -354,6 +354,7 @@ function write(a) {
     ${r?.feedback&&r.status!=='submitted'?`<div class="notice journal-text"><b>${r.status==='approved'?'교사 피드백':'보완 요청'}</b> ${h(r.feedback)}</div>`:''}
     ${r&&['submitted','approved'].includes(r.status)?requestHistory(r):''}
     ${locked?`<div class="report-followup"><span>${plannerUI.complete(r)?r.status==='approved'?'선생님이 기록을 확정했습니다.':'제출이 끝났습니다. 선생님이 보완을 요청하면 알림에서 다시 작성할 수 있습니다.':closed?'기한이 지나 제출할 수 없습니다. 제출이 필요하면 담당 선생님께 문의하세요.':'이 기록은 읽기만 가능합니다.'}</span>
+      ${plannerUI.complete(r)?plannerUI.afterSubmission(a.id):''}
       <button type="button" class="btn btn-outline" data-panel="calendar">제출 캘린더 보기</button></div>`:''}
     <form id="record" ${locked?'':'data-copy="report"'} data-pupil="${h(workspace.user.id)}" data-questions="${a.questionVersion||0}" data-entry="${h(a.id)}" data-version="${r?.version || 0}" data-activity="${h(a.id)}">
     ${locked?'':`<p class="report-tip">${r?.status==='draft'?'임시 저장한 내용입니다. 작성 후 제출 버튼을 눌러 주세요. ':''}${reportHint(a.fileMode)}</p>`}
@@ -910,7 +911,7 @@ function taskIndex(){
     add('annual','이전 학년 기록','학생 이름 → 전체 학년 또는 보관된 학년 선택','past');
     add('annual','학생부 다운로드','학급 전체는 학생부 CSV · 개인은 학생 이름 → 자료 내려받기','download');
     add('programs','기한 변경','활동 열기 → 제출 기한과 질문 수정','deadline');
-    if(workspace.hasCourses)add('courses','교과 활동 개설','수업 열기 → 교과 활동 개설','course-new');
+    if(workspace.hasCourses)add('courses','교과 활동 개설','수업반 목록에서 교과 활동 개설 선택','course-new');
     add('reviews','미제출 학생 확인','활동 열기 → 회차 선택 → 미제출','missing');
     add('grade','담임 활용 현황','학년별 담임 관찰 및 학생부 작성 현황','grade-work');
     add('grade','학년 활동 목록','담당 학년 교사별 활동 참여와 보고서','grade-activities');
@@ -1479,7 +1480,7 @@ root.addEventListener('change',event => {
 // Forms outside the editor and submission screen also hold unsaved work.
 function markHomeEdit(event) {
   const f=event.target.form;
-  if (f?.matches('[data-year-action],[data-placement],[data-plan-form],#activity,#class-reviewers,#issue-account,#assign-rooms,#import-students,#import-teachers,form.review,[data-school="schedule"],[data-school="change-questions"],[data-school="create"],[data-school="structure"],[data-school="roles"],[data-school="key"]') &&
+  if (f?.matches('[data-year-action],[data-placement],[data-plan-form],#activity,#class-reviewers,[data-course-form="request"],#issue-account,#assign-rooms,#import-students,#import-teachers,form.review,[data-school="schedule"],[data-school="change-questions"],[data-school="create"],[data-school="structure"],[data-school="roles"],[data-school="key"]') &&
       !['teacher','query','searchRoom'].includes(event.target.name)) f.dataset.homeEdit='true';
 }
 root.addEventListener('input',markHomeEdit);
@@ -1614,7 +1615,8 @@ root.addEventListener('input',event=>{
       b.textContent=text;b.addEventListener('click',action);bar.append(b);
     }
     const initial=JSON.stringify(read());
-    const hint=kind==='report'?'입력한 글은 자동 보관됩니다. 파일은 임시 저장하거나 제출할 때 올라갑니다.':
+    const hint=kind==='report'?'입력한 글은 자동 보관됩니다.'+
+      (f.querySelector('#assignment-picker')?' 파일은 임시 저장하거나 제출할 때 올라갑니다.':''):
       kind==='review'?'의견은 7일간 자동 보관됩니다. 학생에게 보내려면 보완 요청이나 기록 확정을 누르세요.':
       '작성 내용은 7일간 자동 보관됩니다. 완료하려면 저장하세요.';
     let token='',busy=false,ready=false,timer,snapshot,blocked=false,restoring=false;

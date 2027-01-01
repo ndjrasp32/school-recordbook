@@ -2,7 +2,8 @@
 const courseUI=(()=>{
   let s={};
   const reset=()=>{s={};};
-  const dirty=()=>!!(s.plan||s.editor||s.busy||s.compose||s.info&&s.body!==(s.info.history[0]?.body||''));
+  const requestEdited=()=>s.compose&&!!root.querySelector('form[data-course-form="request"][data-home-edit]');
+  const dirty=()=>!!(s.plan||s.editor||s.busy||requestEdited()||s.info&&s.body!==(s.info.history[0]?.body||''));
   const admin=data=>api('admin/courses',data,60000);
   const post=(op,data)=>api('school/'+op,data);
   const box=html=>`<section class="panel journal-panel cr-block">${html}</section>`;
@@ -246,10 +247,12 @@ const courseUI=(()=>{
   function teaching(){
     const c=me(),classes=data().classes;
     if(!c)return box(`<h2>담당 수업반 <span>${classes.length}개</span></h2>
-      ${classes.length?'<p>‘수업 열기’에서 교과 활동을 개설하거나 학생별 교과세특을 직접 작성하세요.</p>'+queryBox('classQuery','담당 수업반 검색','학기·과목·분반 검색'):''}
+      ${classes.length?'<p>‘교과 활동 개설’로 보고서를 받습니다. 제출 확인과 교과세특 작성은 ‘수업 열기’에서 하세요.</p>'+queryBox('classQuery','담당 수업반 검색','학기·과목·분반 검색'):''}
       ${classes.length?wrap(['학기','과목 · 분반','수강생','수합 활동','교과세특 저장',''],classes.map(a=>`<tr class="task-row course-list" data-cr-row>
         <td data-label="">${a.term}학기</td><td><b>${h(a.subject)} ${h(a.code)}</b><br>${a.grade}학년</td>
-        <td data-label="수강생">${a.students.length}명</td><td data-label="수합">${a.work.length}건${a.work.some(w=>w.waiting)?` <span class="cr-warn">검토 대기 ${a.work.reduce((n,w)=>n+w.waiting,0)}건</span>`:''}</td><td data-label="저장">${a.saved} / ${a.students.length}명</td><td>${btn('open','수업 열기',a.id,true)}</td></tr>`).join('')):
+        <td data-label="수강생">${a.students.length}명</td><td data-label="수합">${a.work.length}건${a.work.some(w=>w.waiting)?` <span class="cr-warn">검토 대기 ${a.work.reduce((n,w)=>n+w.waiting,0)}건</span>`:''}</td><td data-label="저장">${a.saved} / ${a.students.length}명</td><td><div class="cr-line cr-lesson-actions">
+          ${a.students.length?btn('new-request','교과 활동 개설',a.id,true):''}${btn('open','수업 열기',a.id)}
+        </div></td></tr>`).join('')):
         '<p>아직 배정된 수업반이 없습니다. 관리자가 교과 수업반에 담당 교사와 수강생을 등록하면 여기에 표시됩니다.</p>'}`);
     if(s.former)return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)} · 이전 수강생 기록</h2>${btn('back','수업반으로')}</div>
       <p>이전 제출 보고서와 마지막으로 저장한 교과세특입니다. 현재 수업 담당자만 첨부파일을 내려받을 수 있습니다. 수정과 새 수합은 불가합니다.</p>
@@ -260,16 +263,15 @@ const courseUI=(()=>{
       const end=schoolUI.lastDay(),today=defaultActivityDay();
       const day=c.term===2&&today===workspace.school.from?workspace.school.year+'-09-01':today;
       const due=new Date(Math.min(Date.parse(day)+7*86400000,Date.parse(end))).toISOString().slice(0,10)+'T17:00';
-      return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)} · 교과 활동 개설</h2>${btn('back','수업반으로')}</div>${lessonSummary(c)}
-        <p>학생은 ‘한 일’, ‘배운 점’, ‘다음 계획’을 작성합니다. 중간 보고가 필요 없으면 최종 마감만 정하세요.</p>
+      return box(`<div class="cr-head"><h2>${h(c.subject+' '+c.code)} · 교과 활동 개설</h2>${btn('back',s.listOrigin?'수업반 목록으로':'수업반으로')}</div>${lessonSummary(c)}
+        <p>기본은 최종 보고 1회입니다. 중간 보고가 필요하면 횟수를 선택하세요.</p>
         <form data-course-form="request"><label>활동명<input name="title" placeholder="탐구 과정과 결과 돌아보기" maxlength="100" required></label>
         <label>학생 안내<textarea name="guide" rows="3" maxlength="4000" placeholder="제출할 자료와 평가 기준을 적어 주세요." required></textarea></label>
         <div class="cr-grid"><label>활동일<input name="day" type="date" required min="${workspace.school.from}" max="${end}" value="${day}"></label>
-        <label>최종 마감 · 한국 시간<input type="datetime-local" name="due" required value="${due}" max="${end}T23:59"></label>
+        <label>최종 마감 · 한국 시간<input type="datetime-local" name="finalDue" required value="${due}" max="${end}T23:59"></label>
         <label>최종 보고서 첨부<select name="fileMode"><option value="optional">선택</option><option value="required">필수</option><option value="none">받지 않음</option></select></label></div>
-        <details><summary>중간 보고와 추가 질문 설정</summary>
-        <label>중간 보고 마감 · 한 줄에 한 회차<textarea name="rounds" rows="2" placeholder="${day} 15:00"></textarea></label>
-        <p>활동일부터 최종 마감 전까지 날짜와 시간을 순서대로 적으세요.</p>
+        ${schoolUI.roundPicker()}
+        <details><summary>최종 보고에 질문 추가 (선택)</summary>
         <label>최종 보고에 추가할 질문 · 한 줄에 한 문항<textarea name="questions" rows="3" placeholder="처음 세운 가설을 어떤 이유로 수정했나요?"></textarea></label></details>
         <p>이 수업반의 수강생 ${c.students.length}명에게만 제출 일정이 공개됩니다.</p>${line(save('수합 시작')+btn('back','취소')+msg)}</form>`);
     }
@@ -402,15 +404,15 @@ const courseUI=(()=>{
         s.editor=null;redraw(true);
       }
       if(op==='request'){
+        if(!schoolUI.checkSchedule(form))return;
         const c=me();
-        const split=v=>v.split(/\r?\n/).map(q=>q.trim()).filter(Boolean);
-        const steps=[...split(v.rounds).map(d=>d.replace(/\s+/,'T')),v.due].map(deadline=>({deadline}));
-        const questions=split(v.questions).map(label=>({type:'long',label,scope:'final',required:false}));
+        const steps=[...f.getAll('middle'),v.finalDue].map(deadline=>({deadline}));
+        const questions=v.questions.split(/\r?\n/).map(q=>q.trim()).filter(Boolean).map(label=>({type:'long',label,scope:'final',required:false}));
         const created=await post('course-request',{course:c.id,revision:c.revision,title:v.title,guide:v.guide,day:v.day,fileMode:v.fileMode,questions,steps});
         if(current!==s)return;
         // A committed request must not become a second submission if a follow-up read fails.
-        c.work.unshift({id:created.id,title:c.subject+' '+c.code+' · '+v.title.trim(),day:v.day,due:v.due,waiting:0,approved:0});
-        s.compose=false;redraw(true);notify('수강생에게 제출 일정을 공개했습니다.');
+        c.work.unshift({id:created.id,title:c.subject+' '+c.code+' · '+v.title.trim(),day:v.day,due:v.finalDue,waiting:0,approved:0});
+        s.compose=false;delete s.listOrigin;redraw(true);notify('수강생에게 제출 일정을 공개했습니다.');
       }
       if(op==='save'){
         const info=s.info;
@@ -617,10 +619,27 @@ const courseUI=(()=>{
         if(s!==current)return;
         s.former=result.students;return redraw(true);
       }
-      if(op==='open'){s.id=id;s.studentQuery='';return redraw(true);}
+      if(op==='open'||op==='new-request'){
+        const lesson=data().classes.find(c=>c.id===id);
+        if(!lesson||op==='new-request'&&!lesson.students.length)return notify('배정된 수업반과 수강생을 다시 확인하세요.');
+        const listOrigin=op==='new-request'?{page:s.page,scroll:window.scrollY}:null;
+        s={id,classQuery:s.classQuery,studentQuery:'',compose:!!listOrigin,listOrigin};
+        redraw(true);
+        if(listOrigin)root.querySelector('[data-course-form="request"] [name=title]')?.focus({preventScroll:true});
+        return;
+      }
       if(op==='all'){s={classQuery:s.classQuery};return redraw(true);}
       if(op==='back'||op==='roster'||op==='compose'){
-        if((s.info&&s.body!==(s.info.history[0]?.body||'')||s.compose)&&!confirm('저장하지 않은 내용을 버리고 이동할까요?'))return;
+        if((s.info&&s.body!==(s.info.history[0]?.body||'')||requestEdited())&&!confirm('저장하지 않은 내용을 버리고 이동할까요?'))return;
+        if(op==='back'&&s.listOrigin){
+          const {page,scroll}=s.listOrigin,lesson=s.id;
+          s={classQuery:s.classQuery,page};
+          redraw();
+          const button=[...root.querySelectorAll('[data-course="new-request"]')].find(el=>el.dataset.id===lesson);
+          button?.focus({preventScroll:true});
+          window.scrollTo(0,scroll);
+          return;
+        }
         s={id:s.id,classQuery:s.classQuery,studentQuery:s.studentQuery,compose:op==='compose'};
         redraw(true);
         if(op==='roster')root.querySelector('[data-cr-find="studentQuery"]').focus();

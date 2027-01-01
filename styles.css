@@ -1701,6 +1701,10 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 .cr .cr-block input[type=checkbox] { width:18px; height:18px; flex:0 0 18px; margin:3px 0 0; accent-color:#266551; }
 .cr-head,.cr-line,.cr-tools,.cr-chips,.cr-missing,.cr [data-cr-hits] { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 .cr .cr-head { justify-content:space-between; }
+.cr .cr-lesson-actions { justify-content:flex-end; }
+.cr [data-rounds]:empty {display:none}
+.cr [data-rounds] {row-gap:12px}
+.app-shell .main-area .cr [data-rounds]>label {margin-bottom:0}
 .cr .cr-tools input[type=search] { flex:1 1 230px; }
 .cr .cr-block .cr-check,.cr-item>div:first-child { display:flex; gap:9px; align-items:flex-start; line-height:1.6; }
 .cr .cr-block .cr-check { cursor:pointer; }
@@ -1794,6 +1798,7 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
   .task-row br { display:none; }
   .task-row b + br + small { display:block; margin-top:3px; }
   .course-list td:nth-child(2) br { display:block; }
+  .cr .cr-lesson-actions {width:100%}
   .program-list td:nth-child(5),.course-work td:nth-child(2) { grid-column:1/-1; }
   .task-row td:last-child { display:flex; flex-wrap:wrap; gap:8px; grid-column:1/-1; margin-top:3px; }
   .app-shell .sch-scroll .task-row td:last-child button { min-height:42px; flex:1 1 auto; }
@@ -1966,6 +1971,10 @@ html.rights-check dialog:not(#rights-guard)::backdrop {background:transparent}
 .report-tip,.report-followup {margin:8px 0 16px;line-height:1.55;font-size:14px;color:#394d60;word-break:keep-all;overflow-wrap:anywhere}
 .report-followup {display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 14px;background:#f3f6f9;border-radius:8px}
 .report-followup span {flex:1 1 230px}
+.report-followup:has(.report-next)>span {flex-basis:100%}
+.report-next {flex:1 1 380px;display:flex;align-items:center;gap:10px;min-width:0}
+.report-next span {font-weight:650;color:var(--ink);min-width:0}
+@media(max-width:560px){.report-next {flex-direction:column;align-items:stretch}.report-next span {flex:auto}}
 #record .report-error {margin:6px 0 0;color:#a21d39;font-size:14px;font-weight:600}
 #record textarea[aria-invalid=true] {border-color:#b62243}
 .journal-review,.review-guide {scroll-margin-top:95px}
