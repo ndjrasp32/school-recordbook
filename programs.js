@@ -1,5 +1,5 @@
 'use strict';
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { reject, field, subjectsOf } = require('./account-store');
 const { structure, writeRooms, roles, yearSpan } = require('./school-store');
 const { studentInfo, staffAccess, reportAccess, kstMinute } = require('./report-access');
@@ -117,6 +117,43 @@ function gradeRoster(db,grade){
   if(rows.length>10000)reject(400,'한 활동의 최대 인원은 10,000명입니다. 활동을 나눠 개설하세요.');
   return rows;
 }
+// The HTTP handlers already hold BEGIN IMMEDIATE. A receipt and all of its
+// activity, roster, form and audit writes must commit (or roll back) together.
+// This optional index is created on first use. No older records are rewritten.
+function createOnce(db,user,kind,data,createEntry) {
+  if(data.requestId===undefined)return createEntry(); // Older clients.
+  if(typeof data.requestId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.requestId))
+    reject(400,'개설 요청을 확인할 수 없습니다. 화면을 다시 열어 주세요.');
+  const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const key=digest([user.id,kind,data.requestId]);
+  const fingerprint=digest(data);
+  db.exec(`CREATE TABLE IF NOT EXISTS creation_receipts(
+    request TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
+    program TEXT REFERENCES programs(id) ON DELETE CASCADE,
+    activity TEXT REFERENCES activities(id) ON DELETE CASCADE,
+    CHECK ((program IS NULL) != (activity IS NULL))
+  ) WITHOUT ROWID`);
+  const receipt=db.prepare('SELECT * FROM creation_receipts WHERE request=?').get(key);
+  if(receipt){
+    if(receipt.fingerprint!==fingerprint)
+      reject(409,'이 화면에서 이미 개설한 활동이 있습니다. 활동 목록에서 확인한 뒤 수정하세요.');
+    const id=receipt.program||receipt.activity;
+    const active=receipt.program
+      ?db.prepare('SELECT 1 FROM active_programs WHERE id=? AND owner=?').get(id,user.id)
+      :db.prepare(`SELECT 1 FROM active_activities a JOIN memberships m ON m.account=a.owner AND m.room=a.room
+          WHERE a.id=? AND a.owner=?`).get(id,user.id);
+    if(!active)reject(409,'이미 처리한 활동입니다. 담당 변경 여부와 활동 휴지통을 확인하세요.');
+    if(kind==='course-request'&&!db.prepare(`SELECT 1 FROM course_programs cp JOIN courses c ON c.id=cp.course
+        WHERE cp.program=? AND c.id=? AND c.teacher=? AND c.revision=?`).get(id,data.course,user.id,data.revision))
+      reject(409,'수업반 배정이 변경됐습니다. 내 수업을 새로고침하세요.');
+    return {ok:true,id,replayed:true};
+  }
+  const result=createEntry(),classwork=kind==='classwork';
+  db.prepare('INSERT INTO creation_receipts(request,fingerprint,program,activity) VALUES (?,?,?,?)')
+    .run(key,fingerprint,classwork?null:result.id,classwork?result.id:null);
+  return result;
+}
+
 function create(db, user, data, course=false) {
   const {grade,mode,capacity,day,steps}=data;
   const category=categoryOf(data);
@@ -665,12 +702,12 @@ function write(db,user,op,data) {
   requireRole(user,'teacher');
   if(op==='course-former')return require('./courses').formerWork(db,user,data);
   if(op==='course-grade')return require('./courses').gradeView(db,user,data);
-  if(op==='course-request')return require('./courses').request(db,user,data,create);
+  if(op==='course-request')return createOnce(db,user,op,data,()=>require('./courses').request(db,user,data,create));
   if(op==='course-evidence')return require('./courses').evidence(db,user,data);
   if(op==='course-save')return require('./courses').save(db,user,data);
   if(op==='course-export')return require('./courses').exportRows(db,user,data);
   if(op==='change-questions'||op==='schedule') return editProgram(db,user,op,data);
-  if (op==='create') return create(db,user,data);
+  if (op==='create') return createOnce(db,user,op,data,()=>create(db,user,data));
   if (op==='launch') return launch(db,user,data);
   if (op==='participants' && data.action!=='apply') return enroll(db,user,data);
   if (op==='revise') return revise(db,user,data);
@@ -679,4 +716,4 @@ function write(db,user,op,data) {
   reject(404,'경로를 찾을 수 없습니다.');
 }
 
-module.exports={read,write,pendingRevisions,addRequests,priorRecord,recordRulesFor,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};
+module.exports={read,write,createOnce,pendingRevisions,addRequests,priorRecord,recordRulesFor,listPrograms,categoryOf,areas,categories,annual,annualRoster,checkDate,requireRole};

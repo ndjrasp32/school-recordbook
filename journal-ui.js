@@ -311,6 +311,7 @@ async function saveReport(payload, message) {
       await retryTransfer(error,++failures,message);
     }
   }
+  if (submitted)plannerUI.submitted();
   if (submitted&&workspace.planner.hideDone) {
     selected='';panel='calendar';plannerUI.reset();render();window.scrollTo(0,0);
     root.querySelector('h1')?.focus({preventScroll:true});
@@ -353,7 +354,7 @@ function write(a) {
     <div class="prompt-note"><b>활동 안내</b><div class="journal-text">${h(a.guide)}</div></div>
     ${r?.feedback&&r.status!=='submitted'?`<div class="notice journal-text"><b>${r.status==='approved'?'교사 피드백':'보완 요청'}</b> ${h(r.feedback)}</div>`:''}
     ${r&&['submitted','approved'].includes(r.status)?requestHistory(r):''}
-    ${locked?`<div class="report-followup"><span>${plannerUI.complete(r)?r.status==='approved'?'선생님이 기록을 확정했습니다.':'제출이 끝났습니다. 선생님이 보완을 요청하면 알림에서 다시 작성할 수 있습니다.':closed?'기한이 지나 제출할 수 없습니다. 제출이 필요하면 담당 선생님께 문의하세요.':'이 기록은 읽기만 가능합니다.'}</span>
+    ${locked?`<div class="report-followup"${plannerUI.complete(r)?` data-after="${h(a.id)}"`:''}><span>${plannerUI.complete(r)?r.status==='approved'?'선생님이 기록을 확정했습니다.':'제출이 끝났습니다. 선생님이 보완을 요청하면 알림에서 다시 작성할 수 있습니다.':closed?'기한이 지나 제출할 수 없습니다. 제출이 필요하면 담당 선생님께 문의하세요.':'이 기록은 읽기만 가능합니다.'}</span>
       ${plannerUI.complete(r)?plannerUI.afterSubmission(a.id):''}
       <button type="button" class="btn btn-outline" data-panel="calendar">제출 캘린더 보기</button></div>`:''}
     <form id="record" ${locked?'':'data-copy="report"'} data-pupil="${h(workspace.user.id)}" data-questions="${a.questionVersion||0}" data-entry="${h(a.id)}" data-version="${r?.version || 0}" data-activity="${h(a.id)}">
@@ -533,6 +534,20 @@ function activityPage(teacher) {
   return `${teacher?'<div class="class-review-nav"><button class="btn btn-outline" data-panel="reviews">← 보고서 검토</button><button class="btn btn-outline" data-panel="records">학급 자료 내려받기</button></div>':''}<div class="write-layout"><section class="panel activity-list"><div class="activity-list-head"><strong>${teacher ? '담당 반 활동' : '참여 활동'}</strong><span>${activities.length}개</span></div>
      ${teacher?'':'<div class="plan-extra">'+plannerUI.hideControl()+'</div>'}<div class="activity-list-scroll">${activities.map(a => `<button data-activity="${h(a.id)}" class="activity-select-card journal-item ${a.id === selected ? 'selected' : ''}">${activityLabel(a)}${teacher ? `<small>검토 대기 ${waiting(a.id)}건</small>` : studentTag(a)}</button>`).join('')}</div></section>
     ${teacher ? teacherActivity(current) : write(current)}</div>`;
+}
+
+// Each new form is a new intent, even for classes using identical titles.
+// Reuse the same ID if the teacher retries after an ambiguous response.
+const creationIds=new WeakMap();
+async function submitActivity(form,route,data) {
+  if(!creationIds.has(form))creationIds.set(form,crypto.randomUUID());
+  try {
+    return await api(route,{...data,requestId:creationIds.get(form)},35000);
+  }catch(error){
+    if(temporaryFailure(error))
+      throw new Error('개설 결과를 확인하지 못했습니다. 이 화면에서 다시 누르면 같은 활동은 한 번만 등록됩니다.');
+    throw error;
+  }
 }
 
 function newActivity() {
@@ -1342,7 +1357,7 @@ root.addEventListener('submit', async event => {
       await api('admin/rooms', { id: target.id, name:data.personName, previousName:target.name, previousRooms: target.rooms, previousSubjects: target.subjects, rooms: values.getAll('room').filter(s=>s.trim()), subjects, profile:{number:data.seat,phone:data.phone}, previousProfile:{number:target.number,phone:target.phone} });
       editingAccount = '';
     } else if (form.id === 'activity') {
-      const created=await api('activity',{...data,categories:values.getAll('categories')});
+      const created=await submitActivity(form,'activity',{...data,categories:values.getAll('categories')});
       if(!form.isConnected)return;
       selected=created.id;
       studentFilter='';

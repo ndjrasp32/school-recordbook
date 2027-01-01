@@ -401,3 +401,68 @@ test('일반·교과 활동은 같은 중간 보고 날짜 선택기를 쓰고 �
   assert.equal(ui.checkSchedule(form),false);
   assert.match(msg.textContent,/신청 마감/);
 });
+
+test('개설 응답 유실 후 재시도는 재시작 후에도 한 건이며 새 개설·삭제·권한 변경을 구분한다',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'creation-check-'));
+  const keys=['RECORDBOOK_DATA_DIR','RECORDBOOK_DB_KEY_FILE'],before=keys.map(k=>process.env[k]);
+  let db;
+  t.after(()=>{
+    db?.close();rmSync(dir,{recursive:true,force:true});
+    keys.forEach((k,i)=>{if(before[i]===undefined)delete process.env[k];else process.env[k]=before[i];});
+  });
+  process.env.RECORDBOOK_DATA_DIR=join(dir,'data');
+  process.env.RECORDBOOK_DB_KEY_FILE=join(dir,'vault','database.key');
+  require('./storage').init();
+  const {openDatabase,addAccount}=require('./account-store'),programs=require('./programs'),planner=require('./planner');
+  const {randomUUID}=require('node:crypto');
+  db=openDatabase();
+  const year=Math.max(2027,new Date().getFullYear()+1),teacher={id:'tutor',role:'teacher'};
+  db.prepare('UPDATE school_settings SET year=?').run(year);
+  await addAccount(db,teacher.id,'가상교사','teacher',[],'test-only-secret');
+  await addAccount(db,'pupil','가상학생','student',['1-1'],'test-only-secret');
+  const write=(op,p)=>db.transaction(()=>programs.write(db,teacher,op,p)).immediate();
+  const form={requestId:randomUUID(),title:'과학 발표',category:'자율활동',guide:'관찰 내용을 제출하세요.',
+    day:year+'-04-05',steps:[{deadline:year+'-04-20T16:00'}],grade:1,mode:'direct',capacity:5,students:['pupil']};
+  assert.throws(()=>write('create',{...form,requestId:'bad'}),{status:400});
+  assert.throws(()=>write('create',{...form,students:['unknown']}));
+  const created=write('create',form);
+  db.close();db=openDatabase();
+  assert.equal(write('create',form).id,created.id);
+  assert.throws(()=>write('create',{...form,title:'수정한 제목'}),{status:409});
+  assert.equal(db.prepare('SELECT count(*) FROM programs').pluck().get(),1);
+  assert.equal(db.prepare('SELECT count(*) FROM program_steps').pluck().get(),1);
+  assert.notEqual(write('create',{...form,requestId:randomUUID()}).id,created.id);
+  planner.update(db,teacher,'trash',{id:created.id,kind:'program'});
+  assert.throws(()=>write('create',form),{status:409});
+  planner.update(db,teacher,'restore',planner.profile(db,teacher).trash[0]);
+  assert.equal(write('create',form).id,created.id);
+  const course=randomUUID();
+  db.prepare('INSERT INTO courses VALUES(?,?,1,1,?,?,?,?,?,1)').run(course,year,'과학','A1','1-1','월1',teacher.id);
+  db.prepare('INSERT INTO course_members VALUES(?,?)').run(course,'pupil');
+  const data={course,revision:1,title:form.title,guide:form.guide,day:form.day,steps:form.steps,requestId:randomUUID()};
+  const result=write('course-request',data);
+  assert.equal(write('course-request',data).id,result.id);
+  assert.equal(db.prepare('SELECT count(*) FROM course_programs').pluck().get(),1);
+  db.prepare('UPDATE courses SET revision=2 WHERE id=?').run(course);
+  assert.throws(()=>write('course-request',data),{status:409});
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+});
+
+test('다음 보고서를 눌렀을 때 최신 마감순과 완료 여부로 다시 고르고 실제 연 알림만 읽는다',async()=>{
+  const now='2027-03-02T10:00',make=(activity,day)=>({activity,deadline:'2027-03-'+day+'T09:00',unread:true,token:activity});
+  const old=make('first','03'),second=make('second','04');
+  const view=rows=>({user:{role:'student'},accessStamp:'same',planner:{rows,now,unread:2},activities:rows.map(r=>({id:r.activity}))});
+  const reads=[];
+  let latest;
+  const app={workspace:view([old,second]),panel:'activities',selected:'',studentFilter:'',sessionEpoch:1,
+    window:{scrollTo(){}},schoolUI:{reset(){}},notify(){},render(){},focusActivity(){},loadMenu:async()=>{},
+    api:async (route,data)=>{if(route==='workspace')return latest;assert.equal(route,'school/read-notices');reads.push(...data.tokens);}};
+  const ui=vm.runInNewContext(source('planner-ui.js')+'\nplannerUI',app);
+  const click=()=>ui.action({dataset:{plan:'open',id:'first'},isConnected:true,closest:()=>true});
+  latest=view([second,make('first','06')]);
+  await click();assert.equal(app.selected,'second');assert.deepEqual(reads,['second']);
+  latest=view([{...old,done:true},{...second,done:true}]);
+  await click();assert.equal(app.panel,'calendar');assert.equal(app.selected,'');
+  latest=view([]);latest.planner.classwork=[{activity:'class'}];latest.activities=[{id:'class'}];
+  await click();assert.equal(app.selected,'class');assert.deepEqual(reads,['second']);
+});

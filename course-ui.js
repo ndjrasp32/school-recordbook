@@ -408,7 +408,7 @@ const courseUI=(()=>{
         const c=me();
         const steps=[...f.getAll('middle'),v.finalDue].map(deadline=>({deadline}));
         const questions=v.questions.split(/\r?\n/).map(q=>q.trim()).filter(Boolean).map(label=>({type:'long',label,scope:'final',required:false}));
-        const created=await post('course-request',{course:c.id,revision:c.revision,title:v.title,guide:v.guide,day:v.day,fileMode:v.fileMode,questions,steps});
+        const created=await submitActivity(form,'school/course-request',{course:c.id,revision:c.revision,title:v.title,guide:v.guide,day:v.day,fileMode:v.fileMode,questions,steps});
         if(current!==s)return;
         // A committed request must not become a second submission if a follow-up read fails.
         c.work.unshift({id:created.id,title:c.subject+' '+c.code+' · '+v.title.trim(),day:v.day,due:v.finalDue,waiting:0,approved:0});

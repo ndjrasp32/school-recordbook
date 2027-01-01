@@ -1213,7 +1213,7 @@ const schoolUI=(()=>{
         const questions=reportQuestions.read(f);
         if (!f.reportValidity()) return;
         const steps=[...values.getAll('middle'),data.finalDue].map(deadline=>({deadline}));
-        const {id}=await post(op,{title:data.title,categories:values.getAll('categories'),day:data.day,subject:data.subject,guide:data.guide,
+        const {id}=await submitActivity(f,'school/create',{title:data.title,categories:values.getAll('categories'),day:data.day,subject:data.subject,guide:data.guide,
           grade:+data.grade,capacity:+data.capacity,mode:data.mode,closes:data.closes,steps,questions,fileMode:data.fileMode,wholeGrade:data.mode==='direct'&&!!state.wholeGrade,students:data.mode==='direct'?[...state.picked.keys()]:[]});
         if (state===current) {
           panel='programs';await refresh();

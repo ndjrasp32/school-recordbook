@@ -1,7 +1,7 @@
 'use strict';
 
 const plannerUI=(()=>{
-  let month='',day='',onlyUnread=false,polling=false,lastChecked=0,timer;
+  let month='',day='',onlyUnread=false,polling=false,lastChecked=0,timer,changes;
   function reset() { month=''; day=''; onlyUnread=false; lastChecked=0; }
   const teacher=()=>workspace.user.role==='teacher';
   const pad=n=>String(n).padStart(2,'0');
@@ -15,14 +15,15 @@ const plannerUI=(()=>{
     const n=workspace.planner.unread;
     return `<button type="button" class="plan-bell" data-panel="notices" aria-label="알림, 읽지 않은 알림 ${n}개" title="알림">${icons.bell}<span>알림</span>${n?`<b>${n>99?'99+':n}</b>`:''}</button>`;
   }
-  const undated=()=> (workspace.planner.classwork||[]).map(r=>({...r,done:complete(r),deadline:'',label:'학급 활동'}));
+  const undated=(plan=workspace.planner)=> (plan.classwork||[]).map(r=>({...r,done:complete(r),deadline:'',label:'학급 활동'}));
   function hideControl() {
     if (teacher()) return '';
     const n=panel==='calendar'?[...workspace.planner.rows,...undated()].filter(r=>r.done).length:workspace.records.filter(complete).length;
     const title=workspace.planner.hideDone?'제출 완료 다시 보기':'제출 완료 숨기기';
     return `<button type="button" class="plan-filter" data-plan="hide" aria-pressed="${workspace.planner.hideDone}"><span>${icons.check}</span>${title}${n?' ('+n+')':''}</button>`;
   }
-  const writable=r=>!r.done&&(r.revise||!r.deadline||r.deadline>=workspace.planner.now);
+  const writableAt=(r,now)=>!r.done&&(r.revise||!r.deadline||r.deadline>=now);
+  const writable=r=>writableAt(r,workspace.planner.now);
   // Use the same personal, confirmed schedule as the calendar. An expired
   // intermediate round must not obscure an open final round or a return.
   const actionText=r=>r.done?'제출 내역 보기':r.revise?'보완하기':!writable(r)?'마감 내역 보기':r.status==='draft'?'이어서 작성':'작성하기';
@@ -76,16 +77,15 @@ const plannerUI=(()=>{
   }
   // Both entry points follow the server's personal calendar order. Date
   // filters apply to the calendar only, never to a just-submitted report.
-  function nextWork(rows,classwork,includeClass,exclude) {
-    const ready=r=>r.activity!==exclude&&writable(r);
-    const first=rows.find(ready);
-    const correction=!first&&includeClass&&workspace.planner.corrections?.find(ready);
-    const classTask=!first&&includeClass&&!correction&&classwork.find(ready);
-    return {first,correction,classTask};
+  function nextWork(plan,date='',exclude='') {
+    const ready=r=>r.activity!==exclude&&writableAt(r,plan.now);
+    const first=plan.rows.find(r=>(!date||r.deadline.slice(0,10)===date)&&ready(r));
+    const correction=!first&&!date&&plan.corrections?.find(ready);
+    const classTask=!first&&!date&&!correction&&undated(plan).find(ready);
+    return {first,correction,classTask,task:first||correction||classTask};
   }
   function afterSubmission(activity) {
-    const {first,correction,classTask}=nextWork(workspace.planner.rows,undated(),true,activity);
-    const task=first||correction||classTask;
+    const {task,correction,classTask}=nextWork(workspace.planner,'',activity);
     if(!task)return '';
     const label=task.revise||correction?'다음 보고서 보완':task.status==='draft'?'다음 보고서 이어 쓰기':'다음 보고서 작성';
     const due=task.deadline&&!task.revise?' · '+dateName(task.deadline)+' '+task.deadline.slice(11)+'까지':'';
@@ -114,7 +114,7 @@ const plannerUI=(()=>{
     const tasks=undated(),classwork=tasks.filter(visible);
     const onlyClass=!day&&!workspace.planner.rows.length&&tasks.length>0;
     const options=[['open','제출 기한'],['urgent','임박'+(teacher()?'':' · 보완')],['past','경과'],...teacher()?[]:[['done','완료']]];
-    const {first,correction,classTask}=nextWork(filtered,classwork,!day);
+    const {first,correction,classTask}=nextWork(workspace.planner,day);
     const corrections=workspace.planner.corrections||[];
     const pending=workspace.planner.pending||0;
     const empty=!day&&!first&&!classTask&&!correction&&!workspace.planner.rows.length&&!tasks.length;
@@ -232,18 +232,39 @@ const plannerUI=(()=>{
       }
       if (op==='read') {await read(allNotices(workspace.planner));if(epoch===sessionEpoch) await refresh();return;}
       if (op==='open'||op==='classwork') {
+        // A suggested task is a shortcut to the current queue. A row picked
+        // explicitly by the student must always stay bound to that exact report.
+        const suggested=!teacher()&&b.closest?.('.report-next,.next-work');
         const classwork=op==='classwork'&&!teacher();
         const item=allNotices(workspace.planner).find(r=>r.activity===id);
-        if (!item&&!classwork) return notify('일정이 바뀌었습니다. 새로고침 후 다시 확인해 주세요.');
+        if (!suggested&&!item&&!classwork) return notify('일정이 바뀌었습니다. 새로고침 후 다시 확인해 주세요.');
         await loadMenu(teacher()?'programs':'activities');
         if(epoch!==sessionEpoch||!b.isConnected)return;
-        if(!classwork)await read([item]);
+        if(!suggested&&!classwork)await read([item]);
         if (epoch!==sessionEpoch||!b.isConnected) return;
         const latest=await api('workspace');
         if (epoch!==sessionEpoch||!b.isConnected) return;
         if(latest.accessStamp!==workspace.accessStamp)return login();
         if (latest.passwordChangeRequired) {workspace=latest;return render();}
-        const exists=classwork?latest.activities.some(a=>a.id===id&&!a.program&&latest.rooms.includes(a.room)):allNotices(latest.planner).some(r=>r.activity===id);
+        let target=id;
+        if(suggested){
+          const date=panel==='calendar'?day:'';
+          const {task}=nextWork(latest.planner,date);
+          if(!task||!latest.activities.some(a=>a.id===task.activity)){
+            workspace=latest;selected='';panel='calendar';schoolUI.reset();
+            if(!date)reset();
+            render();window.scrollTo(0,0);
+            return notify(task?'일정이 변경되어 캘린더를 다시 불러왔습니다.':
+              date?'선택한 날짜에 작성할 보고서가 없습니다.':'지금 작성할 보고서가 없습니다.');
+          }
+          target=task.activity;
+          if(task.unread){
+            await read([task]);
+            if(epoch!==sessionEpoch||!b.isConnected)return;
+            task.unread=false;latest.planner.unread--;
+          }
+        }
+        const exists=suggested|| (classwork?latest.activities.some(a=>a.id===id&&!a.program&&latest.rooms.includes(a.room)):allNotices(latest.planner).some(r=>r.activity===id));
         if (!exists&&panel==='discover') {
           latest.discovery=await api('school/discover');
           if(epoch!==sessionEpoch||!b.isConnected)return;
@@ -252,7 +273,10 @@ const plannerUI=(()=>{
         if (!exists) {render();return notify('일정이 바뀌었습니다. 목록을 다시 확인해 주세요.');}
         schoolUI.reset();studentFilter='';window.scrollTo(0,0);
         if (teacher()) {panel='programs';render();await schoolUI.loadProgram(item.program,id);root.querySelector('.plan-focus')?.scrollIntoView({block:'nearest',inline:'center'});}
-        else {panel='activities';selected=id;render();focusActivity();}
+        else {
+          panel='activities';selected=target;render();focusActivity();
+          if(target!==id)notify('제출 현황이나 기한이 바뀌어 지금 작성할 다음 보고서를 열었습니다.');
+        }
         return;
       }
       if (op==='unread'||op==='all-notices') onlyUnread=op==='unread';
@@ -295,6 +319,18 @@ const plannerUI=(()=>{
     } catch (e) {msg.textContent=e.message;failed(e);}
     finally {delete f.dataset.busy;buttons.forEach(b=>b.disabled=false);}
   }
+  function syncSuggestion(){
+    const note=root.querySelector('.report-followup[data-after]');
+    if(!note)return;
+    const before=note.querySelector('.report-next'),back=note.querySelector('[data-panel="calendar"]');
+    if(before?.querySelector('button:disabled'))return;
+    const updated=afterSubmission(note.dataset.after);
+    if((before?.outerHTML||'')===updated)return;
+    const focused=before?.contains(document.activeElement);
+    before?.remove();
+    if(updated)back.insertAdjacentHTML('beforebegin',updated);
+    if(focused)(note.querySelector('.report-next button')||back).focus({preventScroll:true});
+  }
   // Poll the compact schedule only. Never replace a form during editing.
   async function poll() {
     if (polling||document.hidden||!workspace?.planner||Date.now()-lastChecked<30000||issuing) return;
@@ -318,13 +354,28 @@ const plannerUI=(()=>{
         }
         view.planner=data;view.pending=data.pending;
         if (panel==='calendar'||panel==='notices'||discover) render();
-        else {const btn=root.querySelector('.plan-bell');if (btn) btn.outerHTML=bell();}
+        else {
+          const btn=root.querySelector('.plan-bell');if (btn) btn.outerHTML=bell();
+          if(panel==='activities'&&!teacher())syncSuggestion();
+        }
       }
     } catch (e) {if (e.status===401&&epoch===sessionEpoch) login();}
     finally {polling=false;}
   }
   function start() {
-    if (!timer) {timer=setInterval(poll,60000);document.addEventListener('visibilitychange',poll);}
+    if(timer)return;
+    timer=setInterval(poll,60000);
+    document.addEventListener('visibilitychange',poll);
+    // Only an invalidation signal crosses tabs. The authenticated planner
+    // remains authoritative and a hidden tab checks on return.
+    if(typeof BroadcastChannel==='function'&&typeof location!=='undefined'){
+      changes=new BroadcastChannel('report-schedule:'+location.pathname);
+      changes.onmessage=e=>{
+        if(e.data!=='submitted'||workspace?.user.role!=='student')return;
+        lastChecked=0;
+        if(panel==='calendar'||panel==='notices'||root.querySelector('.report-followup[data-after]'))poll();
+      };
+    }
   }
   function view(id) {
     if (id==='calendar') return calendar();
@@ -332,5 +383,5 @@ const plannerUI=(()=>{
     if (id==='profile') return profile();
     return '';
   }
-  return {view,bell,afterSubmission,activityOrder,nextRound,roundAction,hideControl,removeButton,submit,action,start,reset,complete};
+  return {submitted:()=>changes?.postMessage('submitted'),view,bell,afterSubmission,activityOrder,nextRound,roundAction,hideControl,removeButton,submit,action,start,reset,complete};
 })();
